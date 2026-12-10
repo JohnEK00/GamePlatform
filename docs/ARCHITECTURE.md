@@ -2128,3 +2128,108 @@ Navigation and UI polish, with F037 About and Help folded in (spec: `docs/featur
 - **Ownership:**
   - frontend-dev: `nav.ts` (new), `components/Layout.tsx`, `components/MenuSheet.tsx` (new), `components/PageHeader.tsx` (new), `components/PageStates.tsx` (new), `components/common.tsx`, `context/config.tsx`, `pages/AboutPage.tsx` (new), `pages/HelpPage.tsx` (new), the migrated pages in spec § 0.8 plus `NotFoundPage.tsx`, `WebGameApp.tsx`, `index.ts`, `styles.css`, `packages/ui/README.md` and tests.
   - desktop-dev: `src-tauri/src/menu.rs`, `src/nativeMenu.ts`, `src/appInfo.ts` (new), `src/DesktopAbout.tsx` (new), `src/App.tsx`, `src/__tests__/nativeMenu.test.ts`, `src/__tests__/f034.desktop.test.tsx` (new), `apps/desktop/README.md`.
+
+## F033 additions
+Search page with the F036 tags index (spec: `docs/features/F033-search-page.md`; contract: API § F033). One migration, `0028_f033.sql` (the next free number becomes `0029`), one new rate-limit bucket, no new dependencies, no engine changes, no Tauri capability changes.
+
+- **Migration `0028_f033.sql`** (verbatim):
+  ```sql
+  -- F033: a denormalised follower count on users, so people search ranks by followers without a
+  -- COUNT per matching user (docs/ARCHITECTURE.md § F033 additions).
+
+  -- 1. The counter, backfilled from follows.
+  ALTER TABLE users ADD COLUMN followers_count INTEGER NOT NULL DEFAULT 0;
+  UPDATE users SET followers_count = (SELECT COUNT(*) FROM follows f WHERE f.followee_id = users.id);
+
+  -- 2. Maintained by triggers on every insert/delete of a follow. They also fire for FK cascades
+  --    (deleting the follower's account); a cascade from the followee's own deletion updates no
+  --    row. The app never uses INSERT OR REPLACE on follows (its insert is ON CONFLICT DO NOTHING,
+  --    which fires no trigger when nothing is inserted).
+  CREATE TRIGGER trg_follows_insert AFTER INSERT ON follows
+  BEGIN
+      UPDATE users SET followers_count = followers_count + 1 WHERE id = NEW.followee_id;
+  END;
+  CREATE TRIGGER trg_follows_delete AFTER DELETE ON follows
+  BEGIN
+      UPDATE users SET followers_count = followers_count - 1 WHERE id = OLD.followee_id;
+  END;
+  ```
+  No index: people search scans `users` for the `LIKE` anyway, and sorting the matches reads the column. Existing follower counts (profiles, F035 snapshot, follow responses) keep their `COUNT(*)` reads; switching them is optional later work.
+- **Backend** (`routes/search.rs`, new). Every handler takes `MaybeAuthUser` + `ClientIp` and starts with `state.limiter.check(Limit::Search, &key_for(viewer.id(), &ip))?`, then `parse_q`, then (tags) the sort, then paging. Tags parse `perPage` with `games::parse_int` (made `pub(crate)`) and clamp to 1–200, because `parse_paging` clamps to 100.
+  - **LIKE helpers:** `like_escape(s)` escapes `\`, `%`, `_`; `like_contains(s)` = `%{escaped}%`; `like_prefix(s)` = `{escaped}%`. An "equals" tier uses `LIKE like_escape(s)` (no wildcards), which keeps the ASCII case-insensitivity of the other tiers. `games.rs` `like_pattern` delegates to `like_contains`.
+  - **People** (`q'` = `q` minus one leading `@`; `?1` = `like_escape(q')`, `?2` = `like_prefix(q')`, `?3` = `like_contains(q')`):
+    ```sql
+    -- page
+    SELECT u.id AS u_id, u.username AS u_username, u.display_name AS u_display_name,
+           u.avatar_ext AS u_avatar_ext, u.avatar_version AS u_avatar_version,
+           substr(u.bio, 1, 160) AS bio_excerpt, u.followers_count
+    FROM users u
+    WHERE (u.username_lower LIKE ?3 ESCAPE '\' OR u.display_name LIKE ?3 ESCAPE '\')
+    ORDER BY CASE WHEN u.username_lower LIKE ?1 ESCAPE '\' THEN 0
+                  WHEN u.username_lower LIKE ?2 ESCAPE '\' THEN 1
+                  WHEN u.display_name   LIKE ?2 ESCAPE '\' THEN 2
+                  ELSE 3 END,
+             u.followers_count DESC, u.username_lower ASC
+    LIMIT ?4 OFFSET ?5;
+
+    -- total: the same WHERE
+    SELECT COUNT(*) FROM users u WHERE (u.username_lower LIKE ?3 ESCAPE '\' OR u.display_name LIKE ?3 ESCAPE '\');
+
+    -- published games for the page only (idx_games_owner_pub_new); ?1 = JSON array of the page's user ids
+    SELECT owner_id, COUNT(*) FROM games
+    WHERE published = 1 AND owner_id IN (SELECT value FROM json_each(?1)) GROUP BY owner_id;
+    ```
+    Then `isFollowing` with the F035 `IS_FOLLOWING_SQL` batch (only when signed in and the page is non-empty; never true for yourself).
+  - **Collections** (`?1`/`?2`/`?3` as above on `q`; rows through `collections_from_rows` and `summaries_for`, so the F008 viewer rule applies):
+    ```sql
+    {COLLECTION_SELECT}
+    WHERE c.visibility = 'public'
+      AND (c.title LIKE ?3 ESCAPE '\' OR c.description LIKE ?3 ESCAPE '\')
+      AND EXISTS (SELECT 1 FROM collection_games cg JOIN games g ON g.id = cg.game_id
+                  WHERE cg.collection_id = c.id AND g.published = 1)
+    ORDER BY CASE WHEN c.title LIKE ?1 ESCAPE '\' THEN 0
+                  WHEN c.title LIKE ?2 ESCAPE '\' THEN 1
+                  WHEN c.title LIKE ?3 ESCAPE '\' THEN 2
+                  ELSE 3 END,
+             c.updated_at DESC, c.id DESC
+    LIMIT ?4 OFFSET ?5;
+    ```
+    `total` uses `SELECT COUNT(*) FROM collections c` with the same `WHERE`.
+  - **Tags** (`q'` = `q` minus one leading `#`, lowercased; with an empty `q'` the `LIKE` condition and the first `ORDER BY` term are left out; `{SORT}` is `cnt DESC, t.tag ASC` for `count` or `t.tag ASC` for `name`, a Rust constant):
+    ```sql
+    SELECT t.tag, COUNT(*) AS cnt
+    FROM game_tags t JOIN games g ON g.id = t.game_id
+    WHERE g.published = 1 AND t.tag LIKE ?2 ESCAPE '\'           -- ?2 = like_contains(q')
+    GROUP BY t.tag
+    ORDER BY (t.tag = ?1) DESC, {SORT}                             -- ?1 = q'
+    LIMIT ?3 OFFSET ?4;
+
+    SELECT COUNT(DISTINCT t.tag) FROM game_tags t JOIN games g ON g.id = t.game_id
+    WHERE g.published = 1 AND t.tag LIKE ?2 ESCAPE '\';
+    ```
+  - **Counts** (`GET /api/search`): four capped counts, each `SELECT COUNT(*) FROM (SELECT 1 FROM … WHERE … LIMIT 1001)` and then `min(n, 1000)` in Rust. Games reuse `games::list_filter` with only `q` set (so the count equals what `GET /api/games?q=` would page through); people, collections and tags reuse the `WHERE` clauses above (tags: `SELECT t.tag … GROUP BY t.tag LIMIT 1001` inside).
+  - **`GET /api/games?sort=relevance`** (`games.rs`). When `q` is non-empty, `list_games` uses this `ORDER BY` and appends its four binds after the `list_filter` binds (before `LIMIT`/`OFFSET`); the count query is unchanged:
+    ```sql
+    ORDER BY CASE WHEN g.title LIKE ? ESCAPE '\' THEN 0          -- like_escape(q)
+                  WHEN g.title LIKE ? ESCAPE '\' THEN 1          -- like_prefix(q)
+                  WHEN g.title LIKE ? ESCAPE '\' THEN 2          -- like_contains(q)
+                  WHEN EXISTS (SELECT 1 FROM game_tags t WHERE t.game_id = g.id
+                               AND t.tag LIKE ? ESCAPE '\') THEN 3   -- like_contains(q), lowercased
+                  ELSE 4 END,
+             g.plays DESC, g.created_at DESC, g.id
+    ```
+    Without `q`, `relevance` returns the `new` order string.
+  - **Cost.** Each search is one scan of `users`, `collections` (through `idx_collections_public_updated`) or the published `game_tags`, bounded by the 100-character `q`, the shared 120/min `Limit::Search`, the 1001-row count caps and per-page batching. If this grows, an FTS5 table per type can replace the `LIKE` matching without a contract change (ASCII-only case folding would then also go away).
+  - **Rate limit:** `Limit::Search` = (120, 60 s), keyed by `key_for`.
+- **UI** (`@webgame/ui`):
+  - `search.ts` (new, pure apart from guarded `localStorage`): type guards, `searchPath`, parsers, texts, `searchCountLabel`, recent searches (`webgame.search.recent`, max 8).
+  - `components/PersonRow.tsx` (new): `PersonRow`, `PersonRowSkeleton`.
+  - `pages/SearchPage.tsx` (new, route `search`, public): page form, link tabs with counts (`nav[aria-label="Result types"]`), one list per type (`GameGrid`, `PersonRow` list, `CollectionGrid`, tag tiles), start state, `Pagination`, a polite status region. It seeds the F002 follow store from people results (the `CreatorsPage` rule).
+  - Route `tags` renders `<Navigate replace to="/search?type=tags" />`.
+  - `components/SearchBox.tsx`: label `Search`, submits to `searchPath({ q, type })` (keeping `type` on `/search`), mirrors `q` on `/search` and `/browse`.
+  - Links: footer `Play` column gains `Tags` (`nav.ts` `FOOTER_COLUMNS`, plain `Link`); home `TagsSection` gains `All tags`; Browse's no-results state links to `/search?q=`; Help's `playing` topic mentions Search.
+- **Desktop.** View → Search (forwarded menu id `"search"`, no accelerator) → `/search` through `nativeMenu.ts` `ROUTES`.
+- **Ownership:**
+  - backend-dev: `migrations/0028_f033.sql` (new), `routes/search.rs` (new), `routes/mod.rs`, `routes/games.rs`, `ratelimit.rs`, `tests/f033.rs` (new), `tests/f032.rs` (one message), `backend/README.md`.
+  - frontend-dev: `api/types.ts`, `api/client.ts`, `search.ts` (new), `components/PersonRow.tsx` (new), `pages/SearchPage.tsx` (new), `components/SearchBox.tsx`, `components/HomeSections.tsx`, `pages/BrowsePage.tsx`, `pages/HelpPage.tsx`, `nav.ts`, `WebGameApp.tsx`, `index.ts`, `styles.css`, `packages/ui/README.md` and tests.
+  - desktop-dev: `src-tauri/src/menu.rs`, `src/nativeMenu.ts`, `src/__tests__/nativeMenu.test.ts`, `src/__tests__/f033.desktop.test.tsx` (new), `apps/desktop/README.md`.

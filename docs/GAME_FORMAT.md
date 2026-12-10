@@ -1071,3 +1071,7 @@ None. The sectioned home page, `/browse`, the creator spotlight and featured gam
 
 ## F034 additions
 None. The regrouped header, the mobile menu sheet, the footer, breadcrumbs, the shared page states and the About and Help pages are platform UI only: there are no engine, message, game.json, bundle or player page changes. The Help page describes existing player controls (⌨ panel, 📷, F11) without changing them.
+
+
+## F033 additions
+None. The Search page, people/collection/tag search and the tags index are platform-only: there are no engine, message, game.json, bundle or player page changes. The Tags tab lists the tags creators set on their games (at most 8 per game, each at most 24 chars, lowercased); those limits are unchanged. Specific tags make a game easier to find there, as they already do for "More like this".

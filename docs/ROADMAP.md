@@ -5,7 +5,15 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 
 **Direction (2026-11-17, set by the user):** new work should improve the **platform itself**: more pages, UI improvements, public profile pages, and letting people post. Platform items (profiles, posts, home and discovery, navigation and search, new pages) come first. Engine-only and notification-plumbing items (F025, F026) move to the bottom. Creation tools (F011, F014) and the desktop library (F010) sit in between.
 
-**Cycle plan (2026-11-19, third update):** F032 (with F029) shipped. This round ships **F034** (M) with **F037** folded in.
+**Cycle plan (2026-12-10):** F034 (with F037) shipped. This round ships **F033** (M) with the **index half of F036** folded in.
+- **Why F033 now:** every page has a header search box, but it only finds games and drops you on the Browse grid. People (including players who post but never publish), collections and tags can't be searched at all, and the footer still has no tags link because there is no tags page. Search is the biggest remaining navigation gap after F034.
+- **Why the F036 index folds in:** the Tags tab of the search page with an empty query *is* the tags index (every tag with its game count, by size or A–Z). `/tags` redirects there, and the footer and home page link to it. It costs one endpoint that the Tags tab needs anyway. Tag *pages* (`/tags/{tag}`) stay in F036.
+- **Why not F043 as well:** F043 adds three endpoints, a home shelf and a history page. With four search endpoints, a migration and a new page, the backend and frontend rounds are already full.
+- **Scope kept to one round:** `LIKE` matching (no FTS5), no match highlighting, no search suggestions while typing, recent searches on the device only.
+- **Migration:** `0028_f033.sql` (`users.followers_count` and two triggers). The next free number becomes `0029`.
+- **Next after this cycle:** F043, F044, F041.
+
+**Earlier cycle (2026-11-19, third update):** F032 (with F029) shipped. That round shipped **F034** (M) with **F037** folded in.
 - **Why F034 now:** after F028–F035 the site has many pages but the chrome hasn't kept up. The header nav and the user menu still duplicate four links. Below 860 px a dropdown hangs off the header with no focus handling. The footer has five links, and there is no About or Help page.
 - **Why F037 folds in:** the new footer and the desktop Help menu link to `/about` and `/help`, and both pages are static content in the UI package.
 - **Scope kept to one round:**
@@ -93,14 +101,14 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F029 | Featured games on profiles (folded into F032) | S | shipped |
 | F034 | Navigation and UI polish: header, mobile menu sheet, footer, breadcrumbs, shared states (with F037) | M | shipped |
 | F037 | About and Help pages (folded into F034) | S | shipped |
+| F033 | Search page: games, people, collections and tags, with the tags index (index half of F036) | M | specced |
 | F043 | Continue playing: recently played games | S | proposed |
-| F033 | Search page: games, creators and collections | M | proposed |
+| F044 | Posts about this game, on game pages | S | proposed |
 | F041 | Link previews: Open Graph and Twitter cards for shared links | S | proposed |
 | F042 | Block users | M | proposed |
 | F047 | Curated home picks: admin-chosen Featured games on the home page | S | proposed |
-| F036 | Tags index and tag pages | S | proposed |
+| F036 | Tag pages (`/tags/{tag}`); the tags index ships in F033 | S | proposed |
 | F048 | Route-change focus and page announcements | S | proposed |
-| F044 | Posts about this game, on game pages | S | proposed |
 | F038 | Images in posts | S | proposed |
 | F039 | Post composer 2: attachment picker and drafts | S | proposed |
 | F040 | Post threads 2: mute a post's notifications and hearts on replies | S | proposed |
@@ -429,10 +437,23 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: visitors see variety and people, not one grid. Creators get a daily chance to be spotlighted and choose what leads their profile, and new and updated games get exposure.
 - **Areas**: backend (migration `0027_f032.sql`, `sort=updated`, `GET /api/collections`, `GET /api/creators/spotlight`, `PUT /api/users/me/featured`, `UserProfileResponse.featured`), frontend (home sections, `/browse`, link moves, Featured row and picker), desktop (View → Home and Browse games). No engine changes.
 
-### F033: Search page (M, proposed)
-- **Pitch**: a `/search?q=` page with Games, Creators and Collections tabs and result counts. The header search navigates there. A new `GET /api/users?q=` (username and display-name prefix and substring, ranked by followers) and `GET /api/collections?q=` (public, non-empty). Recent searches are remembered per device, and empty and no-result states suggest trending tags.
-- **User value**: people and lists become findable. Today search only covers games and lives inside the home page.
-- **Areas**: backend (two search endpoints with indexes and limits), frontend (search page, header search, result cards). No engine changes.
+### F033: Search page (M, specced → [spec](features/F033-search-page.md); index half of F036 folded in)
+- **Pitch**:
+  - `/search?q=&type=` with link tabs **Games, People, Collections, Tags**, each with a result count (capped at "1k+"). The header search (and the menu sheet's) submits there, keeping the tab when already on `/search`.
+  - **Games:** `GET /api/games?q=&sort=relevance` (new sort: title match, then tag, then description; ties by plays), with a link to sort and filter the same query in Browse.
+  - **People:** every account, not just creators, by username or display name (`@` optional), ranked exact → prefix → substring, then by followers. Rows with Follow.
+  - **Collections:** public collections with at least one published game, by title or description.
+  - **Tags:** tags of published games with counts; with an empty query this is the **tags index** (by size or A–Z). `/tags` redirects to it, and the footer (`Tags`) and the home tag section (`All tags`) link to it.
+  - Recent searches on the device (8, removable), popular tags in the start state, and no-result states that point to the tabs that do have results.
+  - Desktop View → Search.
+- **Decisions (2026-12-10)**:
+  - Endpoints live under `/api/search/*` (`GET /api/search` counts, `/people`, `/collections`, `/tags`) instead of overloading `GET /api/users` and the F032 `GET /api/collections` explore list, whose rules (≥ 3 games, no `q`) stay as they are.
+  - "Creators" became "People": players who post but never publish need to be findable too.
+  - `LIKE` matching with ASCII case folding, `q` ≤ 100 characters, a shared `Limit::Search` (120/min per user or IP) and counts capped by `LIMIT 1001`. FTS5 is a later, contract-free swap.
+  - People ranking reads a new trigger-maintained `users.followers_count` (migration `0028_f033.sql`) instead of a `COUNT` per matching user (the review 12 M1 lesson).
+  - Tag tiles link to `/browse?tag=` until F036 ships tag pages.
+- **User value**: people, lists and genres become findable from the box every page already has. Today search only covers games and lands on the Browse grid.
+- **Areas**: backend (migration, `routes/search.rs` with four endpoints, `Limit::Search`, `sort=relevance`), frontend (`SearchPage`, `PersonRow`, `search.ts`, header search, `/tags` redirect, three links), desktop (View → Search, test). No engine changes.
 
 ### F034: Navigation and UI polish (M, shipped → [spec](features/F034-navigation-and-ui-polish.md); F037 folded in)
 - **Pitch**:
@@ -475,10 +496,11 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
   - No game thumbnails on the cards.
   - Search stays in F033 and the spotlight in F032.
 
-### F036: Tags index and tag pages (S, proposed)
-- **Pitch**: `/tags` shows every tag with its game count (alphabetical or by size), and `/tags/{tag}` is a tag page with its own header, the sortable grid, and the collections that feature that tag's games. Tag chips link there instead of filtering the home grid.
-- **User value**: browsable genres with shareable URLs; the home page's chip row only shows the top tags.
-- **Areas**: backend (`GET /api/tags?all=1` with counts), frontend (two pages, chip links). No engine changes.
+### F036: Tag pages (S, proposed; the index half ships in F033)
+- **Narrowed 2026-12-10:** the tags index (every tag with its count, by size or A–Z) is the Tags tab of the F033 search page, served by `GET /api/search/tags`, and `/tags` redirects there. What remains is below.
+- **Pitch**: `/tags/{tag}` is a tag page with its own header (`#puzzle · 12 games`), the sortable game grid for that tag, and the public collections that feature its games. Tag chips, F033 tag tiles and game page tags link there instead of `/browse?tag=`; `/browse?tag=` keeps working.
+- **User value**: browsable genres with shareable, clean URLs, and collections surface next to the genre they belong to.
+- **Areas**: backend (`GET /api/tags/{tag}/collections`), frontend (one page, link changes). No engine changes.
 
 ### F037: About and Help pages (S, specced inside F034 → [spec](features/F034-navigation-and-ui-polish.md) § 0.10–0.13)
 - **Folded into F034 (2026-11-19):** `/about` (four sections and a host "This app" section) and `/help` (ten topics, `?topic=` deep links). Desktop Help → About opens `/about` instead of the native dialog. The original pitch is kept below.

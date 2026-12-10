@@ -2300,3 +2300,100 @@ type HelpTopicId =
 - `topic` is matched exactly (case-sensitive) against `HelpTopicId`. A missing, empty or unknown value shows the page from the top; it is never an error and never redirects.
 - Links that use it: footer `Report a problem` → `/help?topic=reporting`; About `How reporting works` → `/help?topic=reporting`; Upload page `upload help` → `/help?topic=uploading`.
 - With `WEB_DIST` set, both paths fall back to `index.html` like every SPA route (no server change). Under the desktop hash router they are `#/about` and `#/help?topic={id}`.
+
+## F033 additions
+Search page, with the F036 tags index folded in (spec: `docs/features/F033-search-page.md`; § 0 there settles every ambiguity). All earlier rules apply, including F008, F032 and F035. There are four new endpoints, one changed endpoint, one new rate-limit bucket (`Limit::Search`) and one migration (`0028_f033.sql`).
+
+### Types
+```ts
+type SearchType = "games" | "people" | "collections" | "tags"   // client-side only (the ?type= of /search)
+
+type GameSort = "new" | "popular" | "top" | "favorites" | "trending" | "updated"
+              | "relevance";        // F033: best match for q first (see GET /api/games below)
+
+type TagSort = "count" | "name"
+
+type SearchCounts = {
+  q: string;                        // the trimmed q as received (no @/# stripping, no case change)
+  games: number;                    // 0–1000 each; 1000 means "1000 or more"
+  people: number;
+  collections: number;
+  tags: number;
+}
+
+type PersonResult = {
+  user: UserRef;
+  bioExcerpt: string;               // the first 160 code points of the bio as stored ("" when empty); plain text, may contain "\n"
+  games: number;                    // >= 0: the user's published games
+  followers: number;                // users following this user
+  isFollowing: boolean;             // 🔓 the viewer follows this user; false when anonymous and for yourself
+}
+```
+- Clients must drop `PersonResult` items without a `user.username` string, and `TagCount` items without a non-empty `tag` string and a numeric `count`.
+
+### Common rules for the four new endpoints
+- **`q`:** trimmed (Unicode whitespace). More than **100** characters (code points) after trimming → 400 `bad_request` `q must be at most 100 characters`. Where `q` is required, missing or blank → 400 `bad_request` `q is required`.
+- **Matching:** "contains" is a case-insensitive substring match for ASCII letters (other letters match case-sensitively). `%`, `_` and `\` in `q` are literal.
+- **Paging:** `page` default 1, clamped to 1–1,000,000, non-integer → 400 `bad_request` `page must be an integer`. `perPage` non-integer → 400 `bad_request` `perPage must be an integer`; defaults and clamps per endpoint below. Unknown query keys are ignored.
+- **Order of checks** (first failure wins): rate limit → `q` → `sort` (tags only) → `page` → `perPage`.
+- **Rate limit:** `Limit::Search`, **120 per minute**, per user or per IP when anonymous, **shared** by all four endpoints. Exceeding it → 429 `rate_limited` with `Retry-After`.
+- Public (🔓). Results are the same for every viewer apart from `isFollowing`; search never shows a viewer their own private collections or unpublished games.
+
+### New endpoints
+| Method | Path | Query | Response |
+|---|---|---|---|
+| GET 🔓 | /api/search | `?q=` (required) | `SearchCounts` |
+| GET 🔓 | /api/search/people | `?q=` (required) `&page=1&perPage=24` | `Page<PersonResult>` |
+| GET 🔓 | /api/search/collections | `?q=` (required) `&page=1&perPage=24` | `Page<CollectionSummary>` |
+| GET 🔓 | /api/search/tags | `?q=` (optional) `&sort=count\|name&page=1&perPage=100` | `Page<TagCount>` |
+
+**`GET /api/search/people`:**
+- `q'` = `q` with **one** leading `@` removed. If `q'` is empty, the response is an empty page (`total` 0), not an error.
+- Matches every account whose `username` or `displayName` contains `q'`. Bio, email and links are never searched.
+- Order: `username` equals `q'` → `username` starts with `q'` → `displayName` starts with `q'` → the rest; within each, `followers` desc, then the case-insensitive username asc.
+- `perPage`: default **24**, clamped to **1–48**. `total` counts every match.
+
+**`GET /api/search/collections`:**
+- Matches **public** collections that contain **at least 1 published game** and whose title or description contains `q`. (The F032 explore list's minimum of 3 doesn't apply.)
+- Order: title equals `q` → title starts with `q` → title contains `q` → description only; within each, `updatedAt` desc, then `id` desc.
+- `gameCount` and `coverUrls` follow the F008 viewer rule (unchanged `CollectionSummary`).
+- `perPage`: default **24**, clamped to **1–48**.
+
+**`GET /api/search/tags`:**
+- Lists tags of **published** games with `count` = the number of published games carrying the tag (the `GET /api/tags` definition, without its top-50 cut).
+- `q'` = `q` with **one** leading `#` removed, lowercased. Empty `q'` (including a missing `q`) lists every tag; otherwise tags containing `q'`.
+- `sort`: absent or empty → `count`; `count` or `name`; anything else → 400 `bad_request` `Unknown sort '{sort}' (expected count or name)` (the echoed value is cut to its first 40 characters).
+- Order: when `q'` is non-empty, the tag equal to `q'` first; then `count` → `count` desc, `tag` asc; `name` → `tag` asc.
+- `perPage`: default **100**, clamped to **1–200**. `total` = the number of distinct matching tags.
+
+**`GET /api/search`** (counts for the result tabs):
+- `games`: published games matching `q` under the `GET /api/games?q=` rule (title, description or a tag contains `q`).
+- `people`, `collections`, `tags`: the `total` the three endpoints above would return for this `q` (with their `@`/`#` rules).
+- Each value is capped at **1000**.
+
+### Changed endpoints
+- **`GET /api/games`:** new `sort=relevance`.
+  - With a non-empty `q`: title equals `q` → title starts with `q` → title contains `q` → a tag contains `q` → description only; within each, `plays` desc, `createdAt` desc, `id`. The filter, `total` and paging are unchanged.
+  - Without `q` (missing or blank), `relevance` orders exactly like `new`.
+  - It combines with `tag` and `owner` like every sort.
+  - The unknown-sort message becomes `Unknown sort '{sort}' (expected new, popular, top, favorites, trending, updated or relevance)`.
+  - Still no rate limit.
+- `GET /api/tags`, `GET /api/collections` and `GET /api/creators` are unchanged.
+
+### Rate limits
+| Bucket | Endpoints | Quota | Key |
+|---|---|---|---|
+| `Limit::Search` | `GET /api/search`, `/api/search/people`, `/api/search/collections`, `/api/search/tags` (shared) | 120 / min | user, or IP when anonymous |
+
+### Web routes
+| Path | Auth | Content |
+|---|---|---|
+| `/search?q=&type=&sort=&page=` | public | The Search page. `type` is `people`, `collections` or `tags` (omitted for `games`; anything unknown shows Games). `sort=name` only on the Tags tab (omitted for `count`). `page` omitted for 1. Keys in the order `q`, `type`, `sort`, `page`. |
+| `/tags` | public | Redirects (client-side, replacing the history entry) to `/search?type=tags`, the tags index. |
+- The header search submits to `/search?q=` (it used to submit to `/browse?q=`), keeping `type` when already on `/search`. `/browse?q=` and the legacy `/?q=` → `/browse?q=` redirect are unchanged.
+- With `WEB_DIST` set, both paths fall back to `index.html` like every SPA route. Under the desktop hash router they are `#/search?…` and `#/tags`.
+
+### Privacy
+- People search exposes only what profiles already show publicly (name, username, avatar, bio excerpt, published-game and follower counts) and never matches on email.
+- Private collections, unpublished games and tags used only by unpublished games are never listed or counted, for any viewer.
+- Recent searches are stored only on the device (`localStorage`); the server keeps no search history and logs no `q` beyond the normal request log.
