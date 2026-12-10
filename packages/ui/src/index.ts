@@ -316,6 +316,23 @@ export { useSetMute, useMuteToggle, useMuteToasts, muteToastText } from "./compo
 export { FileDrop } from "./components/FileDrop";
 export type { FileDropProps } from "./components/FileDrop";
 export { Layout, Header, Footer, Logo, RequireAuth } from "./components/Layout";
+// F034: navigation and shared page parts.
+export { MenuSheet } from "./components/MenuSheet";
+export { PageHeader, Breadcrumbs } from "./components/PageHeader";
+export type { Crumb, PageHeaderProps } from "./components/PageHeader";
+export { PageError, PageLoading } from "./components/PageStates";
+export {
+  MAIN_NAV,
+  SHEET_GROUPS,
+  ACCOUNT_ITEMS,
+  visibleItems,
+  FOOTER_COLUMNS,
+  accountLinkCurrent,
+  HELP_TOPIC_IDS,
+  isHelpTopicId,
+  helpPath,
+} from "./nav";
+export type { NavItem, HelpTopicId, FooterColumn, FooterLink } from "./nav";
 export {
   Alert,
   Avatar,
@@ -464,6 +481,10 @@ export { SettingsPage } from "./pages/SettingsPage";
 export { LoginPage, RegisterPage } from "./pages/AuthPages";
 export { DocsPage } from "./pages/DocsPage";
 export { NotFoundPage } from "./pages/NotFoundPage";
+// F037
+export { AboutPage } from "./pages/AboutPage";
+export { HelpPage, HELP_TOPICS } from "./pages/HelpPage";
+export type { HelpTopic, HelpEntry } from "./pages/HelpPage";
 export { FavoritesPage } from "./pages/FavoritesPage";
 export { GameStatsPage } from "./pages/GameStatsPage";
 export { AdminPage } from "./pages/AdminPage";

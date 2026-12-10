@@ -5,6 +5,7 @@ import { useApi } from "../context/config";
 import { useToast } from "../context/toast";
 import { Alert, ProgressBar, Spinner } from "../components/common";
 import { FileDrop } from "../components/FileDrop";
+import { PageHeader } from "../components/PageHeader";
 import { GameFields, type GameFieldValues } from "../components/GameFields";
 import { ReleaseNotesField } from "../components/ReleaseNotesField";
 import { errorMessage, isNotesError, looksLikeZip, parseTags, useDocumentTitle, validateTags } from "../util";
@@ -68,13 +69,15 @@ export function UploadPage() {
   const busy = progress !== null;
   return (
     <div className="pf-container pf-page pf-narrow">
-      <header className="pf-pagehead">
-        <h1>Upload a game</h1>
-        <p className="pf-muted">
-          Package your game as a .zip with a <code>game.json</code> at the root. New here? Read{" "}
-          <Link to="/docs">Make a game</Link>.
-        </p>
-      </header>
+      <PageHeader
+        title="Upload a game"
+        description={
+          <>
+            Package your game as a .zip with a <code>game.json</code> at the root. New here? Read <Link to="/docs">Make a game</Link>, or
+            see <Link to="/help?topic=uploading">upload help</Link>.
+          </>
+        }
+      />
       <form className="pf-form pf-panel" onSubmit={submit} noValidate>
         <GameFields values={values} onChange={setValues} disabled={busy} errors={fieldErrors} />
         <div className="pf-form__row2">

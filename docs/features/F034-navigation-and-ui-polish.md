@@ -1,6 +1,6 @@
 # F034: Navigation and UI polish (with F037 About and Help)
 
-Status: **specced**. Size: **M**. One round. Areas: frontend, desktop. Backend: none. Engine: none.
+Status: **shipped**. Size: **M**. One round. Areas: frontend, desktop. Backend: none. Engine: none.
 
 Size breakdown:
 - **frontend:** a regrouped header with no duplicate links, an accessible user menu, a mobile menu sheet below 860 px, a three-column footer, `PageHeader` with `Breadcrumbs`, two shared page states (`PageError`, `PageLoading`) and two small upgrades to `EmptyState`/`ErrorState`, migrations of the pages listed in § 0.8, and two static pages `/about` and `/help` (F037).
@@ -403,3 +403,14 @@ As listed in § 4 desktop-dev, plus the `menu.rs` unit test.
 6. Edit a game: the breadcrumb reads `My games › {title} › Edit`; the title crumb opens the game.
 7. Turn the server off and open a game: "Can't reach the server" with Try again.
 8. Desktop: Help → Help and FAQ opens `/help`; Help → About opens `/about` with the version and the configured server.
+
+## Implementation notes (as shipped)
+- **SearchBox:** the header search moved to `components/SearchBox.tsx`, so `MenuSheet` and `Layout` don't import each other. Its behaviour is unchanged.
+- **Extra exports:** `MenuSheet`, `SHEET_GROUPS` (`{ key, label, items: NavItem[] }[]`) and the types `FooterColumn`, `FooterLink`, `HelpTopic` and `HelpEntry`.
+- **Footer layout:** the footer grid has the brand and one `<nav>`, which lays out its three columns in its own grid. It doesn't use `display: contents`, so the nav keeps its semantics.
+- **Help re-jump:** the `?topic=` jump also re-runs when `location.key` changes, so clicking the table-of-contents link for the topic already in the URL jumps to it again.
+- **Sheet closing:** every link in the menu sheet calls `onClose`, so a click on the current page still closes it.
+- **User menu focus:**
+  - **Tab:** Tab moves focus back to the menu button and then closes the menu, without `preventDefault`.
+  - **Log out:** Log out uses `flushSync`, so focus can fall back to `#pf-main` when needed.
+- **Desktop:** the native About dialog is gone. Help → About opens `/about`, whose "This app" section (`DesktopAbout`) shows the version from `tauri.conf.json` and the configured server.

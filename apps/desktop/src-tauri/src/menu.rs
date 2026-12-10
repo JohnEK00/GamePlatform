@@ -1,7 +1,9 @@
-//! Native application menu. Window actions (reload, fullscreen, devtools, about, quit) run in Rust;
+//! Native application menu. Window actions (reload, fullscreen, devtools, quit) run in Rust;
 //! navigation items are forwarded to the webview as a `MENU_EVENT` event whose payload is the item id
 //! (`"upload"`, `"open-folder"`, `"settings"`, `"home"`, `"browse"`, `"profile"`, `"feed"`, `"notifications"`, `"collections"`, `"creators"`,
-//! `"docs"`, `"screenshot"`, `"controls"`), handled in src/nativeMenu.ts. `"profile"` is View → My Profile (no accelerator,
+//! `"help"`, `"docs"`, `"about"`, `"screenshot"`, `"controls"`), handled in src/nativeMenu.ts.
+//! `"help"` (Help → Help and FAQ) and `"about"` (Help → About Pixelforge Arcade) open the web pages `/help` and
+//! `/about` (F034; no accelerators). `/about` shows the app version and server, replacing the native About dialog. `"profile"` is View → My Profile (no accelerator,
 //! F028), which opens the user's own profile via `/me`. `"notifications"` is View → Notifications (`CmdOrCtrl+Shift+N`, F007);
 //! `"collections"` is View → Collections (`CmdOrCtrl+Shift+L`, F008), which opens the user's collections.
 //! `"creators"` is View → Creators (no accelerator, F035), which opens the public `/creators` page.
@@ -16,7 +18,6 @@ use std::time::{Duration, Instant};
 
 use tauri::menu::{Menu, MenuBuilder, MenuEvent, MenuItem, MenuItemBuilder, SubmenuBuilder};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, WebviewWindow};
-use tauri_plugin_dialog::DialogExt;
 
 pub const MENU_EVENT: &str = "app-menu";
 const MAIN_WINDOW: &str = "main";
@@ -32,7 +33,9 @@ const FORWARDED: &[&str] = &[
     "notifications",
     "collections",
     "creators",
+    "help",
     "docs",
+    "about",
     "screenshot",
     "controls",
 ];
@@ -135,9 +138,10 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let view = view.build()?;
 
     let help = SubmenuBuilder::new(app, "&Help")
+        .item(&item(app, "help", "&Help and FAQ")?)
         .item(&MenuItemBuilder::with_id("docs", "&Make a game").build(app)?)
         .separator()
-        .item(&MenuItemBuilder::with_id("about", "&About Pixelforge Arcade").build(app)?)
+        .item(&item(app, "about", "&About Pixelforge Arcade")?)
         .build()?;
 
     let menu = MenuBuilder::new(app);
@@ -175,20 +179,6 @@ pub fn handle<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
             } else {
                 window.open_devtools();
             }
-        }
-        "about" => {
-            let info = app.package_info();
-            // Non-blocking: menu events arrive on the main thread.
-            app.dialog()
-                .message(format!(
-                    "{} {}\n\nPlay, make and share tiny WebGL games.\nTauri {}",
-                    info.name,
-                    info.version,
-                    tauri::VERSION
-                ))
-                .title(format!("About {}", info.name))
-                .parent(&window)
-                .show(|_| {});
         }
         id if FORWARDED.contains(&id) => {
             let _ = window.set_focus();
@@ -256,6 +246,17 @@ mod tests {
     #[test]
     fn home_and_browse_are_forwarded_without_accelerators() {
         for id in ["home", "browse"] {
+            assert!(FORWARDED.contains(&id), "{id} is forwarded");
+            assert_eq!(accelerator(id), None, "{id} has no accelerator");
+            assert!(ACCELERATORS.iter().all(|(item, _)| *item != id));
+        }
+    }
+
+    /// F034: Help → Help and FAQ and Help → About are forwarded (to `/help` and `/about`) and have no accelerator
+    /// (F1 would be a bare key, which `f11_is_the_only_bare_accelerator` forbids).
+    #[test]
+    fn help_and_about_are_forwarded_without_accelerators() {
+        for id in ["help", "about"] {
             assert!(FORWARDED.contains(&id), "{id} is forwarded");
             assert_eq!(accelerator(id), None, "{id} has no accelerator");
             assert!(ACCELERATORS.iter().all(|(item, _)| *item != id));

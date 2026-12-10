@@ -6,6 +6,7 @@ import { useNotifications } from "../context/notifications";
 import { useToast } from "../context/toast";
 import { EmptyState, ErrorState, LoadError, Spinner } from "../components/common";
 import { NotificationItem } from "../components/NotificationItem";
+import { PageLoading } from "../components/PageStates";
 import { TabPanel, Tabs, type TabItem } from "../components/Tabs";
 import { mergeNotifications, muteActionFor, type MuteAction } from "../notifications";
 import { muteToastText, useMuteToasts, useSetMute } from "../components/muteSupport";
@@ -217,9 +218,7 @@ export function NotificationsPage() {
 
       <TabPanel id={TABS_ID} value={filter} className="pf-notifs__panel">
         {state.loading ? (
-          <div className="pf-center pf-pad">
-            <Spinner size={28} label="Loading notifications" />
-          </div>
+          <PageLoading label="Loading notifications" />
         ) : state.error ? (
           <ErrorState error={state.error} onRetry={() => setReloadKey((k) => k + 1)} />
         ) : empty ? (

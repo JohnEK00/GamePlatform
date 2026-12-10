@@ -2,6 +2,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useApi } from "../context/config";
 import { EmptyState, ErrorState, Pagination } from "../components/common";
 import { GameGrid } from "../components/GameCard";
+import { PageHeader } from "../components/PageHeader";
 import { useAsync, useDocumentTitle } from "../util";
 
 const PER_PAGE = 24;
@@ -16,14 +17,12 @@ export function FavoritesPage() {
 
   return (
     <div className="pf-container pf-page">
-      <header className="pf-pagehead">
-        <h1>Favorites</h1>
-        <p className="pf-muted">Games you've hearted, most recent first.</p>
-      </header>
+      <PageHeader title="Favorites" description="Games you've hearted, most recent first." />
       {error ? (
         <ErrorState error={error} onRetry={reload} />
       ) : data && data.items.length === 0 ? (
         <EmptyState
+          headingLevel={2}
           icon="♡"
           title="No favorites yet"
           action={

@@ -15,6 +15,7 @@ import { useAuth } from "../context/auth";
 import { useToast } from "../context/toast";
 import { Alert, Avatar, ProgressBar, Spinner } from "../components/common";
 import { FileDrop } from "../components/FileDrop";
+import { PageHeader } from "../components/PageHeader";
 import { NotificationSettingsSection } from "../components/NotificationSettings";
 import { validateBio, validateDisplayName } from "../profile";
 import { errorMessage, useDocumentTitle } from "../util";
@@ -132,12 +133,14 @@ export function SettingsPage() {
 
   return (
     <div className="pf-container pf-page pf-narrow">
-      <header className="pf-pagehead">
-        <h1>Settings</h1>
-        <p className="pf-muted">
-          Signed in as <Link to={`/u/${encodeURIComponent(user.username)}`}>@{user.username}</Link>
-        </p>
-      </header>
+      <PageHeader
+        title="Settings"
+        description={
+          <>
+            Signed in as <Link to={`/u/${encodeURIComponent(user.username)}`}>@{user.username}</Link>
+          </>
+        }
+      />
 
       <form className="pf-form pf-panel" onSubmit={save}>
         <h2 className="pf-panel__title">Profile</h2>

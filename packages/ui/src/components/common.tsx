@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { isApiError } from "../api/client";
 import type { UserRef } from "../api/types";
 import { useResolveUrl } from "../context/config";
 import { errorMessage, hashString } from "../util";
@@ -13,24 +14,41 @@ export function Skeleton({ width, height = 16, radius, className = "" }: { width
   return <span className={`pf-skeleton ${className}`} style={{ width, height, borderRadius: radius }} aria-hidden="true" />;
 }
 
-export function EmptyState({ icon = "◇", title, children, action }: { icon?: ReactNode; title: string; children?: ReactNode; action?: ReactNode }) {
+export function EmptyState({
+  icon = "◇",
+  title,
+  children,
+  action,
+  headingLevel = 3,
+}: {
+  icon?: ReactNode;
+  title: string;
+  children?: ReactNode;
+  action?: ReactNode;
+  /** F034: 2 when the state sits directly under the page's h1. Default 3. */
+  headingLevel?: 2 | 3;
+}) {
+  const Heading = headingLevel === 2 ? "h2" : "h3";
   return (
     <div className="pf-empty">
       <div className="pf-empty__icon" aria-hidden="true">
         {icon}
       </div>
-      <h3>{title}</h3>
+      <Heading>{title}</Heading>
       {children && <p>{children}</p>}
       {action && <div className="pf-empty__action">{action}</div>}
     </div>
   );
 }
 
-export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+export function ErrorState({ error, onRetry, headingLevel }: { error: unknown; onRetry?: () => void; headingLevel?: 2 | 3 }) {
+  // F034: a fetch that never reached the server (ApiError status 0) gets a friendlier title and text.
+  const offline = isApiError(error) && error.status === 0;
   return (
     <EmptyState
       icon="⚠"
-      title="Something went wrong"
+      title={offline ? "Can't reach the server" : "Something went wrong"}
+      headingLevel={headingLevel}
       action={
         onRetry && (
           <button type="button" className="pf-btn" onClick={onRetry}>
@@ -39,7 +57,7 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () =>
         )
       }
     >
-      {errorMessage(error)}
+      {offline ? "Check your connection and try again." : errorMessage(error)}
     </EmptyState>
   );
 }

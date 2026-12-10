@@ -1,0 +1,229 @@
+import { Fragment, useEffect, type ReactNode } from "react";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { PageHeader } from "../components/PageHeader";
+import { helpPath, isHelpTopicId, type HelpTopicId } from "../nav";
+import { useDocumentTitle } from "../util";
+
+export type HelpEntry = { q: string; a: ReactNode };
+export type HelpTopic = { id: HelpTopicId; title: string; entries: readonly HelpEntry[] };
+
+/** F037: the Help page topics, in page order (ids are HELP_TOPIC_IDS; `/help?topic={id}` deep-links one). */
+export const HELP_TOPICS: readonly HelpTopic[] = [
+  {
+    id: "account",
+    title: "Accounts and profiles",
+    entries: [
+      {
+        q: "Do I need an account to play?",
+        a: "No. Anyone can play. Sign up to rate, comment, post, follow creators, keep favorites and sync saves.",
+      },
+      {
+        q: "How do I change my name, bio, avatar or banner?",
+        a: (
+          <>
+            Open <Link to="/settings">Settings</Link>. <Link to="/me">Your profile</Link> shows what other people see.
+          </>
+        ),
+      },
+      {
+        q: "Can people see my profile?",
+        a: "Yes. Profiles are public: your name, bio, links, banner, games, public collections, screenshots and posts.",
+      },
+    ],
+  },
+  {
+    id: "playing",
+    title: "Playing games",
+    entries: [
+      {
+        q: "How do I find games?",
+        a: (
+          <>
+            Use <Link to="/browse">Browse</Link> to search, filter by tag and sort, or check the shelves on the home page.{" "}
+            <Link to="/creators">Creators</Link> lists the people who make them.
+          </>
+        ),
+      },
+      {
+        q: "What are leaderboards?",
+        a: "Games can submit scores to daily, weekly and all-time boards, shown on the game page. Sign in so your scores count.",
+      },
+    ],
+  },
+  {
+    id: "controls",
+    title: "Controls and gamepads",
+    entries: [
+      {
+        q: "How do I see or change a game's controls?",
+        a: "Press the ⌨ button under the player to open the controls panel. You can rebind keys and gamepad buttons; signed-in players keep their bindings on every device.",
+      },
+      {
+        q: "My gamepad doesn't work.",
+        a: "Press a button while the game has focus. Browsers only expose gamepads after a press, and some block them on plain http addresses.",
+      },
+    ],
+  },
+  {
+    id: "saves",
+    title: "Saves and progress",
+    entries: [
+      {
+        q: "Are my saves kept?",
+        a: "Games that save progress keep it in your browser. When you're signed in, saves (up to 256 KB per game) sync to your account.",
+      },
+    ],
+  },
+  {
+    id: "uploading",
+    title: "Making and uploading games",
+    entries: [
+      {
+        q: "How do I make a game?",
+        a: (
+          <>
+            Start in <Link to="/studio">the Studio</Link> from a template, or read <Link to="/docs">the creator docs</Link> to build one
+            yourself.
+          </>
+        ),
+      },
+      {
+        q: "What can I upload?",
+        a: (
+          <>
+            A .zip of up to 50 MB with a game.json at its root. <Link to="/upload">Upload it</Link> as a draft, then publish it when it's
+            ready.
+          </>
+        ),
+      },
+      {
+        q: "How do I update a game?",
+        a: "Replace the bundle from the game's Edit page, or publish an update from the Studio, and add release notes so players know what changed.",
+      },
+    ],
+  },
+  {
+    id: "screenshots",
+    title: "Screenshots",
+    entries: [
+      {
+        q: "How do I take a screenshot?",
+        a: "Press \u{1F4F7} under the player (or Ctrl+Shift+S in the desktop app). You can download it, copy it or post it to the game page.",
+      },
+    ],
+  },
+  {
+    id: "collections",
+    title: "Collections",
+    entries: [
+      {
+        q: "What are collections?",
+        a: "Ordered lists of up to 100 games with notes. Public ones appear on your profile and on the games' pages; private ones are only for you. Use + Collection on any game page.",
+      },
+    ],
+  },
+  {
+    id: "posts",
+    title: "Posts, comments and notifications",
+    entries: [
+      {
+        q: "Who sees my posts?",
+        a: "Posts are public on your profile and appear in your followers' feeds.",
+      },
+      {
+        q: "How do I control notifications?",
+        a: (
+          <>
+            Turn kinds on or off in <Link to="/settings">Settings</Link>, and mute a game or a thread from its page.
+          </>
+        ),
+      },
+    ],
+  },
+  {
+    id: "reporting",
+    title: "Reporting and safety",
+    entries: [
+      {
+        q: "How do I report something?",
+        a: "Use Report on the game, comment, post, reply, screenshot, collection or profile. Reports are private: only moderators see them, and they review every one.",
+      },
+      {
+        q: "Is it safe to play games here?",
+        a: "Games run in sandboxed frames that can't reach your account, cookies or other pages.",
+      },
+    ],
+  },
+  {
+    id: "desktop",
+    title: "The desktop app",
+    entries: [
+      {
+        q: "What does the desktop app add?",
+        a: "Native menus and shortcuts, fullscreen with F11, native file dialogs, opening local game folders in the Studio and optional system notifications.",
+      },
+      {
+        q: "How do I connect to a different server?",
+        a: "Open Settings in the desktop app and change the server address.",
+      },
+    ],
+  },
+];
+
+/** Scrolls to and focuses a topic heading (DocsPage's jumpTo rule for the scroll behaviour). */
+function jumpToTopic(id: HelpTopicId) {
+  const el = document.getElementById(`help-${id}`);
+  if (!el) return;
+  const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
+  el.focus({ preventScroll: true });
+}
+
+/** F037: answers to common questions. `?topic={id}` jumps to a topic (unknown values are ignored). */
+export function HelpPage() {
+  useDocumentTitle("Help");
+  const [params] = useSearchParams();
+  const location = useLocation();
+  const topic = params.get("topic");
+
+  useEffect(() => {
+    if (!isHelpTopicId(topic)) return;
+    // After Layout's scroll-to-top effect for the route change.
+    const t = window.setTimeout(() => jumpToTopic(topic), 0);
+    return () => window.clearTimeout(t);
+    // location.key: re-run when a TOC link for the current topic is followed again.
+  }, [topic, location.key]);
+
+  return (
+    <div className="pf-container pf-page pf-narrow pf-help">
+      <PageHeader title="Help" description="Answers to common questions about playing, making and sharing games." />
+      <nav aria-label="Help topics" className="pf-help__toc pf-panel">
+        <ul>
+          {HELP_TOPICS.map((t) => (
+            <li key={t.id}>
+              <Link replace to={helpPath(t.id)}>
+                {t.title}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </nav>
+      {HELP_TOPICS.map((t) => (
+        <section key={t.id} aria-labelledby={`help-${t.id}`} className="pf-help__topic">
+          <h2 id={`help-${t.id}`} tabIndex={-1}>
+            {t.title}
+          </h2>
+          {t.entries.map((e) => (
+            <Fragment key={e.q}>
+              <h3>{e.q}</h3>
+              <p>{e.a}</p>
+            </Fragment>
+          ))}
+        </section>
+      ))}
+      <p className="pf-muted">
+        Still stuck? <Link to={helpPath("reporting")}>Report a problem</Link> from the page where it happens.
+      </p>
+    </div>
+  );
+}

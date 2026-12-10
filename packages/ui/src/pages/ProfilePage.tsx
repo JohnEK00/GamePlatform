@@ -1,16 +1,14 @@
 import { useEffect, useRef } from "react";
 import { Navigate, NavLink, Outlet, useLocation, useMatch, useNavigate, useOutletContext, useParams } from "react-router-dom";
-import { isApiError } from "../api/client";
 import type { UserProfileResponse } from "../api/types";
 import { useApi } from "../context/config";
 import { useAuth } from "../context/auth";
-import { ErrorState } from "../components/common";
+import { PageError } from "../components/PageStates";
 import { useCollectionsSupported } from "../components/collectionsSupport";
 import { ProfileHeader, ProfileHeaderSkeleton } from "../components/ProfileHeader";
 import { profilePath } from "../profile";
 import { useToast } from "../context/toast";
 import { errorMessage, formatCount, useAsync } from "../util";
-import { NotFoundPage } from "./NotFoundPage";
 
 /** What the profile shell passes to its sections (`useProfileOutlet()`). */
 export type ProfileOutletContext = {
@@ -130,13 +128,7 @@ export function ProfilePage() {
   const legacy = atIndex ? legacyPage(location.search) : null;
   if (legacy !== null) return <Navigate to={`${profilePath(username, "games")}?page=${legacy}`} replace />;
 
-  if (error && !current && isApiError(error) && error.status === 404) return <NotFoundPage what="player" />;
-  if (error && !current)
-    return (
-      <div className="pf-container pf-page">
-        <ErrorState error={error} onRetry={reload} />
-      </div>
-    );
+  if (error && !current) return <PageError error={error} onRetry={reload} what="player" />;
 
   // A refetch of the same user (reload, viewer change) keeps the current content; a different user shows the skeleton.
   if (!data || !current || (loading && !current))

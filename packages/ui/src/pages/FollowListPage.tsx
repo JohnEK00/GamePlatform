@@ -2,6 +2,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { isApiError } from "../api/client";
 import { useApi } from "../context/config";
 import { EmptyState, ErrorState, Pagination, Skeleton, UserLink } from "../components/common";
+import { PageHeader } from "../components/PageHeader";
 import { useAsync, useDocumentTitle } from "../util";
 import { NotFoundPage } from "./NotFoundPage";
 
@@ -31,11 +32,7 @@ export function FollowListPage({ mode }: { mode: FollowListMode }) {
 
   return (
     <div className="pf-container pf-page">
-      <header className="pf-pagehead">
-        <p className="pf-small">
-          <Link to={profilePath}>‹ Back to profile</Link>
-        </p>
-        <h1>{title}</h1>
+      <PageHeader title={title} breadcrumbs={[{ label: name, to: profilePath }, { label: mode === "followers" ? "Followers" : "Following" }]}>
         <nav className="pf-tabs" aria-label="Follow lists">
           <Link to={`${profilePath}/followers`} className={`pf-tab${mode === "followers" ? " is-active" : ""}`} aria-current={mode === "followers" ? "page" : undefined}>
             Followers
@@ -44,7 +41,7 @@ export function FollowListPage({ mode }: { mode: FollowListMode }) {
             Following
           </Link>
         </nav>
-      </header>
+      </PageHeader>
       {list.error ? (
         <ErrorState error={list.error} onRetry={list.reload} />
       ) : list.loading || !list.data ? (
@@ -57,7 +54,7 @@ export function FollowListPage({ mode }: { mode: FollowListMode }) {
           ))}
         </ul>
       ) : list.data.items.length === 0 ? (
-        <EmptyState icon="👥" title={mode === "followers" ? "No followers yet." : "Not following anyone yet."} />
+        <EmptyState headingLevel={2} icon="👥" title={mode === "followers" ? "No followers yet." : "Not following anyone yet."} />
       ) : (
         <ul className="pf-userlist">
           {list.data.items.map((u) => (

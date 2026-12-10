@@ -5,7 +5,8 @@ import type { Game } from "../api/types";
 import { useApi, usePlatform } from "../context/config";
 import { useToast } from "../context/toast";
 import { Comments } from "../components/Comments";
-import { ConfirmDialog, ErrorState, ProgressBar, Skeleton, Spinner, TagChip, UserLink } from "../components/common";
+import { ConfirmDialog, ProgressBar, Skeleton, Spinner, TagChip, UserLink } from "../components/common";
+import { PageError } from "../components/PageStates";
 import { clearGameSave, discardPendingCloudSave, GamePlayer, hasGameSave } from "../components/GamePlayer";
 import { GameAchievements } from "../components/Achievements";
 import { FavoriteButton } from "../components/Favorite";
@@ -26,7 +27,6 @@ import { Leaderboard } from "../components/Leaderboard";
 import { StarRating } from "../components/StarRating";
 import { errorMessage, formatCount, formatDate, looksLikeZip, useAsync, useDocumentTitle, VERSIONS_SECTION, SCREENSHOTS_SECTION, isNotesError, REPLACE_CONFLICT_MESSAGE } from "../util";
 import { SCREENSHOTS_SECTION_ID } from "../components/ScreenshotDialog";
-import { NotFoundPage } from "./NotFoundPage";
 import { browsePath } from "../home";
 
 /** F004: the modal shown after a bundle is picked: file name, "What's new" notes, Upload / Cancel. */
@@ -387,13 +387,7 @@ export function GamePage() {
     setData(g);
   };
 
-  if (error && isApiError(error) && error.status === 404) return <NotFoundPage what="game" />;
-  if (error)
-    return (
-      <div className="pf-container pf-page">
-        <ErrorState error={error} onRetry={reload} />
-      </div>
-    );
+  if (error) return <PageError error={error} onRetry={reload} what="game" />;
 
   if (loading || !game)
     return (

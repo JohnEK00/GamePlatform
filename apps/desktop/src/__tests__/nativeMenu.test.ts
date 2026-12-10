@@ -76,7 +76,9 @@ describe("native menu events", () => {
       ["notifications", "/notifications"],
       ["collections", "/collections"],
       ["creators", "/creators"],
+      ["help", "/help"],
       ["docs", "/docs"],
+      ["about", "/about"],
     ]) {
       m.handler!({ payload: id });
       expect(window.location.hash).toBe(`#${route}`);
@@ -115,6 +117,22 @@ describe("native menu events", () => {
     window.location.hash = "#/u/sam";
     m.handler!({ payload: "home" });
     expect(window.location.hash).toBe("#/");
+    expect(seen).toEqual([]);
+    expect(pendingFlag()).toBeUndefined();
+  });
+
+  it("help and about (Help → Help and FAQ / About, F034) navigate to #/help and #/about from any route", async () => {
+    const seen = capture("webgame:player-screenshot", "webgame:player-controls", "webgame:studio-open-folder");
+    cleanup = installNativeIntegrations();
+    await flush();
+    window.location.hash = "#/play/abc";
+    m.handler!({ payload: "help" });
+    expect(window.location.hash).toBe("#/help");
+    window.location.hash = "#/help?topic=controls";
+    m.handler!({ payload: "help" });
+    expect(window.location.hash).toBe("#/help");
+    m.handler!({ payload: "about" });
+    expect(window.location.hash).toBe("#/about");
     expect(seen).toEqual([]);
     expect(pendingFlag()).toBeUndefined();
   });

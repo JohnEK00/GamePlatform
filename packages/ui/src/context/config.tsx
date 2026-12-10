@@ -40,6 +40,8 @@ export type PlatformConfig = {
   saveFile?: (suggestedName: string, data: Blob) => Promise<boolean>;
   /** F007: OS notifications (desktop, opt-in per device). Absent on the web. */
   osNotifications?: OsNotifications;
+  /** F034: extra content for /about's "This app" section (desktop: version and server). */
+  aboutExtra?: ReactNode;
 };
 
 export type WebGameConfig = {

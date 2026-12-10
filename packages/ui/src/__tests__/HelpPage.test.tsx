@@ -1,0 +1,189 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, useNavigate } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HELP_TOPIC_IDS } from "../nav";
+import { HELP_TOPICS, HelpPage } from "../pages/HelpPage";
+import { WebGameProviders } from "../WebGameApp";
+import { currentLocation, LocationProbe, makeClient } from "./postRender";
+
+let scrollSpy: ReturnType<typeof vi.fn>;
+
+beforeEach(() => {
+  scrollSpy = vi.fn();
+  Element.prototype.scrollIntoView = scrollSpy as unknown as Element["scrollIntoView"];
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+});
+
+function Back() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(-1)}>
+      Back
+    </button>
+  );
+}
+
+async function setup(url = "/help") {
+  render(
+    <WebGameProviders config={{ apiBaseUrl: "http://api.test", routerMode: "browser" }} client={makeClient(null)}>
+      <MemoryRouter initialEntries={["/start", url]} initialIndex={1}>
+        <HelpPage />
+        <LocationProbe />
+        <Back />
+      </MemoryRouter>
+    </WebGameProviders>,
+  );
+  await act(async () => {});
+}
+
+const reducedMotion = (reduce: boolean) =>
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((q: string) => ({ matches: q === "(prefers-reduced-motion: reduce)" ? reduce : false, media: q, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+  );
+
+describe("HelpPage (F037)", () => {
+  it("h1, description, document title", async () => {
+    await setup();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Help");
+    expect(screen.getByText("Answers to common questions about playing, making and sharing games.")).toBeTruthy();
+    expect(document.title).toBe("Help · Pixelforge Arcade");
+    expect(document.querySelector(".pf-container.pf-page.pf-narrow.pf-help")).not.toBeNull();
+  });
+
+  it("ten h2s in HELP_TOPICS order with ids and tabIndex -1", async () => {
+    await setup();
+    expect(HELP_TOPICS.map((t) => t.id)).toEqual([...HELP_TOPIC_IDS]);
+    const h2s = screen.getAllByRole("heading", { level: 2 });
+    expect(h2s.map((h) => [h.id, h.textContent])).toEqual([
+      ["help-account", "Accounts and profiles"],
+      ["help-playing", "Playing games"],
+      ["help-controls", "Controls and gamepads"],
+      ["help-saves", "Saves and progress"],
+      ["help-uploading", "Making and uploading games"],
+      ["help-screenshots", "Screenshots"],
+      ["help-collections", "Collections"],
+      ["help-posts", "Posts, comments and notifications"],
+      ["help-reporting", "Reporting and safety"],
+      ["help-desktop", "The desktop app"],
+    ]);
+    for (const h of h2s) {
+      expect(h.getAttribute("tabindex")).toBe("-1");
+      expect(h.closest("section")!.getAttribute("aria-labelledby")).toBe(h.id);
+    }
+  });
+
+  it("questions per topic", async () => {
+    await setup();
+    const qs = (id: string) => Array.from(document.querySelectorAll(`section[aria-labelledby="help-${id}"] h3`)).map((h) => h.textContent);
+    expect(qs("account")).toEqual(["Do I need an account to play?", "How do I change my name, bio, avatar or banner?", "Can people see my profile?"]);
+    expect(qs("playing")).toEqual(["How do I find games?", "What are leaderboards?"]);
+    expect(qs("controls")).toEqual(["How do I see or change a game's controls?", "My gamepad doesn't work."]);
+    expect(qs("saves")).toEqual(["Are my saves kept?"]);
+    expect(qs("uploading")).toEqual(["How do I make a game?", "What can I upload?", "How do I update a game?"]);
+    expect(qs("screenshots")).toEqual(["How do I take a screenshot?"]);
+    expect(qs("collections")).toEqual(["What are collections?"]);
+    expect(qs("posts")).toEqual(["Who sees my posts?", "How do I control notifications?"]);
+    expect(qs("reporting")).toEqual(["How do I report something?", "Is it safe to play games here?"]);
+    expect(qs("desktop")).toEqual(["What does the desktop app add?", "How do I connect to a different server?"]);
+  });
+
+  it("TOC links point at /help?topic={id}", async () => {
+    await setup();
+    const toc = screen.getByRole("navigation", { name: "Help topics" });
+    expect(Array.from(toc.querySelectorAll("a")).map((a) => [a.textContent, a.getAttribute("href")])).toEqual(
+      HELP_TOPICS.map((t) => [t.title, `/help?topic=${t.id}`]),
+    );
+  });
+
+  it("every link named in the answers", async () => {
+    await setup();
+    const inTopic = (id: string) => Array.from(document.querySelectorAll(`section[aria-labelledby="help-${id}"] a`)).map((a) => [a.textContent, a.getAttribute("href")]);
+    expect(inTopic("account")).toEqual([
+      ["Settings", "/settings"],
+      ["Your profile", "/me"],
+    ]);
+    expect(inTopic("playing")).toEqual([
+      ["Browse", "/browse"],
+      ["Creators", "/creators"],
+    ]);
+    expect(inTopic("uploading")).toEqual([
+      ["the Studio", "/studio"],
+      ["the creator docs", "/docs"],
+      ["Upload it", "/upload"],
+    ]);
+    expect(inTopic("posts")).toEqual([["Settings", "/settings"]]);
+    for (const id of ["controls", "saves", "screenshots", "collections", "reporting", "desktop"]) expect(inTopic(id)).toEqual([]);
+    const last = screen.getByText(/^Still stuck\?/);
+    expect(within(last).getByRole("link", { name: "Report a problem" }).getAttribute("href")).toBe("/help?topic=reporting");
+  });
+
+  it("?topic=reporting focuses the heading after the timer and scrolls smoothly", async () => {
+    reducedMotion(false);
+    await setup("/help?topic=reporting");
+    const h = document.getElementById("help-reporting")!;
+    await waitFor(() => expect(document.activeElement).toBe(h));
+    expect(scrollSpy).toHaveBeenCalledWith({ block: "start", behavior: "smooth" });
+    expect(scrollSpy.mock.contexts[0]).toBe(h);
+  });
+
+  it("?topic= under reduced motion scrolls with behavior auto", async () => {
+    reducedMotion(true);
+    await setup("/help?topic=controls");
+    await waitFor(() => expect(document.activeElement).toBe(document.getElementById("help-controls")));
+    expect(scrollSpy).toHaveBeenCalledWith({ block: "start", behavior: "auto" });
+  });
+
+  it("the jump waits for a timer (not synchronous on mount)", async () => {
+    vi.useFakeTimers();
+    try {
+      render(
+        <WebGameProviders config={{ apiBaseUrl: "http://api.test", routerMode: "browser" }} client={makeClient(null)}>
+          <MemoryRouter initialEntries={["/help?topic=saves"]}>
+            <HelpPage />
+          </MemoryRouter>
+        </WebGameProviders>,
+      );
+      expect(document.activeElement).not.toBe(document.getElementById("help-saves"));
+      act(() => {
+        vi.advanceTimersByTime(0);
+      });
+      expect(document.activeElement).toBe(document.getElementById("help-saves"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("unknown topics are ignored", async () => {
+    await setup("/help?topic=nope");
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 5));
+    });
+    expect(scrollSpy).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("hostile topic values do nothing", async () => {
+    await setup(`/help?topic=${encodeURIComponent('a"],[x')}`);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 5));
+    });
+    expect(scrollSpy).not.toHaveBeenCalled();
+  });
+
+  it("clicking a TOC link replaces the URL and moves focus", async () => {
+    await setup();
+    const toc = screen.getByRole("navigation", { name: "Help topics" });
+    await act(async () => fireEvent.click(within(toc).getByRole("link", { name: "Screenshots" })));
+    expect(currentLocation()).toBe("/help?topic=screenshots");
+    await waitFor(() => expect(document.activeElement).toBe(document.getElementById("help-screenshots")));
+    // Replace, not push: Back goes to the page before /help.
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Back" })));
+    expect(currentLocation()).toBe("/start");
+  });
+});

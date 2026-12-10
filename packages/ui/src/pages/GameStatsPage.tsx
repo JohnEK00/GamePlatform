@@ -1,10 +1,10 @@
 import { Link, useParams } from "react-router-dom";
-import { isApiError } from "../api/client";
 import { useApi } from "../context/config";
 import { EmptyState, ErrorState, Skeleton, StarsDisplay, Thumbnail } from "../components/common";
+import { Breadcrumbs } from "../components/PageHeader";
+import { PageError } from "../components/PageStates";
 import { PlaysChart } from "../components/PlaysChart";
 import { formatCount, useAsync, useDocumentTitle } from "../util";
-import { NotFoundPage } from "./NotFoundPage";
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
@@ -24,13 +24,7 @@ export function GameStatsPage() {
   const stats = useAsync(() => (isOwner ? api.getGameStats(id) : Promise.resolve(null)), [api, id, isOwner]);
   useDocumentTitle(game.data ? `Stats · ${game.data.title}` : "Stats");
 
-  if (game.error && isApiError(game.error) && game.error.status === 404) return <NotFoundPage what="game" />;
-  if (game.error)
-    return (
-      <div className="pf-container pf-page">
-        <ErrorState error={game.error} onRetry={game.reload} />
-      </div>
-    );
+  if (game.error) return <PageError error={game.error} onRetry={game.reload} what="game" />;
   const g = game.data;
   if (g && !g.isOwner)
     return (
@@ -50,6 +44,15 @@ export function GameStatsPage() {
   const s = stats.data;
   return (
     <div className="pf-container pf-page">
+      {g && (
+        <Breadcrumbs
+          items={[
+            { label: "My games", to: "/dashboard" },
+            { label: g.title, to: `/games/${g.id}` },
+            { label: "Stats" },
+          ]}
+        />
+      )}
       <header className="pf-pagehead pf-pagehead--row pf-statshead">
         {g ? (
           <div className="pf-statshead__game">

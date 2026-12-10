@@ -32,6 +32,7 @@ import "@webgame/ui/style.css";
 | `platform?.name` | `string` | Shown in the footer (e.g. `"Desktop"`). |
 | `platform?.pickFile` | `(accept: string) => Promise<File \| null>` | Native file picker used by every file field (bundle, thumbnail, avatar, Studio "Open → .zip file…"). `accept` is an `<input accept>` string such as `".zip,application/zip"`. Return `null` on cancel. If absent, a hidden `<input type=file>` is used. Drag-and-drop always works. |
 | `platform?.extraSettings` | `ReactNode` | Rendered as an extra panel on `/settings` (rendered inside the router + providers, so it may use `useAuth`, `useApi`, `useToast`, `Link`). |
+| `platform?.aboutExtra` | `ReactNode` | F034: body of the "This app" section on `/about` (desktop: version and server). Nothing is rendered when absent. Trusted host content, rendered inside the router + providers. |
 | `platform?.openLocalProject` | `() => Promise<LocalProject \| null>` | Studio "Open → Local folder…" (desktop). May return `localFolder: { id, name }`, an opaque session-scoped handle that enables "Reload folder". Without it the Studio uses `<input webkitdirectory>`. |
 | `platform?.reloadLocalProject` | `(folderId: string) => Promise<LocalProject \| null>` | F013: re-reads a folder picked earlier in the session (no dialog). Reject with an Error when the folder is gone; the Studio then hides "Reload folder". |
 | `platform?.saveFile` | `(suggestedName: string, data: Blob) => Promise<boolean>` | Native "Save as" (desktop): Studio export, bundle download and screenshot download. Resolve `true` when saved, `false` on cancel. Without it an `<a download>` link is used. |
@@ -105,7 +106,18 @@ Hosts (e.g. native menus) drive the UI with `window` CustomEvents; each does not
 | `/settings` | Profile, avatar, notification settings (`#notifications`, per-kind switches), `platform.extraSettings` | 🔒 |
 | `/login`, `/register` | Auth (`?next=/path` redirect) | – |
 | `/docs` | "Make a game" creator guide | – |
-| `*` | 404 | – |
+| `/about` | About Pixelforge Arcade (F037): Play, Make, Share, Safety, plus a "This app" section when the host sets `platform.aboutExtra`. | – |
+| `/help` | Help and FAQ (F037). `?topic={id}` (`account`, `playing`, `controls`, `saves`, `uploading`, `screenshots`, `collections`, `posts`, `reporting`, `desktop`) scrolls to and focuses that topic; unknown values are ignored. Build links with `helpPath(id)`. | – |
+| `*` | 404 (with "Back to the arcade" and "Get help") | – |
+
+### Header, user menu and footer (F034)
+
+Each destination has one home per surface (the data lives in `nav.ts`):
+
+- **Wide header (> 860 px):** logo, main nav (`Browse`, `Creators`, `Feed` when signed in, `Studio`), search, bell, then `+ Upload` and the account menu, or `Log in` / `Sign up`. The account menu (`Profile`, `My games`, `Favorites`, `Collections` when supported, `Settings`, `Moderation` for admins, `Log out`) follows the menu-button pattern: Enter, Space or ArrowDown opens on the first item, ArrowUp on the last, arrows wrap, Home/End, Escape returns to the button, Tab closes.
+- **Narrow header (<= 860 px):** logo, bell (signed in) or `Log in`, and a menu toggle that opens `MenuSheet`. It is a modal dialog docked right with search, the account row and the Explore, Create, You and Pixelforge Arcade groups. It traps focus (`useModal`), locks page scroll, closes on Escape, the close button, a backdrop click, any route change or a switch back to wide, and slides in only without reduced motion.
+- **Footer:** brand and three columns: Play (Browse, Creators), Create (Studio, Docs, Upload) and Arcade (About, Help, Report a problem).
+- `aria-current="page"` marks the current page in the navs and breadcrumbs. The account items use `accountLinkCurrent`.
 
 ## Exports
 
@@ -133,7 +145,8 @@ Everything is exported from the package root (`src/index.ts` is the source of tr
 - **Home and discover 2 (F032, with F029 featured games):** `BrowsePage` (`BROWSE_SORTS`), the home sections `GameShelf` (`GameShelfProps`), `CreatorSpotlightSection`, `CollectionsShelf` and `TagsSection` (`SEE_ALL_LABEL`, `SEE_ALL_CREATORS_LABEL`), `FeaturedGamesDialog` (`FeaturedGamesDialogProps`); `CreatorCard` gains `headingLevel`; client methods `listCollections`, `getCreatorSpotlight`, `setFeaturedGames`; the `CreatorSpotlight`, `ListCollectionsQuery`, `FeaturedGamesRequest` and `FeaturedGamesResponse` types, `GameSort` gains `"updated"` and `UserProfileResponse` gains `featured`; helpers from `home.ts` (`HOME_SHELF_SIZE`, `HOME_COLLECTIONS_SIZE`, `HOME_TAGS_MAX`, `FEATURED_GAMES_MAX`, `BROWSE_PATH`, `browsePath`, `BrowseParams`, `LEGACY_HOME_KEYS`, `legacyHomeRedirect`, `isValidSpotlight`, and `moveItem`, exported from the package as `moveItemBy` because `moveItem` is the F008 collections helper).
 - **Controls (F009, F016):** `ControlsPanel`, `ControlsSummary`, `KeyCaptureButton`, `GamepadCaptureButton`, `useControlsSync`, `startGamepadCapture`, the action/override helpers from `controls.ts` (`validateActions`, `effectiveActions`, `readOverrides`, `useStoredOverrides`, `readBindings`, `writeBindings`, `useStoredBindings`, `keyLabel`, …), `PLAYER_CONTROLS_EVENT`.
 - **Studio:** `StudioPreview`, `CodeEditor`, `PublishDialog`, `OpenGameDialog`, `STUDIO_TEMPLATES`, the zip writer/reader (`createZip`, `createZipAsync`, `readZip`, `MAX_OPEN_ZIP_BYTES`) and the project helpers (`buildBundleZip`, `validateProject`, `projectFromZip`, `projectFromFileList`, …), `STUDIO_OPEN_FOLDER_EVENT`.
-- **Pages:** `HomePage`, `BrowsePage`, `GamePage`, `UploadPage`, `EditGamePage`, `DashboardPage`, `GameStatsPage`, `FavoritesPage`, `FeedPage`, `StudioPage`, `AdminPage`, `ProfilePage`, `FollowListPage`, `CreatorsPage`, `SettingsPage`, `NotificationsPage`, `LoginPage`, `RegisterPage`, `DocsPage`, `NotFoundPage`.
+- **Pages:** `HomePage`, `BrowsePage`, `GamePage`, `UploadPage`, `EditGamePage`, `DashboardPage`, `GameStatsPage`, `FavoritesPage`, `FeedPage`, `StudioPage`, `AdminPage`, `ProfilePage`, `FollowListPage`, `CreatorsPage`, `SettingsPage`, `NotificationsPage`, `LoginPage`, `RegisterPage`, `DocsPage`, `NotFoundPage`, `AboutPage`, `HelpPage` (+ `HELP_TOPICS`).
+- **Navigation and page parts (F034):** `MenuSheet`, `PageHeader` (`PageHeaderProps`), `Breadcrumbs` (`Crumb`), `PageError` (404 shows `NotFoundPage`; otherwise an h2 `ErrorState` with Try again), `PageLoading`, and from `nav.ts`: `MAIN_NAV`, `SHEET_GROUPS`, `ACCOUNT_ITEMS`, `visibleItems`, `FOOTER_COLUMNS`, `accountLinkCurrent`, `HELP_TOPIC_IDS`, `isHelpTopicId`, `helpPath` and the types `NavItem`, `HelpTopicId`. `EmptyState` and `ErrorState` accept `headingLevel?: 2 | 3` (default 3). `ErrorState` says "Can't reach the server" for network errors (status 0).
 - **Utils:** `formatCount`, `formatDate`, `timeAgo`, `formatScore`, `formatTimeUntil`, `errorMessage`, `looksLikeZip`, `gameVersionsPath`, …
 
 ### ApiClient

@@ -4,6 +4,7 @@ import type { GameSummary } from "../api/types";
 import { useApi } from "../context/config";
 import { useToast } from "../context/toast";
 import { EmptyState, ErrorState, Pagination, Skeleton, StarsDisplay, Thumbnail } from "../components/common";
+import { PageHeader } from "../components/PageHeader";
 import { PlaysChart } from "../components/PlaysChart";
 import { errorMessage, formatCount, formatDate, useAsync, useDocumentTitle } from "../util";
 
@@ -91,15 +92,15 @@ export function DashboardPage() {
 
   return (
     <div className="pf-container pf-page">
-      <header className="pf-pagehead pf-pagehead--row">
-        <div>
-          <h1>My games</h1>
-          <p className="pf-muted">Manage your uploads, publish drafts and see how they're doing.</p>
-        </div>
-        <Link to="/upload" className="pf-btn pf-btn--primary">
-          + Upload a game
-        </Link>
-      </header>
+      <PageHeader
+        title="My games"
+        description="Manage your uploads, publish drafts and see how they're doing."
+        actions={
+          <Link to="/upload" className="pf-btn pf-btn--primary">
+            + Upload a game
+          </Link>
+        }
+      />
 
       <div className="pf-stats pf-stats--auto">
         {stats.loading && !stats.data ? (

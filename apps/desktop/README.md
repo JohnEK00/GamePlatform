@@ -44,9 +44,13 @@ Desktop shell that mounts `<WebGameApp>` from `@webgame/ui` (hash router) inside
     and navigates to `#/studio`, so loading goes through the Studio's normal Open folder flow), Settings (`#/settings`), Quit
   - View → Home (`#/`, F032), Browse games (`#/browse`, F032), My Profile (`#/me`), Feed (Ctrl+Shift+F, `#/feed`), Notifications (Ctrl+Shift+N, `#/notifications`), Collections (Ctrl+Shift+L, `#/collections`), Creators (`#/creators`, F035), Take Screenshot
     (Ctrl+Shift+S), Controls (Ctrl+Shift+K), Reload (Ctrl+R), Toggle Fullscreen (F11), Toggle Developer Tools (debug builds only)
-  - Help → Make a game (`#/docs`), About (name + version dialog)
+  - Help → Help and FAQ (`#/help`), Make a game (`#/docs`), About (`#/about`: version and server)
 
-  Reload, fullscreen, devtools, about and quit run in Rust. Navigation items are emitted to the webview as the
+  F034: there is no native About dialog. `/about`'s "This app" section is `platform.aboutExtra` =
+  `src/DesktopAbout.tsx`, showing `Pixelforge Arcade Desktop {version}` (from `tauri.conf.json`, bundled via a `?raw`
+  import in `src/appInfo.ts`) and the configured server with a link to Settings.
+
+  Reload, fullscreen, devtools and quit run in Rust. Navigation items are emitted to the webview as the
   `app-menu` event (payload = item id) and handled in `src/nativeMenu.ts`. F11 also has a webview key listener
   (`toggle_fullscreen` command); Rust ignores a second toggle within 300 ms so the accelerator and the listener
   never double-toggle.

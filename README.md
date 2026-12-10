@@ -44,7 +44,8 @@ To seed a demo account and the example games, see [backend/README.md](backend/RE
 - **Security**: untrusted game code runs only in sandboxed iframes, owner previews use short-lived preview tokens, and rate limits protect auth, uploads and comments.
 - **Engine**: WebGL2 sprite batching, input with remappable actions, audio, scenes, tilemaps, physics, particles, tweens, bitmap and pixel fonts, 9-slice panels, menu widgets (buttons, sliders, toggles, text fields and lists), frame capture, and an F3 debug overlay. There are six example games: Space Dodge, Pixel Peaks, Brick Breaker, Ember Garden, Overclock and Kiln Clash.
 - **Studio extras**: open your own published games, publish updates with release notes, and start from templates including Time trial and Menu & HUD.
-- **Desktop**: native menu (Feed, Controls, Notifications, Collections, Creators, Take Screenshot), F11 fullscreen, native open and save dialogs, local game folders in the Studio, opt-in OS notifications, and a configurable server.
+- **Navigation & help**: one tidy header (Browse, Creators, Feed, Studio) with an account menu, a mobile menu sheet, a three-column footer, breadcrumbs on edit, stats and follower pages, shared loading and error states, and About and Help pages (`/about`, `/help?topic=`).
+- **Desktop**: native menu (Home, Browse, My Profile, Feed, Controls, Notifications, Collections, Creators, Take Screenshot, Help and FAQ, About), F11 fullscreen, native open and save dialogs, local game folders in the Studio, opt-in OS notifications, and a configurable server.
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for shipped and upcoming features and [docs/reviews/](docs/reviews/) for the review history.
 

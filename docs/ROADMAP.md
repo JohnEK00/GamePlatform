@@ -91,8 +91,8 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F035 | Explore creators page | S | shipped |
 | F032 | Home and discover 2: sectioned home page, `/browse` and creator spotlight (with F029) | M | shipped |
 | F029 | Featured games on profiles (folded into F032) | S | shipped |
-| F034 | Navigation and UI polish: header, mobile menu sheet, footer, breadcrumbs, shared states (with F037) | M | specced |
-| F037 | About and Help pages (folded into F034) | S | specced |
+| F034 | Navigation and UI polish: header, mobile menu sheet, footer, breadcrumbs, shared states (with F037) | M | shipped |
+| F037 | About and Help pages (folded into F034) | S | shipped |
 | F043 | Continue playing: recently played games | S | proposed |
 | F033 | Search page: games, creators and collections | M | proposed |
 | F041 | Link previews: Open Graph and Twitter cards for shared links | S | proposed |
@@ -434,7 +434,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: people and lists become findable. Today search only covers games and lives inside the home page.
 - **Areas**: backend (two search endpoints with indexes and limits), frontend (search page, header search, result cards). No engine changes.
 
-### F034: Navigation and UI polish (M, specced → [spec](features/F034-navigation-and-ui-polish.md); F037 folded in)
+### F034: Navigation and UI polish (M, shipped → [spec](features/F034-navigation-and-ui-polish.md); F037 folded in)
 - **Pitch**:
   - **Header:** one home per link. The wide nav is Browse, Creators, Feed (signed in) and Studio. The user menu holds Profile, My games, Favorites, Collections, Settings, Moderation and Log out, and gains APG arrow-key navigation. `Make a game`, `Admin` and the doubled Feed, Studio and Upload entries go.
   - **Mobile menu sheet** (≤ 860 px): a right-docked `role="dialog"` with search and the groups Explore, Create, You and Pixelforge Arcade. It traps focus (`useModal`), closes on Escape, ✕, a backdrop tap or navigation, returns focus to ☰, locks page scroll, and doesn't animate under reduced motion.

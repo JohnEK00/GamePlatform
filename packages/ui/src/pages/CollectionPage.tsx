@@ -9,12 +9,12 @@ import { useToast } from "../context/toast";
 import { CollectionCover, PrivateBadge } from "../components/CollectionCard";
 import { CollectionFormDialog } from "../components/CollectionFormDialog";
 import { CollectionItemRow, collectionItemTitle, type MoveDirection } from "../components/CollectionItemRow";
-import { ConfirmDialog, EmptyState, ErrorState, Skeleton, Spinner, UserLink } from "../components/common";
+import { ConfirmDialog, EmptyState, Skeleton, Spinner, UserLink } from "../components/common";
+import { PageError } from "../components/PageStates";
 import { ReportButton } from "../components/Report";
 import { PostAboutThisLink } from "../components/PostAboutThis";
 import { LINK_COPIED_MS } from "../share";
 import { errorMessage, formatDate, useAsync, useDocumentTitle } from "../util";
-import { NotFoundPage } from "./NotFoundPage";
 
 /** How long "Link copied" stays on the Copy link button (F028: lives in share.ts; re-exported for compatibility). */
 export { LINK_COPIED_MS };
@@ -320,13 +320,7 @@ export function CollectionPage() {
     }
   };
 
-  if (error && isApiError(error) && error.status === 404) return <NotFoundPage what="collection" />;
-  if (error)
-    return (
-      <div className="pf-container pf-page">
-        <ErrorState error={error} onRetry={reload} />
-      </div>
-    );
+  if (error) return <PageError error={error} onRetry={reload} what="collection" />;
   if (!coll)
     return (
       <div className="pf-container pf-page pf-collection-page" aria-busy="true">

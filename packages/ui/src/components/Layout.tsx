@@ -1,11 +1,15 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
-import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { Link, NavLink, Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../context/auth";
 import { usePlatform } from "../context/config";
+import { ACCOUNT_ITEMS, accountLinkCurrent, FOOTER_COLUMNS, MAIN_NAV, visibleItems } from "../nav";
 import { Avatar, Spinner } from "./common";
 import { NotificationBell } from "./NotificationBell";
 import { useCollectionsSupported } from "./collectionsSupport";
-import { BROWSE_PATH, browsePath } from "../home";
+import { MenuSheet } from "./MenuSheet";
+import { PageLoading } from "./PageStates";
+import { SearchBox } from "./SearchBox";
 
 export function Logo() {
   return (
@@ -25,46 +29,44 @@ export function Logo() {
   );
 }
 
-function SearchBox({ onDone }: { onDone?: () => void }) {
-  const [params] = useSearchParams();
-  const location = useLocation();
-  const navigate = useNavigate();
-  // F032: the full grid lives on /browse, so the box mirrors ?q there (and submits there).
-  const [q, setQ] = useState(location.pathname === BROWSE_PATH ? params.get("q") ?? "" : "");
-  useEffect(() => {
-    if (location.pathname === BROWSE_PATH) setQ(params.get("q") ?? "");
-  }, [location.pathname, params]);
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    navigate(browsePath({ q }));
-    onDone?.();
-  };
-  return (
-    <form className="pf-search" role="search" onSubmit={submit}>
-      <label htmlFor="pf-search-input" className="pf-sr-only">
-        Search games
-      </label>
-      <span className="pf-search__icon" aria-hidden="true">
-        ⌕
-      </span>
-      <input id="pf-search-input" type="search" placeholder="Search games…" value={q} onChange={(e) => setQ(e.target.value)} />
-    </form>
-  );
-}
-
+/** F034 0.3: the account menu (wide only), APG menu-button keyboard pattern. */
 function UserMenu() {
   const { user, logout } = useAuth();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  // Which item to focus once the menu has rendered (keyboard opening only).
+  const pendingFocus = useRef<"first" | "last" | null>(null);
   const location = useLocation();
   const collections = useCollectionsSupported();
   useEffect(() => setOpen(false), [location.pathname]);
+
+  const items = () => Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+  const focusItem = (which: "first" | "last" | number) => {
+    const list = items();
+    if (!list.length) return;
+    const i = which === "first" ? 0 : which === "last" ? list.length - 1 : ((which % list.length) + list.length) % list.length;
+    list[i].focus();
+  };
+
+  useEffect(() => {
+    if (!open || !pendingFocus.current) return;
+    const which = pendingFocus.current;
+    pendingFocus.current = null;
+    focusItem(which);
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     const onDoc = (e: MouseEvent) => {
       if (!ref.current?.contains(e.target as Node)) setOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      btnRef.current?.focus();
+    };
     document.addEventListener("mousedown", onDoc);
     document.addEventListener("keydown", onKey);
     return () => {
@@ -72,52 +74,109 @@ function UserMenu() {
       document.removeEventListener("keydown", onKey);
     };
   }, [open]);
+
   if (!user) return null;
+
+  const openWith = (which: "first" | "last") => {
+    if (open) {
+      focusItem(which);
+      return;
+    }
+    pendingFocus.current = which;
+    setOpen(true);
+  };
+
+  const onButtonKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    switch (e.key) {
+      case "Enter":
+      case " ":
+        e.preventDefault();
+        if (open) setOpen(false);
+        else openWith("first");
+        break;
+      case "ArrowDown":
+        e.preventDefault();
+        openWith("first");
+        break;
+      case "ArrowUp":
+        e.preventDefault();
+        openWith("last");
+        break;
+      case "Tab":
+        setOpen(false);
+        break;
+    }
+  };
+
+  const onMenuKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const list = items();
+    const i = list.indexOf(document.activeElement as HTMLElement);
+    switch (e.key) {
+      case "ArrowDown":
+        e.preventDefault();
+        focusItem(i + 1);
+        break;
+      case "ArrowUp":
+        e.preventDefault();
+        focusItem(i < 0 ? -1 : i - 1);
+        break;
+      case "Home":
+        e.preventDefault();
+        focusItem("first");
+        break;
+      case "End":
+        e.preventDefault();
+        focusItem("last");
+        break;
+      case "Tab":
+        // Let focus move on from the button (menu items are not Tab stops), then close.
+        btnRef.current?.focus();
+        setOpen(false);
+        break;
+    }
+  };
+
+  const onLogout = () => {
+    const btn = btnRef.current;
+    flushSync(() => {
+      setOpen(false);
+      logout();
+    });
+    if (btn && btn.isConnected) btn.focus();
+    else document.getElementById("pf-main")?.focus();
+  };
+
+  const name = user.displayName || user.username;
+  const visible = visibleItems(ACCOUNT_ITEMS, { signedIn: true, admin: user.role === "admin", collections });
+
   return (
     <div className="pf-usermenu" ref={ref}>
-      <button type="button" className="pf-usermenu__btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+      <button
+        ref={btnRef}
+        type="button"
+        className="pf-usermenu__btn"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? "pf-usermenu" : undefined}
+        onClick={() => setOpen((o) => !o)}
+        onKeyDown={onButtonKeyDown}
+      >
         <Avatar user={user} size={30} />
-        <span className="pf-usermenu__name">{user.displayName || user.username}</span>
-        <span aria-hidden="true">▾</span>
+        <span className="pf-usermenu__name">{name}</span>
+        <span aria-hidden="true">{"▾"}</span>
       </button>
       {open && (
-        <div className="pf-usermenu__menu" role="menu">
-          <Link role="menuitem" to="/me">
-            Profile
-          </Link>
-          <Link role="menuitem" to="/dashboard">
-            My games
-          </Link>
-          <Link role="menuitem" to="/feed">
-            Feed
-          </Link>
-          <Link role="menuitem" to="/notifications">
-            Notifications
-          </Link>
-          <Link role="menuitem" to="/favorites">
-            Favorites
-          </Link>
-          {collections && (
-            <Link role="menuitem" to="/collections">
-              Collections
-            </Link>
-          )}
-          <Link role="menuitem" to="/studio">
-            Studio
-          </Link>
-          {user.role === "admin" && (
-            <Link role="menuitem" to="/admin">
-              Moderation
-            </Link>
-          )}
-          <Link role="menuitem" to="/upload">
-            Upload a game
-          </Link>
-          <Link role="menuitem" to="/settings">
-            Settings
-          </Link>
-          <hr />
-          <button role="menuitem" type="button" onClick={logout}>
+        <div id="pf-usermenu" className="pf-usermenu__menu" role="menu" ref={menuRef} onKeyDown={onMenuKeyDown}>
+          {visible.map((it) => {
+            const current = accountLinkCurrent(it.id, location.pathname, user.username);
+            return (
+              <Link key={it.id} role="menuitem" tabIndex={-1} to={it.to} aria-current={current ? "page" : undefined} className={current ? "active" : undefined}>
+                {it.label}
+              </Link>
+            );
+          })}
+          <hr role="separator" />
+          <button role="menuitem" type="button" tabIndex={-1} onClick={onLogout}>
             Log out
           </button>
         </div>
@@ -156,66 +215,84 @@ export function useMediaQuery(query: string): boolean {
 export function Header() {
   const { user, loading } = useAuth();
   // The bell lives where it is seen, so DOM (Tab) order matches visual order at every width (review 4, L5):
-  // narrow: in the header row before ☰ (the nav is collapsed); wide: inside the nav, just before the actions.
+  // narrow: in the header row before ☰; wide: inside the nav, just before the actions.
   const collapsed = useMediaQuery(HEADER_COLLAPSE_QUERY);
   const location = useLocation();
-  const [navOpen, setNavOpen] = useState(false);
-  useEffect(() => setNavOpen(false), [location.pathname, location.search]);
+  // F034 0.5: the narrow menu sheet. Closed by any route change and when the layout turns wide.
+  const [sheetOpen, setSheetOpen] = useState(false);
+  useEffect(() => setSheetOpen(false), [location.pathname, location.search]);
+  useEffect(() => {
+    if (!collapsed) setSheetOpen(false);
+  }, [collapsed]);
   const next = encodeURIComponent(location.pathname + location.search);
   const onAuthPage = location.pathname === "/login" || location.pathname === "/register";
+  const loginTo = onAuthPage ? "/login" : `/login?next=${next}`;
+  const registerTo = onAuthPage ? "/register" : `/register?next=${next}`;
+  const mainNav = visibleItems(MAIN_NAV, { signedIn: !!user, admin: user?.role === "admin", collections: false });
 
   return (
-    <header className="pf-header">
-      <div className="pf-header__inner pf-container">
-        <Logo />
-        {collapsed && <NotificationBell />}
-        <button
-          type="button"
-          className="pf-iconbtn pf-header__toggle"
-          aria-label="Menu"
-          aria-expanded={navOpen}
-          aria-controls="pf-mainnav"
-          onClick={() => setNavOpen((o) => !o)}
-        >
-          ☰
-        </button>
-        <div id="pf-mainnav" className={`pf-header__nav${navOpen ? " is-open" : ""}`}>
-          <nav aria-label="Main">
-            <NavLink to={BROWSE_PATH}>Browse</NavLink>
-            <NavLink to="/creators">Creators</NavLink>
-            <NavLink to="/studio">Studio</NavLink>
-            <NavLink to="/docs">Make a game</NavLink>
-            {user && <NavLink to="/dashboard">My games</NavLink>}
-            {user && <NavLink to="/feed">Feed</NavLink>}
-            {user && <NavLink to="/favorites">Favorites</NavLink>}
-            {user?.role === "admin" && <NavLink to="/admin">Admin</NavLink>}
-          </nav>
-          <SearchBox onDone={() => setNavOpen(false)} />
-          {!collapsed && <NotificationBell />}
-          <div className="pf-header__actions">
-            {loading ? (
-              <Spinner size={18} label="Checking session" />
-            ) : user ? (
-              <>
-                <Link to="/upload" className="pf-btn pf-btn--primary pf-btn--sm">
-                  + Upload
-                </Link>
-                <UserMenu />
-              </>
-            ) : (
-              <>
-                <Link to={onAuthPage ? "/login" : `/login?next=${next}`} className="pf-btn pf-btn--ghost pf-btn--sm">
+    <>
+      <header className="pf-header">
+        <div className="pf-header__inner pf-container">
+          <Logo />
+          {collapsed ? (
+            <>
+              <NotificationBell />
+              {!user && !loading && (
+                <Link to={loginTo} className="pf-btn pf-btn--ghost pf-btn--sm">
                   Log in
                 </Link>
-                <Link to={onAuthPage ? "/register" : `/register?next=${next}`} className="pf-btn pf-btn--primary pf-btn--sm">
-                  Sign up
-                </Link>
-              </>
-            )}
-          </div>
+              )}
+              <button
+                type="button"
+                className="pf-iconbtn pf-header__toggle"
+                aria-label="Menu"
+                aria-haspopup="dialog"
+                aria-expanded={sheetOpen}
+                aria-controls={sheetOpen ? "pf-menu-sheet" : undefined}
+                onClick={() => setSheetOpen((o) => !o)}
+              >
+                {"☰"}
+              </button>
+            </>
+          ) : (
+            <div id="pf-mainnav" className="pf-header__nav">
+              <nav aria-label="Main">
+                {mainNav.map((it) => (
+                  <NavLink key={it.id} to={it.to}>
+                    {it.label}
+                  </NavLink>
+                ))}
+              </nav>
+              <SearchBox />
+              <NotificationBell />
+              <div className="pf-header__actions">
+                {loading ? (
+                  <Spinner size={18} label="Checking session" />
+                ) : user ? (
+                  <>
+                    <Link to="/upload" className="pf-btn pf-btn--primary pf-btn--sm">
+                      + Upload
+                    </Link>
+                    <UserMenu />
+                  </>
+                ) : (
+                  <>
+                    <Link to={loginTo} className="pf-btn pf-btn--ghost pf-btn--sm">
+                      Log in
+                    </Link>
+                    <Link to={registerTo} className="pf-btn pf-btn--primary pf-btn--sm">
+                      Sign up
+                    </Link>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
         </div>
-      </div>
-    </header>
+      </header>
+      {collapsed && sheetOpen && <MenuSheet onClose={() => setSheetOpen(false)} />}
+    </>
   );
 }
 
@@ -224,16 +301,34 @@ export function Footer() {
   return (
     <footer className="pf-footer">
       <div className="pf-container pf-footer__inner">
-        <span>
-          <strong>Pixelforge Arcade</strong>
-          {platform.name ? ` · ${platform.name}` : ""} — forge games, play games.
-        </span>
-        <nav aria-label="Footer">
-          <Link to={BROWSE_PATH}>Browse</Link>
-          <Link to="/creators">Creators</Link>
-          <Link to="/docs">Make a game</Link>
-          <Link to="/studio">Studio</Link>
-          <Link to="/upload">Upload</Link>
+        <div className="pf-footer__brand">
+          <p>
+            <strong>Pixelforge Arcade</strong>
+            {platform.name ? ` · ${platform.name}` : ""}
+          </p>
+          <p className="pf-muted">Forge games, play games.</p>
+        </div>
+        <nav aria-label="Footer" className="pf-footer__nav">
+          {FOOTER_COLUMNS.map((col) => (
+            <div key={col.key} className="pf-footer__col">
+              <p className="pf-footer__heading" id={`pf-footer-${col.key}`}>
+                {col.label}
+              </p>
+              <ul aria-labelledby={`pf-footer-${col.key}`}>
+                {col.links.map((l) => (
+                  <li key={l.to}>
+                    {l.exact ? (
+                      <NavLink to={l.to} end>
+                        {l.label}
+                      </NavLink>
+                    ) : (
+                      <Link to={l.to}>{l.label}</Link>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
         </nav>
       </div>
     </footer>
@@ -266,12 +361,7 @@ export function Layout() {
 export function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
   const location = useLocation();
-  if (loading)
-    return (
-      <div className="pf-center pf-pad">
-        <Spinner size={28} />
-      </div>
-    );
+  if (loading) return <PageLoading />;
   if (!user) return <Navigate to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`} replace />;
   return <>{children}</>;
 }

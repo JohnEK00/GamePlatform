@@ -21,6 +21,9 @@ export function NotFoundPage({ what = "page" }: { what?: string }) {
           <Link to="/" className="pf-btn pf-btn--primary">
             Back to the arcade
           </Link>
+          <Link to="/help" className="pf-btn pf-btn--ghost">
+            Get help
+          </Link>
         </div>
       </div>
     </div>

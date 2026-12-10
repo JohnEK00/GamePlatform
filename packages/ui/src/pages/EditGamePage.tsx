@@ -4,7 +4,9 @@ import { isApiError } from "../api/client";
 import type { Game } from "../api/types";
 import { useApi, usePlatform } from "../context/config";
 import { useToast } from "../context/toast";
-import { Alert, ConfirmDialog, EmptyState, ErrorState, ProgressBar, Skeleton, Spinner, Thumbnail } from "../components/common";
+import { Alert, ConfirmDialog, EmptyState, ProgressBar, Skeleton, Spinner, Thumbnail } from "../components/common";
+import { PageHeader } from "../components/PageHeader";
+import { PageError } from "../components/PageStates";
 import { CommentSettingsForm } from "../components/CommentSettingsForm";
 import { FileDrop } from "../components/FileDrop";
 import { GameFields, type GameFieldValues } from "../components/GameFields";
@@ -20,7 +22,6 @@ import {
   validateTags,
 } from "../util";
 import { downloadBlob } from "../studio/project";
-import { NotFoundPage } from "./NotFoundPage";
 import { BUNDLE_ACCEPT, IMAGE_ACCEPT } from "./UploadPage";
 
 function toValues(g: Game): GameFieldValues {
@@ -58,13 +59,7 @@ export function EditGamePage() {
     if (game && !values) setValues(toValues(game));
   }, [game, values]);
 
-  if (error && isApiError(error) && error.status === 404) return <NotFoundPage what="game" />;
-  if (error)
-    return (
-      <div className="pf-container pf-page">
-        <ErrorState error={error} onRetry={reload} />
-      </div>
-    );
+  if (error) return <PageError error={error} onRetry={reload} what="game" />;
   if (loading || !game || !values)
     return (
       <div className="pf-container pf-page pf-narrow">
@@ -191,12 +186,14 @@ export function EditGamePage() {
   const busy = saving || progress !== null;
   return (
     <div className="pf-container pf-page pf-narrow">
-      <header className="pf-pagehead">
-        <p className="pf-eyebrow">
-          <Link to={`/games/${game.id}`}>← {game.title}</Link>
-        </p>
-        <h1>Edit game</h1>
-      </header>
+      <PageHeader
+        title="Edit game"
+        breadcrumbs={[
+          { label: "My games", to: "/dashboard" },
+          { label: game.title, to: `/games/${game.id}` },
+          { label: "Edit" },
+        ]}
+      />
 
       <form className="pf-form pf-panel" onSubmit={save} noValidate>
         <h2 className="pf-panel__title">Details</h2>

@@ -21,6 +21,8 @@ import { PostPage } from "./pages/PostPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { LoginPage, RegisterPage } from "./pages/AuthPages";
 import { DocsPage } from "./pages/DocsPage";
+import { AboutPage } from "./pages/AboutPage";
+import { HelpPage } from "./pages/HelpPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { FavoritesPage } from "./pages/FavoritesPage";
 import { GameStatsPage } from "./pages/GameStatsPage";
@@ -175,6 +177,8 @@ export function WebGameRoutes({ extraRoutes }: { extraRoutes?: ReactNode }) {
         <Route path="login" element={<LoginPage />} />
         <Route path="register" element={<RegisterPage />} />
         <Route path="docs" element={<DocsPage />} />
+        <Route path="about" element={<AboutPage />} />
+        <Route path="help" element={<HelpPage />} />
         {extraRoutes}
         <Route path="*" element={<NotFoundPage />} />
       </Route>

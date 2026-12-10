@@ -1,16 +1,14 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { isApiError } from "../api/client";
 import type { Post } from "../api/types";
 import { useApi, useConfig } from "../context/config";
-import { ErrorState } from "../components/common";
+import { PageError } from "../components/PageStates";
 import { CopyLinkButton } from "../components/CopyLinkButton";
 import { PostCard, PostCardSkeleton } from "../components/PostCard";
 import { PostThread } from "../components/PostThread";
 import { profilePath } from "../profile";
 import { postShareUrl } from "../share";
 import { useAsync, useDocumentTitle } from "../util";
-import { NotFoundPage } from "./NotFoundPage";
 import type { PostsLocationState } from "./ProfileSections";
 
 /**
@@ -33,13 +31,7 @@ export function PostPage() {
   const name = post ? post.author.displayName || post.author.username : "";
   useDocumentTitle(post ? `Post by ${name}` : undefined);
 
-  if (error && isApiError(error) && error.status === 404) return <NotFoundPage what="post" />;
-  if (error)
-    return (
-      <div className="pf-container pf-page pf-post-page">
-        <ErrorState error={error} onRetry={reload} />
-      </div>
-    );
+  if (error) return <PageError error={error} onRetry={reload} what="post" className="pf-post-page" />;
   if (!post || loading)
     return (
       <div className="pf-container pf-page pf-post-page" aria-busy="true">

@@ -7,6 +7,7 @@ import { useApi } from "../context/config";
 import { useAuth } from "../context/auth";
 import { useToast } from "../context/toast";
 import { ConfirmDialog, EmptyState, ErrorState, Pagination, Skeleton, UserLink } from "../components/common";
+import { PageHeader } from "../components/PageHeader";
 import { REPORT_REASONS } from "../components/Report";
 import { postPath, postReplyPath } from "../posts";
 import { TabPanel, Tabs } from "../components/Tabs";
@@ -262,12 +263,11 @@ export function AdminPage() {
 
   return (
     <div className="pf-container pf-page">
-      <header className="pf-pagehead pf-pagehead--row">
-        <div>
-          <h1>Moderation</h1>
-          <p className="pf-muted">Review reported games, comments, screenshots, collections and profiles.</p>
-        </div>
-      </header>
+      <PageHeader
+        className="pf-pagehead--row"
+        title="Moderation"
+        description="Review reported games, comments, screenshots, collections and profiles."
+      />
       <Tabs
         id={STATUS_TABS_ID}
         label="Report status"
