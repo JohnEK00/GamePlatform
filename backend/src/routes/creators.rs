@@ -157,7 +157,7 @@ pub async fn list_creators(
     let per_page = per_page.clamp(1, CREATORS_PER_PAGE_MAX);
     let offset = page_offset(page, per_page);
 
-    let snap = creators_snapshot::snapshot(&state).await;
+    let snap = creators_snapshot::snapshot(&state).await?;
     let total = snap.len() as i64;
     let mut items = snap.page(sort, offset, per_page);
     drop(snap);
@@ -209,21 +209,16 @@ fn spotlight_games_sql() -> String {
 
 /// `GET /api/creators/spotlight` (🔓, F032). The eligible creators, `N` and the creator row
 /// come from the creators snapshot (review 12 M1), ordered by user id; the games and
-/// `isFollowing` are read live.
+/// `isFollowing` are read live. Review 13 L1: the pick is memoised per UTC day
+/// ([`creators_snapshot::CreatorsCache::spotlight_pick`]).
 pub async fn get_spotlight(
     State(state): State<AppState>,
     viewer: MaybeAuthUser,
 ) -> AppResult<Json<CreatorSpotlight>> {
     let now = Utc::now();
     let day = now.format("%Y-%m-%d").to_string();
-    let snap = creators_snapshot::snapshot(&state).await;
-    let n = snap.len() as i64;
-    let creator = if n > 0 {
-        let index = spotlight_index(utc_day_number(now), n);
-        snap.by_id_index(index as usize)
-    } else {
-        None
-    };
+    let snap = creators_snapshot::snapshot(&state).await?;
+    let creator = state.creators.spotlight_pick(&snap, utc_day_number(now));
     drop(snap);
     let Some(creator) = creator else {
         return Ok(Json(CreatorSpotlight {

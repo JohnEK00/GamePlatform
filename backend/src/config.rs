@@ -38,8 +38,9 @@ pub struct Config {
     /// inline instead (tests).
     pub trending_ttl: std::time::Duration,
     /// Review 12 M1: creators snapshot refresh cadence (`CREATORS_TTL_SECS`, default 60) for
-    /// `GET /api/creators` and `/api/creators/spotlight`. 0 = no background task; every read
-    /// rebuilds inline instead (tests, development).
+    /// `GET /api/creators` and `/api/creators/spotlight`; review 13 M1: also the
+    /// explore-collections snapshot of `GET /api/collections`. 0 = no background task; every
+    /// read rebuilds inline instead (tests, development).
     pub creators_ttl: std::time::Duration,
     /// F007: `pollAfterSecs` of `GET /api/notifications/unread-count`
     /// (`NOTIFICATION_POLL_SECS`, default 60, 15-600).

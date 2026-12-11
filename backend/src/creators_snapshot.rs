@@ -8,28 +8,25 @@
 //! memory behind an `Arc`. Requests clone the `Arc`, slice their page and compute only
 //! `isFollowing` for the page's ids (one query).
 //!
-//! Freshness (the same pattern as F003 [`crate::trending`]):
-//! - `CREATORS_TTL_SECS` (default [`crate::config::DEFAULT_CREATORS_TTL_SECS`] = 60) > 0: the
-//!   snapshot is built at startup and then by a background task every TTL. New creators, new
-//!   or unpublished games, plays, follower counts and profile changes (name, avatar, banner,
-//!   bio) show up on these two endpoints after the next refresh, so at most one TTL late.
-//! - `CREATORS_TTL_SECS = 0`: no background task; every read rebuilds the snapshot inline
-//!   first (tests and development).
-//! - If no snapshot was ever built (the startup refresh failed), a read builds one inline.
-//! - Refreshes are single flight; a failed refresh keeps the previous snapshot and backs off
-//!   for [`crate::trending::FAILURE_BACKOFF`].
+//! Freshness, single flight, failure backoff and the "never built" 503: see
+//! [`crate::snapshot`]. With `CREATORS_TTL_SECS` (default
+//! [`crate::config::DEFAULT_CREATORS_TTL_SECS`] = 60) > 0, new creators, new or unpublished
+//! games, plays, follower counts and profile changes (name, avatar, banner, bio) show up on
+//! these two endpoints after the next refresh, so at most one TTL late. Exception (review 13
+//! L2): an admin `clearProfile` patches the user's row at once ([`CreatorsCache::clear_profile`]).
+//!
+//! Review 13 L1: the spotlight pick is memoised per UTC day ([`CreatorsCache::spotlight_pick`]).
 
 use std::cmp::Ordering as CmpOrdering;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
-use std::time::Instant;
+use std::sync::{Arc, Mutex};
 
 use sqlx::{Row, SqlitePool};
 
 use crate::AppState;
+use crate::error::AppResult;
 use crate::models::{banner_url, user_ref_from_row};
-use crate::routes::creators::{Creator, CreatorSort, creator_sql};
-use crate::trending::FAILURE_BACKOFF;
+use crate::routes::creators::{Creator, CreatorSort, creator_sql, spotlight_index};
+use crate::snapshot::{Snapshot, SnapshotCache, lock, next_wait};
 
 /// One computed creator row, as served (with `is_following = false`).
 #[derive(Debug, Clone)]
@@ -41,7 +38,7 @@ pub struct SnapshotRow {
 
 /// An immutable snapshot: the rows ordered by user id ascending (the F032 spotlight order),
 /// plus the row indexes in each F035 order.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct CreatorsSnapshot {
     rows: Vec<SnapshotRow>,
     popular: Vec<usize>,
@@ -121,6 +118,40 @@ impl CreatorsSnapshot {
     pub fn by_id_index(&self, index: usize) -> Option<Creator> {
         self.rows.get(index).map(|r| r.creator.clone())
     }
+
+    /// Position of `user_id` in user-id order (`None` when not a creator in this snapshot).
+    fn position(&self, user_id: &str) -> Option<usize> {
+        self.rows
+            .binary_search_by(|r| r.creator.user.id.as_str().cmp(user_id))
+            .ok()
+    }
+
+    /// The creator with this user id, if they are in the snapshot.
+    pub fn by_id(&self, user_id: &str) -> Option<Creator> {
+        self.position(user_id).and_then(|i| self.by_id_index(i))
+    }
+
+    /// Review 13 L2: a copy with `user_id`'s profile fields cleared as the admin
+    /// `clearProfile` action does (display name ← username, no avatar, banner or bio). `None`
+    /// when the user isn't in the snapshot. No order depends on these fields.
+    fn with_profile_cleared(&self, user_id: &str) -> Option<Self> {
+        let i = self.position(user_id)?;
+        let mut next = self.clone();
+        let c = &mut next.rows[i].creator;
+        c.user.display_name = c.user.username.clone();
+        c.user.avatar_url = None;
+        c.banner_url = None;
+        c.bio_excerpt.clear();
+        Some(next)
+    }
+}
+
+impl Snapshot for CreatorsSnapshot {
+    const NAME: &'static str = "creators";
+
+    fn load(db: &SqlitePool) -> impl std::future::Future<Output = sqlx::Result<Self>> + Send {
+        load(db)
+    }
 }
 
 /// Compute the snapshot rows (one statement: [`creator_sql`] without a limit).
@@ -154,24 +185,23 @@ pub async fn load(db: &SqlitePool) -> sqlx::Result<CreatorsSnapshot> {
     Ok(CreatorsSnapshot::from_rows(out))
 }
 
-#[derive(Default)]
-struct Inner {
-    snapshot: RwLock<Option<Arc<CreatorsSnapshot>>>,
-    last: Mutex<Option<Instant>>,
-    last_failure: Mutex<Option<Instant>>,
-    flight: tokio::sync::Mutex<()>,
-    refreshes: AtomicU64,
-    failures: AtomicU64,
-}
-
-/// Process-wide creator snapshot (in `AppState`).
+/// Process-wide creator snapshot (in `AppState`): the shared [`SnapshotCache`] (reached
+/// through `Deref`: `refresh_now`, `current`, `refresh_count`, `failure_count`, …) plus the
+/// review 13 L1 spotlight memo.
 #[derive(Clone, Default)]
 pub struct CreatorsCache {
-    inner: Arc<Inner>,
+    snap: SnapshotCache<CreatorsSnapshot>,
+    /// `(UTC day number, user id)` of the day's spotlight pick. In memory only: a restart
+    /// forgets it, and the first read after the restart picks again.
+    spotlight: Arc<Mutex<Option<(i64, String)>>>,
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|p| p.into_inner())
+impl std::ops::Deref for CreatorsCache {
+    type Target = SnapshotCache<CreatorsSnapshot>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.snap
+    }
 }
 
 impl CreatorsCache {
@@ -179,109 +209,70 @@ impl CreatorsCache {
         Self::default()
     }
 
-    /// Successful refreshes since startup (observability and tests).
-    pub fn refresh_count(&self) -> u64 {
-        self.inner.refreshes.load(Ordering::Relaxed)
-    }
-
-    /// Failed refreshes since startup.
-    pub fn failure_count(&self) -> u64 {
-        self.inner.failures.load(Ordering::Relaxed)
-    }
-
-    /// The current snapshot (`None` before the first successful refresh).
-    pub fn current(&self) -> Option<Arc<CreatorsSnapshot>> {
-        self.inner
-            .snapshot
-            .read()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
-    }
-
-    fn is_fresh(&self, ttl: std::time::Duration) -> bool {
-        lock(&self.inner.last).is_some_and(|t| t.elapsed() < ttl)
-    }
-
-    fn in_backoff(&self) -> bool {
-        lock(&self.inner.last_failure).is_some_and(|t| t.elapsed() < FAILURE_BACKOFF)
-    }
-
-    /// Rebuild now (single flight with any other caller). Returns `true` on success; a failure
-    /// is logged, keeps the previous snapshot and starts the backoff. Tests call this to force
-    /// a refresh.
-    pub async fn refresh_now(&self, db: &SqlitePool) -> bool {
-        let _flight = self.inner.flight.lock().await;
-        self.run_locked(db).await
-    }
-
-    async fn run_locked(&self, db: &SqlitePool) -> bool {
-        match load(db).await {
-            Ok(s) => {
-                *self
-                    .inner
-                    .snapshot
-                    .write()
-                    .unwrap_or_else(|p| p.into_inner()) = Some(Arc::new(s));
-                *lock(&self.inner.last) = Some(Instant::now());
-                *lock(&self.inner.last_failure) = None;
-                self.inner.refreshes.fetch_add(1, Ordering::Relaxed);
-                true
-            }
-            Err(e) => {
-                *lock(&self.inner.last_failure) = Some(Instant::now());
-                self.inner.failures.fetch_add(1, Ordering::Relaxed);
-                tracing::warn!(error = %e, "creators refresh failed; serving stale snapshot");
-                false
-            }
+    /// Review 13 L1: the F032 spotlight creator for UTC day `day` from `snap`.
+    /// - The first call on day `day` picks index `spotlight_index(day, N)` in user-id order
+    ///   and remembers `(day, user id)`.
+    /// - Later calls on the same day return that creator (with the snapshot's current row) for
+    ///   as long as they are still in the snapshot, whatever happens to `N` or the id order.
+    /// - If they have left the snapshot (no published game left), the call picks again with
+    ///   the current `N` and remembers the new pick.
+    /// - A new day picks again. `None` when there are no creators.
+    pub fn spotlight_pick(&self, snap: &CreatorsSnapshot, day: i64) -> Option<Creator> {
+        let mut memo = lock(&self.spotlight);
+        if let Some((d, id)) = memo.as_ref()
+            && *d == day
+            && let Some(c) = snap.by_id(id)
+        {
+            return Some(c);
         }
+        if snap.is_empty() {
+            return None;
+        }
+        let index = spotlight_index(day, snap.len() as i64);
+        let c = snap.by_id_index(usize::try_from(index).ok()?)?;
+        *memo = Some((day, c.user.id.clone()));
+        Some(c)
     }
 
-    /// Rebuild when older than `ttl` (or never built), unless in backoff. Concurrent callers
-    /// wait for the running rebuild and re-check.
-    pub async fn ensure_fresh_with(&self, db: &SqlitePool, ttl: std::time::Duration) {
-        if self.is_fresh(ttl) || self.in_backoff() {
-            return;
-        }
-        let _flight = self.inner.flight.lock().await;
-        if self.is_fresh(ttl) || self.in_backoff() {
-            return;
-        }
-        self.run_locked(db).await;
+    /// Review 13 L2: after an admin `clearProfile`, clear the user's name, avatar, banner and
+    /// bio in the snapshot at once instead of at the next refresh. Waits for a running refresh
+    /// first, so that refresh can't put the old values back; any later refresh reads the
+    /// cleared row.
+    pub async fn clear_profile(&self, user_id: &str) {
+        self.snap.patch(|s| s.with_profile_cleared(user_id)).await;
     }
 }
 
-/// Request-path read: with `CREATORS_TTL_SECS = 0` rebuild inline first; otherwise use the
-/// snapshot as it is (built inline only if none exists yet). Empty when no snapshot could be
-/// built at all (the error was logged).
-pub async fn snapshot(state: &AppState) -> Arc<CreatorsSnapshot> {
-    let cache = &state.creators;
-    let ttl = state.config.creators_ttl;
-    if ttl.is_zero() {
-        cache
-            .ensure_fresh_with(&state.db, std::time::Duration::ZERO)
-            .await;
-    } else if cache.current().is_none() {
-        cache.ensure_fresh_with(&state.db, ttl).await;
-    }
-    cache.current().unwrap_or_default()
+/// Request-path read of the creators snapshot (see [`SnapshotCache::read`]): 503
+/// `unavailable` with `Retry-After` when no snapshot could ever be built.
+pub async fn snapshot(state: &AppState) -> AppResult<Arc<CreatorsSnapshot>> {
+    state
+        .creators
+        .read(&state.db, state.config.creators_ttl)
+        .await
 }
 
-/// Background refresh every `CREATORS_TTL_SECS` (retrying after `min(TTL, FAILURE_BACKOFF)`
-/// on failure); `None` when the TTL is 0. Startup already refreshed in `AppState::new`.
+/// Background refresh of the discover snapshots every `CREATORS_TTL_SECS`: the creators
+/// snapshot (then the spotlight memo for the current UTC day) and the review 13 M1 explore
+/// collections snapshot. Retries after `min(TTL, FAILURE_BACKOFF)` when either fails; `None`
+/// when the TTL is 0. Startup already built both in `AppState::new`.
 pub fn spawn_refresh(state: &AppState) -> Option<tokio::task::JoinHandle<()>> {
     let ttl = state.config.creators_ttl;
     (!ttl.is_zero()).then(|| {
         let db = state.db.clone();
-        let cache = state.creators.clone();
+        let creators = state.creators.clone();
+        let explore = state.explore.clone();
         tokio::spawn(async move {
             let mut wait = ttl;
             loop {
                 tokio::time::sleep(wait).await;
-                wait = if cache.refresh_now(&db).await {
-                    ttl
-                } else {
-                    ttl.min(FAILURE_BACKOFF)
-                };
+                let ok = creators.refresh_now(&db).await;
+                if let Some(snap) = creators.current() {
+                    let day = crate::routes::creators::utc_day_number(chrono::Utc::now());
+                    creators.spotlight_pick(&snap, day);
+                }
+                let ok = explore.refresh_now(&db).await && ok;
+                wait = next_wait(ok, ttl);
             }
         })
     })
@@ -352,5 +343,61 @@ mod tests {
         assert_eq!(s.by_id_index(2).unwrap().user.id, "c");
         assert!(s.by_id_index(3).is_none());
         assert!(CreatorsSnapshot::default().is_empty());
+        assert_eq!(s.by_id("b").unwrap().user.username, "bob");
+        assert!(s.by_id("z").is_none());
+    }
+
+    fn snap(ids: &[&str]) -> CreatorsSnapshot {
+        CreatorsSnapshot::from_rows(
+            ids.iter()
+                .map(|id| row(id, id, 0, 0, "2026-01-01", "2026-01-01"))
+                .collect(),
+        )
+    }
+
+    fn pick(c: &CreatorsCache, s: &CreatorsSnapshot, day: i64) -> Option<String> {
+        c.spotlight_pick(s, day).map(|c| c.user.id)
+    }
+
+    /// Review 13 L1: the pick is kept for the day while the creator stays eligible.
+    #[test]
+    fn spotlight_memo_per_day() {
+        let c = CreatorsCache::new();
+        // Day 20797 (2026-12-10): N = 3 → index 20797 mod 3 = 1 → "m".
+        let three = snap(&["d", "m", "t"]);
+        assert_eq!(pick(&c, &three, 20_797).as_deref(), Some("m"));
+        // N grows to 5 and positions shift: a fresh pick would be index 2 = "d".
+        let five = snap(&["a", "b", "d", "m", "t"]);
+        assert_eq!(spotlight_index(20_797, 5), 2);
+        assert_eq!(pick(&c, &five, 20_797).as_deref(), Some("m"));
+        // "m" stops being a creator: re-pick from the current snapshot (N = 4 → index 1).
+        let without = snap(&["a", "b", "d", "t"]);
+        assert_eq!(pick(&c, &without, 20_797).as_deref(), Some("b"));
+        // The new pick is remembered too, even when "m" comes back.
+        assert_eq!(pick(&c, &five, 20_797).as_deref(), Some("b"));
+        // A new day picks again.
+        assert_eq!(pick(&c, &five, 20_798).as_deref(), Some("m"));
+        // No creators: nothing, and the next non-empty read picks.
+        assert_eq!(pick(&c, &CreatorsSnapshot::default(), 20_799), None);
+        assert_eq!(pick(&c, &three, 20_799).as_deref(), Some("d"));
+    }
+
+    /// Review 13 L2: the moderation patch clears only the profile fields of one row.
+    #[test]
+    fn profile_clear_patch() {
+        let mut s = snap(&["a", "b"]);
+        for r in &mut s.rows {
+            r.creator.user.display_name = "Shown".into();
+            r.creator.user.avatar_url = Some("/x".into());
+            r.creator.banner_url = Some("/y".into());
+            r.creator.bio_excerpt = "bio".into();
+        }
+        let p = s.with_profile_cleared("b").unwrap();
+        let b = p.by_id("b").unwrap();
+        assert_eq!(b.user.display_name, "b");
+        assert!(b.user.avatar_url.is_none() && b.banner_url.is_none());
+        assert_eq!(b.bio_excerpt, "");
+        assert_eq!(p.by_id("a").unwrap().user.display_name, "Shown");
+        assert!(s.with_profile_cleared("zz").is_none());
     }
 }

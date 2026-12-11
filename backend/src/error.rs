@@ -24,6 +24,9 @@ pub enum AppError {
     PayloadTooLarge(String),
     #[error("{0}")]
     ServiceUnavailable(String),
+    /// Review 13 L3: 503 `unavailable` with `Retry-After: retry_after` seconds.
+    #[error("{message}")]
+    Unavailable { message: String, retry_after: u64 },
     /// 429 with `Retry-After: retry_after` seconds.
     #[error("Too many requests; try again in {retry_after} seconds")]
     RateLimited { retry_after: u64 },
@@ -47,7 +50,9 @@ impl AppError {
             AppError::NotFound(_) => StatusCode::NOT_FOUND,
             AppError::Conflict(_) => StatusCode::CONFLICT,
             AppError::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
-            AppError::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+            AppError::ServiceUnavailable(_) | AppError::Unavailable { .. } => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
             AppError::RateLimited { .. } | AppError::SlowMode { .. } => {
                 StatusCode::TOO_MANY_REQUESTS
             }
@@ -64,7 +69,7 @@ impl AppError {
             AppError::NotFound(_) => "not_found",
             AppError::Conflict(_) => "conflict",
             AppError::PayloadTooLarge(_) => "payload_too_large",
-            AppError::ServiceUnavailable(_) => "unavailable",
+            AppError::ServiceUnavailable(_) | AppError::Unavailable { .. } => "unavailable",
             AppError::RateLimited { .. } => "rate_limited",
             AppError::SlowMode { .. } => "slow_mode",
             AppError::Internal(_) => "internal",
@@ -99,7 +104,10 @@ impl IntoResponse for AppError {
         };
         let body = json!({ "error": { "code": self.code(), "message": message } });
         let mut res = (self.status(), axum::Json(body)).into_response();
-        if let AppError::RateLimited { retry_after } | AppError::SlowMode { retry_after } = self {
+        if let AppError::RateLimited { retry_after }
+        | AppError::SlowMode { retry_after }
+        | AppError::Unavailable { retry_after, .. } = self
+        {
             res.headers_mut().insert(
                 axum::http::header::RETRY_AFTER,
                 axum::http::HeaderValue::from(retry_after.max(1)),

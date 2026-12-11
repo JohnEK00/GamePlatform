@@ -648,6 +648,10 @@ pub async fn clear_profile(state: &AppState, user_id: &str) -> AppResult<()> {
         .storage
         .remove_images(&state.storage.banners_dir(), user_id)
         .await;
+    // Review 13 L2: the cleared name, bio, avatar and banner leave `/api/creators` and the
+    // spotlight now, not at the next snapshot refresh. (The explore-collections snapshot
+    // holds only ids; owners are read live.)
+    state.creators.clear_profile(user_id).await;
     Ok(())
 }
 

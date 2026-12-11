@@ -2397,3 +2397,14 @@ type PersonResult = {
 - People search exposes only what profiles already show publicly (name, username, avatar, bio excerpt, published-game and follower counts) and never matches on email.
 - Private collections, unpublished games and tags used only by unpublished games are never listed or counted, for any viewer.
 - Recent searches are stored only on the device (`localStorage`); the server keeps no search history and logs no `q` beyond the normal request log.
+
+## Review-fix additions (REVIEW-2026-12-10-13)
+- **`GET /api/collections` (M1)** is served from a snapshot, refreshed every `CREATORS_TTL_SECS` (default 60 s) along with the creators snapshot.
+  - **What the snapshot holds:** the eligible collection ids in order.
+  - **What is read live:** each page's rows, including `gameCount`, cover images, owner and title. The eligibility rule is checked again live for each row.
+  - **Staleness:**
+    - A collection that newly becomes eligible, a change in order after an update, and `total` can each be up to one TTL plus one refresh late.
+    - A collection that is made private, deleted, or drops below 3 published games disappears at once. So within that window a page can come back shorter than `perPage`, and `total` can be slightly off.
+- **503 when no snapshot exists (L3).** `GET /api/creators`, `GET /api/creators/spotlight` and `GET /api/collections` return 503 `unavailable` with `Retry-After` (1–60 s) when no snapshot has ever been built and an inline build fails. The message is `The {creators|collections} list is temporarily unavailable; try again in {n} seconds`. A failed refresh keeps serving the previous snapshot.
+- **Spotlight (L1):** the pick is memoised per UTC day. The same creator is shown all day while they stay eligible. If they become ineligible, a new pick is made, noticed within one TTL. A server restart may also pick again.
+- **`clearProfile` (L2)** updates `/creators` and the spotlight immediately: the display name reverts to the username, and the avatar, banner and bio are cleared.

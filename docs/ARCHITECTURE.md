@@ -2233,3 +2233,27 @@ Search page with the F036 tags index (spec: `docs/features/F033-search-page.md`;
   - backend-dev: `migrations/0028_f033.sql` (new), `routes/search.rs` (new), `routes/mod.rs`, `routes/games.rs`, `ratelimit.rs`, `tests/f033.rs` (new), `tests/f032.rs` (one message), `backend/README.md`.
   - frontend-dev: `api/types.ts`, `api/client.ts`, `search.ts` (new), `components/PersonRow.tsx` (new), `pages/SearchPage.tsx` (new), `components/SearchBox.tsx`, `components/HomeSections.tsx`, `pages/BrowsePage.tsx`, `pages/HelpPage.tsx`, `nav.ts`, `WebGameApp.tsx`, `index.ts`, `styles.css`, `packages/ui/README.md` and tests.
   - desktop-dev: `src-tauri/src/menu.rs`, `src/nativeMenu.ts`, `src/__tests__/nativeMenu.test.ts`, `src/__tests__/f033.desktop.test.tsx` (new), `apps/desktop/README.md`.
+
+### Review-fix additions (REVIEW-2026-12-10-13)
+- **Shared snapshot cache.** `backend/src/snapshot.rs` holds the single-flight, backoff and failure-counter machinery. It is used by:
+  - `creators_snapshot.rs`, which also holds the per-UTC-day spotlight memo and `clear_profile` (patches one user's row in place);
+  - `collections_snapshot.rs`, the explore collections, held in `AppState.explore`.
+  
+  Both are built at startup and refreshed by the creators background task every `CREATORS_TTL_SECS`. If there's no snapshot, a read tries one inline build. If that fails, it returns `AppError::Unavailable` (503 `unavailable` with `Retry-After`).
+- **Explore collections.** The refresh runs `explore_ids_sql` once and keeps the eligible ids, ordered `updated_at DESC, id DESC`. A request:
+  1. slices those ids;
+  2. looks up at most 48 rows by primary key with `explore_page_sql`, which re-checks the full eligibility rule;
+  3. calls `summaries_for`.
+  
+  A page past the end runs no row query.
+- **CROSS JOIN for SQLite statistics.** Once SQLite has statistics (the periodic `PRAGMA optimize`), it reversed the published-game count and walked `idx_games_pub_new` for every collection: over 6 minutes at full scale. Connections opened before `ANALYZE` also picked different plans for `summaries_for` (about 560 ms against 2.7 ms).
+  - **Fix:** the eligibility rule and `summaries_for` now use `CROSS JOIN` (collections → items → games), which SQLite never reorders. The "small and index-backed" claim above only holds with that join order. A test checks the plans with statistics present.
+  - **Not yet changed:** `USER_COLLECTIONS_FILTER` uses the same join under an `OR` and hasn't been measured.
+- **Timings** (debug build; 40,000 collections, 2,000 eligible):
+
+  | Request | Before | After |
+  |---|---|---|
+  | Home page call | 125 ms | 0.8 ms |
+  | Page past the end | 1.3 s | 0.09 ms |
+
+  Each refresh takes about 164 ms once per TTL.

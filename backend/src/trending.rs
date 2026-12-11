@@ -211,7 +211,8 @@ pub const OPTIMIZE_EVERY: std::time::Duration = std::time::Duration::from_secs(6
 pub struct Maintenance {
     /// Trending refresh; `None` when `TRENDING_TTL_SECS = 0`.
     pub trending: Option<tokio::task::JoinHandle<()>>,
-    /// Review 12 M1 creators snapshot refresh; `None` when `CREATORS_TTL_SECS = 0`.
+    /// Review 12 M1 creators snapshot refresh (and, review 13 M1, the explore-collections
+    /// snapshot); `None` when `CREATORS_TTL_SECS = 0`.
     pub creators: Option<tokio::task::JoinHandle<()>>,
     /// [`Housekeeping`]; always running.
     pub housekeeping: tokio::task::JoinHandle<()>,

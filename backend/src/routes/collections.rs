@@ -305,9 +305,12 @@ pub async fn summaries_for(
         return Ok(Vec::new());
     }
     let placeholders = vec!["?"; rows.len()].join(", ");
+    // Review 13 M1: `CROSS JOIN` keeps the order fixed: the page's items by collection, then
+    // each game by PK. Without it, some connections planned the `published = 1 OR owner_id = ?`
+    // filter from `games` (about 0.5 s for 48 collections on a 30,000-game catalogue).
     let sql = format!(
         "SELECT cg.collection_id, g.id, g.thumbnail_ext, g.thumbnail_version \
-         FROM collection_games cg JOIN games g ON g.id = cg.game_id \
+         FROM collection_games cg CROSS JOIN games g ON g.id = cg.game_id \
          WHERE cg.collection_id IN ({placeholders}) AND (g.published = 1 OR g.owner_id = ?) \
          ORDER BY cg.collection_id, cg.position, cg.added_at, cg.game_id"
     );
@@ -905,13 +908,41 @@ pub const EXPLORE_PER_PAGE_DEFAULT: i64 = 12;
 /// F032: `GET /api/collections` largest `perPage`; larger values are clamped to it.
 pub const EXPLORE_PER_PAGE_MAX: i64 = 48;
 
-/// F032 explore filter (alias `c`), shared by the count and the page so `total` matches.
-/// `EXPLORE_MIN_GAMES` is a Rust constant, never input.
-fn explore_where() -> String {
+/// F032 explore eligibility (alias `c`): public, with at least [`EXPLORE_MIN_GAMES`] published
+/// games. `visibility` is the column expression (`c.visibility`, or `+c.visibility` to keep
+/// SQLite off the visibility index). `EXPLORE_MIN_GAMES` is a Rust constant, never input.
+///
+/// Review 13 M1: `CROSS JOIN` fixes the join order (SQLite never reorders it): the collection's
+/// items by `collection_games` PK, then each game by `games` PK. With `ANALYZE` statistics
+/// (which `PRAGMA optimize` keeps), a plain `JOIN` was planned from
+/// `idx_games_pub_new (published=?)` instead, walking every published game for each
+/// collection.
+fn explore_rule(visibility: &str) -> String {
     format!(
-        "WHERE c.visibility = 'public' \
-           AND (SELECT COUNT(*) FROM collection_games cg JOIN games g ON g.id = cg.game_id \
+        "{visibility} = 'public' \
+           AND (SELECT COUNT(*) FROM collection_games cg CROSS JOIN games g ON g.id = cg.game_id \
                 WHERE cg.collection_id = c.id AND g.published = 1) >= {EXPLORE_MIN_GAMES}"
+    )
+}
+
+/// Review 13 M1: the explore snapshot refresh ([`crate::collections_snapshot`]). Every eligible
+/// collection id in list order (`updated_at DESC, id DESC`, via
+/// `idx_collections_public_updated`). Runs once per `CREATORS_TTL_SECS`, never per request.
+pub fn explore_ids_sql() -> String {
+    format!(
+        "SELECT c.id FROM collections c WHERE {} ORDER BY c.updated_at DESC, c.id DESC",
+        explore_rule("c.visibility")
+    )
+}
+
+/// Review 13 M1: one page of the explore list. `?1` = JSON array of the page's ids from the
+/// snapshot. Each id is a primary-key lookup (`+c.visibility` keeps the planner off the
+/// visibility index) and the full eligibility rule is checked again live. The caller puts
+/// the rows back in snapshot order.
+pub fn explore_page_sql() -> String {
+    format!(
+        "{COLLECTION_SELECT} WHERE c.id IN (SELECT value FROM json_each(?1)) AND {}",
+        explore_rule("+c.visibility")
     )
 }
 
@@ -924,6 +955,10 @@ pub struct ExploreCollectionsQuery {
 
 /// `GET /api/collections` (🔓, F032): public collections with at least
 /// [`EXPLORE_MIN_GAMES`] published games, most recently updated first. No rate limit.
+/// Review 13 M1: `total` and the order come from the explore snapshot
+/// ([`crate::collections_snapshot`], up to `CREATORS_TTL_SECS` old); the page's rows are read
+/// live by id and re-checked against the rule. 503 `unavailable` with `Retry-After` when the
+/// snapshot was never built.
 pub async fn list_collections(
     State(state): State<AppState>,
     viewer: MaybeAuthUser,
@@ -935,18 +970,31 @@ pub async fn list_collections(
         EXPLORE_PER_PAGE_DEFAULT,
     )?;
     let per_page = per_page.clamp(1, EXPLORE_PER_PAGE_MAX);
-    let filter = explore_where();
-    let total: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM collections c {filter}"))
-        .fetch_one(&state.db)
+    let snap = state
+        .explore
+        .read(&state.db, state.config.creators_ttl)
         .await?;
-    let rows = sqlx::query(&format!(
-        "{COLLECTION_SELECT} {filter} ORDER BY c.updated_at DESC, c.id DESC LIMIT ?1 OFFSET ?2"
-    ))
-    .bind(per_page)
-    .bind(page_offset(page, per_page))
-    .fetch_all(&state.db)
-    .await?;
-    let rows = collections_from_rows(&rows)?;
+    let total = snap.len() as i64;
+    let ids: Vec<String> = snap.page(page_offset(page, per_page), per_page).to_vec();
+    drop(snap);
+    let rows = if ids.is_empty() {
+        Vec::new()
+    } else {
+        let ids_json =
+            serde_json::to_string(&ids).map_err(|e| AppError::Internal(format!("json: {e}")))?;
+        let rows = sqlx::query(&explore_page_sql())
+            .bind(ids_json)
+            .fetch_all(&state.db)
+            .await?;
+        let mut rows = collections_from_rows(&rows)?;
+        let pos: HashMap<&str, usize> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (id.as_str(), i))
+            .collect();
+        rows.sort_by_key(|r| pos.get(r.id.as_str()).copied().unwrap_or(usize::MAX));
+        rows
+    };
     Ok(Json(Page {
         items: summaries_for(&state, &rows, viewer.id()).await?,
         total,

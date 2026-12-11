@@ -4,6 +4,7 @@ pub mod activity;
 pub mod auth;
 pub mod bests;
 pub mod bundle;
+pub mod collections_snapshot;
 pub mod config;
 pub mod controls_backfill;
 pub mod creators_snapshot;
@@ -18,6 +19,7 @@ pub mod ratelimit;
 pub mod routes;
 pub mod screenshots;
 pub mod seed;
+pub mod snapshot;
 pub mod storage;
 pub mod trending;
 pub mod versions;
@@ -49,6 +51,8 @@ pub struct AppState {
     pub trending: trending::TrendingCache,
     /// Review 12 M1: creator rows for `/api/creators` and `/api/creators/spotlight`.
     pub creators: creators_snapshot::CreatorsCache,
+    /// Review 13 M1: eligible collection ids for `GET /api/collections` (same TTL).
+    pub explore: collections_snapshot::ExploreCache,
     /// F013: concurrent bundle-download builds (`EXPORT_SLOTS` permits, `try_acquire`).
     pub export_slots: Arc<tokio::sync::Semaphore>,
     /// F005: concurrent screenshot decodes (`IMAGE_SLOTS` permits, `try_acquire`).
@@ -82,6 +86,7 @@ impl AppState {
             play_dedupe: ratelimit::PlayDedupe::new(),
             trending: trending::TrendingCache::new(),
             creators: creators_snapshot::CreatorsCache::new(),
+            explore: collections_snapshot::ExploreCache::new(),
             export_slots: Arc::new(tokio::sync::Semaphore::new(EXPORT_SLOTS)),
             image_slots: Arc::new(tokio::sync::Semaphore::new(IMAGE_SLOTS)),
             bests_rebuild: Arc::new(tokio::sync::Mutex::new(())),
@@ -93,10 +98,13 @@ impl AppState {
         // F003: refresh the trending snapshot once at startup (failures are logged). Later
         // refreshes run in `trending::spawn_maintenance` (started by `serve`).
         state.trending.refresh_now(&state.db).await;
-        // Review 12 M1: the creators snapshot likewise (later refreshes: `spawn_maintenance`;
-        // with `CREATORS_TTL_SECS = 0` reads rebuild it inline, so skip the startup build).
+        // Review 12 M1 / review 13 M1: the creators and explore-collections snapshots likewise
+        // (later refreshes: `spawn_maintenance`; with `CREATORS_TTL_SECS = 0` reads rebuild
+        // them inline, so skip the startup build). A failed build is logged; reads then retry
+        // it inline or answer 503 (`snapshot::SnapshotCache::read`).
         if !state.config.creators_ttl.is_zero() {
             state.creators.refresh_now(&state.db).await;
+            state.explore.refresh_now(&state.db).await;
         }
         Ok(state)
     }
