@@ -203,4 +203,20 @@ describe("BrowsePage (F032)", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  // F033 0.14: a text query with no games points at the Search page.
+  it("no results for a query: Search everything for the query links to /search?q=", async () => {
+    await setup("/browse?q=nomatch", async () => page([], 0));
+    const link = screen.getByRole("link", { name: `Search everything for ${LQ}nomatch${RQ}` });
+    expect(link.getAttribute("href")).toBe("/search?q=nomatch");
+    const p = link.closest("p")!;
+    expect(p.className).toBe("pf-muted pf-center");
+    expect(p.textContent).toBe(`Looking for people or collections? Search everything for ${LQ}nomatch${RQ}`);
+  });
+
+  it("no results for a tag-only filter: no Search everything link", async () => {
+    await setup("/browse?tag=arcade", async () => page([], 0));
+    expect(screen.getByText("No games match")).toBeTruthy();
+    expect(screen.queryByText(/Search everything/)).toBeNull();
+  });
 });

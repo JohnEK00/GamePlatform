@@ -239,7 +239,7 @@ async fn sort_updated_lists_only_updated_games_newest_first() {
         &r,
         StatusCode::BAD_REQUEST,
         "bad_request",
-        "Unknown sort 'bogus' (expected new, popular, top, favorites, trending or updated)",
+        "Unknown sort 'bogus' (expected new, popular, top, favorites, trending, updated or relevance)",
     );
 }
 

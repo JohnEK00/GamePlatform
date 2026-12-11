@@ -848,7 +848,7 @@ pub struct UserCollectionsQuery {
 
 /// The visibility filter of [`list_user_collections`] (alias `c`; binds `?1` owner id, `?2`
 /// viewer id or NULL, `?3` is_self). F028: the profile `stats.collections` count reuses it.
-pub(crate) const USER_COLLECTIONS_FILTER: &str = "c.owner_id = ?1 AND (?3 = 1 OR (c.visibility = 'public' AND EXISTS ( \
+pub const USER_COLLECTIONS_FILTER: &str = "c.owner_id = ?1 AND (?3 = 1 OR (c.visibility = 'public' AND EXISTS ( \
      SELECT 1 FROM collection_games cg JOIN games g ON g.id = cg.game_id \
      WHERE cg.collection_id = c.id AND (g.published = 1 OR g.owner_id = ?2))))";
 

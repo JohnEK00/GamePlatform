@@ -70,6 +70,7 @@ describe("native menu events", () => {
       ["upload", "/upload"],
       ["home", "/"],
       ["browse", "/browse"],
+      ["search", "/search"],
       ["settings", "/settings"],
       ["profile", "/me"],
       ["feed", "/feed"],
@@ -117,6 +118,20 @@ describe("native menu events", () => {
     window.location.hash = "#/u/sam";
     m.handler!({ payload: "home" });
     expect(window.location.hash).toBe("#/");
+    expect(seen).toEqual([]);
+    expect(pendingFlag()).toBeUndefined();
+  });
+
+  it("search (View → Search, F033) navigates to #/search from any route, dropping the query", async () => {
+    const seen = capture("webgame:player-screenshot", "webgame:player-controls", "webgame:studio-open-folder");
+    cleanup = installNativeIntegrations();
+    await flush();
+    window.location.hash = "#/play/abc";
+    m.handler!({ payload: "search" });
+    expect(window.location.hash).toBe("#/search");
+    window.location.hash = "#/search?q=ava&type=people";
+    m.handler!({ payload: "search" });
+    expect(window.location.hash).toBe("#/search");
     expect(seen).toEqual([]);
     expect(pendingFlag()).toBeUndefined();
   });

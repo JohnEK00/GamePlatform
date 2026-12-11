@@ -21,6 +21,7 @@ use crate::models::{
 };
 use crate::ratelimit::{ClientIp, Limit, key_for};
 use crate::routes::GAME_VERSION_HEADER;
+use crate::routes::search::{like_contains, like_escape, like_prefix};
 use crate::storage::validate_image;
 use crate::trending;
 use crate::versions;
@@ -445,7 +446,9 @@ pub struct ListQuery {
     pub per_page: Option<String>,
 }
 
-fn parse_int(v: Option<&str>, name: &str, default: i64) -> AppResult<i64> {
+/// An optional integer query value: absent or blank → `default`; otherwise it must parse as an
+/// `i64`, else 400 `bad_request` `{name} must be an integer`. F033: also used by search tags.
+pub(crate) fn parse_int(v: Option<&str>, name: &str, default: i64) -> AppResult<i64> {
     match v.map(str::trim).filter(|s| !s.is_empty()) {
         None => Ok(default),
         Some(s) => s
@@ -477,11 +480,7 @@ pub fn page_offset(page: i64, per_page: i64) -> i64 {
 }
 
 fn like_pattern(s: &str) -> String {
-    let escaped = s
-        .replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_");
-    format!("%{escaped}%")
+    like_contains(s)
 }
 
 /// `WHERE` clause (over `games g` only, no joins) and its binds for the list filters.
@@ -561,12 +560,45 @@ pub fn list_order(sort: Option<&str>) -> AppResult<&'static str> {
         "trending" => TRENDING_ORDER,
         // F032: newest bundle replace first (`list_filter` drops games never updated).
         "updated" => "g.last_updated_at DESC, g.id",
+        // F033: the tiers need binds, so `list_games` swaps in [`RELEVANCE_ORDER`] when `q` is
+        // non-empty; without `q` the order is exactly `new`.
+        "relevance" => "g.created_at DESC, g.id",
         other => {
             return Err(AppError::BadRequest(format!(
-                "Unknown sort '{other}' (expected new, popular, top, favorites, trending or updated)"
+                "Unknown sort '{other}' (expected new, popular, top, favorites, trending, updated \
+                 or relevance)"
             )));
         }
     })
+}
+
+/// F033 `sort=relevance` with a non-empty `q` (ARCHITECTURE § F033 additions). Four binds, in
+/// order: `like_escape(q)`, `like_prefix(q)`, `like_contains(q)`, `like_contains(q)` lowercased.
+pub const RELEVANCE_ORDER: &str = "CASE WHEN g.title LIKE ? ESCAPE '\\' THEN 0 \
+     WHEN g.title LIKE ? ESCAPE '\\' THEN 1 \
+     WHEN g.title LIKE ? ESCAPE '\\' THEN 2 \
+     WHEN EXISTS (SELECT 1 FROM game_tags t WHERE t.game_id = g.id \
+                  AND t.tag LIKE ? ESCAPE '\\') THEN 3 \
+     ELSE 4 END, \
+     g.plays DESC, g.created_at DESC, g.id";
+
+/// The `ORDER BY` and its binds for `list_games`: [`RELEVANCE_ORDER`] for `sort=relevance` with a
+/// non-empty `q`, else [`list_order`] (no binds).
+pub fn list_order_with_binds(query: &ListQuery) -> AppResult<(&'static str, Vec<String>)> {
+    let order = list_order(query.sort.as_deref())?;
+    let relevance = query.sort.as_deref().map(str::trim) == Some("relevance");
+    match query.q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(q) if relevance => Ok((
+            RELEVANCE_ORDER,
+            vec![
+                like_escape(q),
+                like_prefix(q),
+                like_contains(q),
+                like_contains(q).to_lowercase(),
+            ],
+        )),
+        _ => Ok((order, Vec::new())),
+    }
 }
 
 pub async fn list_games(
@@ -576,7 +608,7 @@ pub async fn list_games(
 ) -> AppResult<Json<Page<GameSummary>>> {
     let (page, per_page) = parse_paging(query.page.as_deref(), query.per_page.as_deref(), 24)?;
     let (where_sql, binds) = list_filter(&query, viewer.id())?;
-    let order = list_order(query.sort.as_deref())?;
+    let (order, order_binds) = list_order_with_binds(&query)?;
     if order == TRENDING_ORDER {
         trending::ensure_fresh(&state).await;
     }
@@ -584,7 +616,8 @@ pub async fn list_games(
     let sql = format!("{GAME_SELECT} {where_sql} ORDER BY {order} LIMIT ? OFFSET ?");
     let offset = page_offset(page, per_page);
     let mut q = sqlx::query(&sql);
-    for b in &binds {
+    // F033: the relevance binds follow the filter binds (the count query has none).
+    for b in binds.iter().chain(&order_binds) {
         q = q.bind(b);
     }
     let rows = q.bind(per_page).bind(offset).fetch_all(&state.db).await?;

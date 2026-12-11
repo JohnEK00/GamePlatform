@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { BrowserRouter, HashRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, HashRouter, Navigate, Route, Routes } from "react-router-dom";
 import type { ApiClient } from "./api/client";
 import { AuthProvider } from "./context/auth";
 import { ConfigProvider, type WebGameConfig } from "./context/config";
@@ -11,6 +11,8 @@ import { FavoritesProvider } from "./components/Favorite";
 import { FollowProvider } from "./components/Follow";
 import { HomePage } from "./pages/HomePage";
 import { BrowsePage } from "./pages/BrowsePage";
+import { SearchPage } from "./pages/SearchPage";
+import { TAGS_INDEX_PATH } from "./search";
 import { GamePage } from "./pages/GamePage";
 import { UploadPage } from "./pages/UploadPage";
 import { EditGamePage } from "./pages/EditGamePage";
@@ -72,6 +74,9 @@ export function WebGameRoutes({ extraRoutes }: { extraRoutes?: ReactNode }) {
       <Route element={<Layout />}>
         <Route index element={<HomePage />} />
         <Route path="browse" element={<BrowsePage />} />
+        {/* F033: search everything; /tags is the Tags tab of /search (the tags index). */}
+        <Route path="search" element={<SearchPage />} />
+        <Route path="tags" element={<Navigate replace to={TAGS_INDEX_PATH} />} />
         <Route path="games/:id" element={<GamePage />} />
         <Route
           path="games/:id/edit"

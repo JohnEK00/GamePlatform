@@ -1510,10 +1510,11 @@ async fn migration_upgrade_from_0015() {
     let idx_sql = "SELECT name, sql FROM sqlite_master WHERE type = 'index' \
                    AND tbl_name = 'reports' AND sql IS NOT NULL ORDER BY name";
     // Later migrations may add triggers of their own (0018: the `comment_hearts` counters;
-    // 0026: the `post_hearts` / `post_replies` counters); this test checks that the 0016
-    // rebuild keeps the existing ones.
+    // 0026: the `post_hearts` / `post_replies` counters; 0028: the `follows` counter); this
+    // test checks that the 0016 rebuild keeps the existing ones.
     let trig_sql = "SELECT name, tbl_name FROM sqlite_master WHERE type = 'trigger' \
-                    AND tbl_name NOT IN ('comment_hearts', 'post_hearts', 'post_replies') \
+                    AND tbl_name NOT IN ('comment_hearts', 'post_hearts', 'post_replies', \
+                    'follows') \
                     ORDER BY name";
 
     let dir = common::test_dir();

@@ -270,7 +270,7 @@ async fn trending_filters_and_errors() {
     assert_eq!(r.error_code(), "bad_request");
     assert!(
         r.text()
-            .contains("expected new, popular, top, favorites, trending or updated"),
+            .contains("expected new, popular, top, favorites, trending, updated or relevance"),
         "{}",
         r.text()
     );

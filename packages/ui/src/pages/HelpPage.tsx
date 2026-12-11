@@ -39,10 +39,14 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
         q: "How do I find games?",
         a: (
           <>
-            Use <Link to="/browse">Browse</Link> to search, filter by tag and sort, or check the shelves on the home page.{" "}
-            <Link to="/creators">Creators</Link> lists the people who make them.
+            Use <Link to="/search">Search</Link> to find games, people, collections and tags, or <Link to="/browse">Browse</Link> to filter by tag
+            and sort, or check the shelves on the home page. <Link to="/creators">Creators</Link> lists the people who make them.
           </>
         ),
+      },
+      {
+        q: "Can other people see what I searched for?",
+        a: "No. Recent searches are kept only in this browser, and you can clear them on the Search page.",
       },
       {
         q: "What are leaderboards?",

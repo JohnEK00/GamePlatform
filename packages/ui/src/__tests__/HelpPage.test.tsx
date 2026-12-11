@@ -82,7 +82,7 @@ describe("HelpPage (F037)", () => {
     await setup();
     const qs = (id: string) => Array.from(document.querySelectorAll(`section[aria-labelledby="help-${id}"] h3`)).map((h) => h.textContent);
     expect(qs("account")).toEqual(["Do I need an account to play?", "How do I change my name, bio, avatar or banner?", "Can people see my profile?"]);
-    expect(qs("playing")).toEqual(["How do I find games?", "What are leaderboards?"]);
+    expect(qs("playing")).toEqual(["How do I find games?", "Can other people see what I searched for?", "What are leaderboards?"]);
     expect(qs("controls")).toEqual(["How do I see or change a game's controls?", "My gamepad doesn't work."]);
     expect(qs("saves")).toEqual(["Are my saves kept?"]);
     expect(qs("uploading")).toEqual(["How do I make a game?", "What can I upload?", "How do I update a game?"]);
@@ -109,9 +109,16 @@ describe("HelpPage (F037)", () => {
       ["Your profile", "/me"],
     ]);
     expect(inTopic("playing")).toEqual([
+      ["Search", "/search"],
       ["Browse", "/browse"],
       ["Creators", "/creators"],
     ]);
+    // F033: the answer text and the privacy entry.
+    const playing = document.querySelector('section[aria-labelledby="help-playing"]')!;
+    expect(playing.textContent).toContain(
+      "Use Search to find games, people, collections and tags, or Browse to filter by tag and sort, or check the shelves on the home page. Creators lists the people who make them.",
+    );
+    expect(playing.textContent).toContain("No. Recent searches are kept only in this browser, and you can clear them on the Search page.");
     expect(inTopic("uploading")).toEqual([
       ["the Studio", "/studio"],
       ["the creator docs", "/docs"],

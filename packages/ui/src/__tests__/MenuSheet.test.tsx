@@ -71,7 +71,7 @@ describe("MenuSheet (F034, narrow)", () => {
   it("content order when signed in", async () => {
     await renderWith(makeClient(viewer), tree, "/", viewer);
     const dlg = await open();
-    const search = within(dlg).getByRole("searchbox", { name: "Search games" });
+    const search = within(dlg).getByRole("searchbox", { name: "Search" });
     const me = within(dlg).getByRole("link", { name: /Bob\s*@bob/ });
     expect(me.getAttribute("href")).toBe("/me");
     const groups = Array.from(dlg.querySelectorAll(".pf-sheet__group")).map((p) => p.textContent);
@@ -169,15 +169,15 @@ describe("MenuSheet (F034, narrow)", () => {
     expect(sheet()).toBeNull();
   });
 
-  it("searching navigates to /browse?q= and closes", async () => {
+  it("searching navigates to /search?q= and closes (F033)", async () => {
     await renderWith(makeClient(viewer), tree, "/", viewer);
     const dlg = await open();
-    const input = within(dlg).getByRole("searchbox", { name: "Search games" });
+    const input = within(dlg).getByRole("searchbox", { name: "Search" });
     expect(input.id).toBe("pf-search-input");
     expect(document.querySelectorAll("#pf-search-input")).toHaveLength(1);
     fireEvent.change(input, { target: { value: "dodge" } });
     await act(async () => fireEvent.submit(input.closest("form")!));
-    expect(currentLocation()).toBe("/browse?q=dodge");
+    expect(currentLocation()).toBe("/search?q=dodge");
     expect(sheet()).toBeNull();
   });
 

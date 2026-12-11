@@ -47,6 +47,8 @@ describe("nav.ts (F034)", () => {
         [
           ["Browse", "/browse", true],
           ["Creators", "/creators", true],
+          // F033: the tags index; a plain Link (exact false) so it is never current on every /search.
+          ["Tags", "/search?type=tags", false],
         ],
       ],
       [

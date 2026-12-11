@@ -267,6 +267,12 @@ describe("HomePage F032: tags", () => {
     const all = within(sec).getByRole("link", { name: "Browse all games" });
     expect(all.getAttribute("href")).toBe("/browse");
     expect(all.className).toBe("pf-btn pf-btn--primary");
+    // F033: the tags index, after Browse all games in the same paragraph.
+    const index = within(sec).getByRole("link", { name: "All tags" });
+    expect(index.getAttribute("href")).toBe("/search?type=tags");
+    expect(index.className).toBe("pf-btn pf-btn--ghost");
+    expect(index.parentElement).toBe(all.parentElement);
+    expect(all.compareDocumentPosition(index) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("Browse all games also shows when tags fail", async () => {

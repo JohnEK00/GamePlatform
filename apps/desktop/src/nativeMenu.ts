@@ -5,7 +5,8 @@
  * collections page (or to login when signed out). `"profile"` (View → My Profile, F028) navigates to `/me`, which
  * the UI redirects to the user's profile (or to login when signed out). `"creators"` (View → Creators, F035)
  * navigates to the public `/creators` page. `"home"` (View → Home, F032) navigates to the sectioned home page `/`
- * and `"browse"` (View → Browse games, F032) to the full game grid `/browse`. `"help"` (Help → Help and FAQ, F034)
+ * and `"browse"` (View → Browse games, F032) to the full game grid `/browse`. `"search"` (View → Search, F033)
+ * navigates to `/search`, whose field is focused on a wide layout when the query is empty. `"help"` (Help → Help and FAQ, F034)
  * navigates to `/help` and `"about"` (Help → About Pixelforge Arcade, F034) to `/about`, whose "This app" section
  * shows the desktop version and server (src/DesktopAbout.tsx); there is no native About dialog any more.
  * `"screenshot"` (View → Take Screenshot) dispatches `PLAYER_SCREENSHOT_EVENT` for the mounted player or Studio
@@ -24,6 +25,7 @@ const ROUTES: Record<string, string> = {
   settings: "/settings",
   home: "/",
   browse: "/browse",
+  search: "/search",
   profile: "/me",
   feed: "/feed",
   notifications: "/notifications",

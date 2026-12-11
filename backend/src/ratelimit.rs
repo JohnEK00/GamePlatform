@@ -73,6 +73,9 @@ pub enum Limit {
     Post,
     /// F031 post replies (`POST /api/posts/{id}/replies`): 30 per 10 min, per user
     PostReply,
+    /// F033 search reads (GET /api/search, …/people, …/collections, …/tags, shared): 120/min,
+    /// per user or per IP when anonymous
+    Search,
 }
 
 impl Limit {
@@ -102,6 +105,7 @@ impl Limit {
             Limit::Controls => (60, Duration::from_secs(60)),
             Limit::Post => (10, Duration::from_secs(600)),
             Limit::PostReply => (30, Duration::from_secs(600)),
+            Limit::Search => (120, Duration::from_secs(60)),
         }
     }
 }

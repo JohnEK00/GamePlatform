@@ -84,6 +84,10 @@ import type {
   PostReply,
   CreatePostReplyRequest,
   PostHeartResponse,
+  SearchCounts,
+  PersonResult,
+  SearchQuery,
+  TagSearchQuery,
 } from "./types";
 
 const STATUS_CODES: Record<number, ApiErrorCode> = {
@@ -530,6 +534,24 @@ export class ApiClient {
   }
   listTags(): Promise<TagCount[]> {
     return this.request("/api/tags");
+  }
+
+  // ---------- F033: Search ----------
+  /** F033: result counts of the search tabs (`q` required; each count capped at 1000). */
+  getSearchCounts(q: string, signal?: AbortSignal): Promise<SearchCounts> {
+    return this.request("/api/search", { query: { q }, signal });
+  }
+  /** F033: people whose username or display name contains `q`. Sends only present keys, in the order q, page, perPage. */
+  searchPeople(query: SearchQuery, signal?: AbortSignal): Promise<Page<PersonResult>> {
+    return this.request("/api/search/people", { query: { q: query.q, page: query.page, perPage: query.perPage }, signal });
+  }
+  /** F033: public collections (with a published game) whose title or description contains `q`. Keys in the order q, page, perPage. */
+  searchCollections(query: SearchQuery, signal?: AbortSignal): Promise<Page<CollectionSummary>> {
+    return this.request("/api/search/collections", { query: { q: query.q, page: query.page, perPage: query.perPage }, signal });
+  }
+  /** F033: the tags index (no `q`) or the tags containing `q`. Keys in the order q, sort, page, perPage. */
+  searchTags(query: TagSearchQuery = {}, signal?: AbortSignal): Promise<Page<TagCount>> {
+    return this.request("/api/search/tags", { query: { q: query.q, sort: query.sort, page: query.page, perPage: query.perPage }, signal });
   }
   health(): Promise<HealthResponse> {
     return this.request("/api/health");

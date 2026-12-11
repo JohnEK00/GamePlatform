@@ -518,6 +518,43 @@ export {
 } from "./home";
 export type { BrowseParams } from "./home";
 export type { CreatorSpotlight, ListCollectionsQuery, FeaturedGamesRequest, FeaturedGamesResponse } from "./api/types";
+// F033: search (with the F036 tags index)
+export { SearchPage } from "./pages/SearchPage";
+export { PersonRow, PersonRowSkeleton } from "./components/PersonRow";
+export {
+  SEARCH_PATH,
+  SEARCH_TYPES,
+  SEARCH_TYPE_LABELS,
+  SEARCH_Q_MAX,
+  SEARCH_GAMES_PER_PAGE,
+  PEOPLE_PER_PAGE,
+  SEARCH_COLLECTIONS_PER_PAGE,
+  TAGS_PER_PAGE,
+  TAGS_INDEX_PATH,
+  parseSearchType,
+  parseTagSort,
+  parseSearchPage,
+  cutCodePoints,
+  normalizeSearchQuery,
+  searchPath,
+  searchCountLabel,
+  resultNoun,
+  summaryText,
+  noResultsTitle,
+  personStatsText,
+  tagCountText,
+  RECENT_SEARCHES_KEY,
+  RECENT_SEARCHES_MAX,
+  readRecentSearches,
+  addRecentSearch,
+  removeRecentSearch,
+  clearRecentSearches,
+  isValidPersonResult,
+  isValidTagCount,
+  isValidSearchCounts,
+} from "./search";
+export type { SearchParams } from "./search";
+export type { SearchType, SearchCounts, PersonResult, TagSort, SearchQuery, TagSearchQuery } from "./api/types";
 export { NotificationsPage, NOTIFICATIONS_PER_PAGE } from "./pages/NotificationsPage";
 export { CollectionPage, LINK_COPIED_MS, COLLECTION_CONFLICT_MESSAGE } from "./pages/CollectionPage";
 export { UserCollectionsPage, MyCollectionsRedirect, USER_COLLECTIONS_PER_PAGE } from "./pages/UserCollectionsPage";

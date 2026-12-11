@@ -4,6 +4,7 @@ import { useApi } from "../context/config";
 import { EmptyState, ErrorState, Pagination, Skeleton, TagChip } from "../components/common";
 import { GameGrid } from "../components/GameCard";
 import { ToggleGroup, type TabItem } from "../components/Tabs";
+import { searchPath } from "../search";
 import { parsePage, scrollBehavior, useAsync, useDocumentTitle } from "../util";
 
 /** The sort toggles, in order (F032 adds Recently updated last). */
@@ -109,6 +110,7 @@ export function BrowsePage() {
               Games show up here after their creators publish an update.
             </EmptyState>
           ) : (
+            <>
             <EmptyState
               icon={JOYSTICK}
               title={filtered ? "No games match" : "No games yet"}
@@ -126,6 +128,13 @@ export function BrowsePage() {
             >
               {filtered ? "Try another search or tag." : "The arcade is empty. Be the first to ship a game!"}
             </EmptyState>
+            {/* F033: a text query may match people or collections instead (not shown for a tag-only filter). */}
+            {q.trim() && (
+              <p className="pf-muted pf-center">
+                Looking for people or collections? <Link to={searchPath({ q })}>{`Search everything for ${LQ}${q.trim()}${RQ}`}</Link>
+              </p>
+            )}
+            </>
           )
         ) : (
           <GameGrid games={games.data?.items} loading={games.loading} highlight={sort === "trending" ? "trending" : undefined} />

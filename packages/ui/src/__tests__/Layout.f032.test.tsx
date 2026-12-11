@@ -17,7 +17,8 @@ const tree = (
   </Routes>
 );
 
-const searchInput = () => screen.getByRole("searchbox", { name: "Search games" }) as HTMLInputElement;
+// F033: the header box is named "Search" and submits to /search.
+const searchInput = () => screen.getByRole("searchbox", { name: "Search" }) as HTMLInputElement;
 
 describe("Layout links (F032)", () => {
   it("nav Browse is the first link and points at /browse; the logo stays /", async () => {
@@ -45,14 +46,14 @@ describe("Layout links (F032)", () => {
     expect(browse.getAttribute("href")).toBe("/browse");
   });
 
-  it("search submits to /browse?q={trimmed}, blank to /browse", async () => {
+  it("search submits to /search?q={trimmed}, blank to /search (F033)", async () => {
     await renderWith(makeClient(null), tree, "/creators");
     fireEvent.change(searchInput(), { target: { value: "  dodge " } });
     await act(async () => fireEvent.submit(searchInput().closest("form")!));
-    expect(currentLocation()).toBe("/browse?q=dodge");
+    expect(currentLocation()).toBe("/search?q=dodge");
     fireEvent.change(searchInput(), { target: { value: "   " } });
     await act(async () => fireEvent.submit(searchInput().closest("form")!));
-    expect(currentLocation()).toBe("/browse");
+    expect(currentLocation()).toBe("/search");
   });
 
   it("the input mirrors ?q on /browse, not on /", async () => {

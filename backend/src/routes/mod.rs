@@ -20,6 +20,7 @@ pub mod reports;
 pub mod saves;
 pub mod scores;
 pub mod screenshots;
+pub mod search;
 pub mod stats;
 pub mod tags;
 pub mod users;
@@ -283,6 +284,11 @@ pub fn api_router() -> Router<AppState> {
             post(reports::admin_resolve_report),
         )
         .route("/tags", get(tags::list_tags))
+        // F033 search (public; `Limit::Search`, shared by the four)
+        .route("/search", get(search::search_counts))
+        .route("/search/people", get(search::search_people))
+        .route("/search/collections", get(search::search_collections))
+        .route("/search/tags", get(search::search_tags))
         // F035 explore creators (public, no rate limit)
         .route("/creators", get(creators::list_creators))
         // F032 creator of the day (public, no rate limit)

@@ -101,7 +101,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F029 | Featured games on profiles (folded into F032) | S | shipped |
 | F034 | Navigation and UI polish: header, mobile menu sheet, footer, breadcrumbs, shared states (with F037) | M | shipped |
 | F037 | About and Help pages (folded into F034) | S | shipped |
-| F033 | Search page: games, people, collections and tags, with the tags index (index half of F036) | M | specced |
+| F033 | Search page: games, people, collections and tags, with the tags index (index half of F036) | M | shipped |
 | F043 | Continue playing: recently played games | S | proposed |
 | F044 | Posts about this game, on game pages | S | proposed |
 | F041 | Link previews: Open Graph and Twitter cards for shared links | S | proposed |
@@ -437,7 +437,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: visitors see variety and people, not one grid. Creators get a daily chance to be spotlighted and choose what leads their profile, and new and updated games get exposure.
 - **Areas**: backend (migration `0027_f032.sql`, `sort=updated`, `GET /api/collections`, `GET /api/creators/spotlight`, `PUT /api/users/me/featured`, `UserProfileResponse.featured`), frontend (home sections, `/browse`, link moves, Featured row and picker), desktop (View → Home and Browse games). No engine changes.
 
-### F033: Search page (M, specced → [spec](features/F033-search-page.md); index half of F036 folded in)
+### F033: Search page (M, shipped → [spec](features/F033-search-page.md); index half of F036 folded in)
 - **Pitch**:
   - `/search?q=&type=` with link tabs **Games, People, Collections, Tags**, each with a result count (capped at "1k+"). The header search (and the menu sheet's) submits there, keeping the tab when already on `/search`.
   - **Games:** `GET /api/games?q=&sort=relevance` (new sort: title match, then tag, then description; ties by plays), with a link to sort and filter the same query in Browse.

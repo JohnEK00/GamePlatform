@@ -1,6 +1,6 @@
 //! Native application menu. Window actions (reload, fullscreen, devtools, quit) run in Rust;
 //! navigation items are forwarded to the webview as a `MENU_EVENT` event whose payload is the item id
-//! (`"upload"`, `"open-folder"`, `"settings"`, `"home"`, `"browse"`, `"profile"`, `"feed"`, `"notifications"`, `"collections"`, `"creators"`,
+//! (`"upload"`, `"open-folder"`, `"settings"`, `"home"`, `"browse"`, `"search"`, `"profile"`, `"feed"`, `"notifications"`, `"collections"`, `"creators"`,
 //! `"help"`, `"docs"`, `"about"`, `"screenshot"`, `"controls"`), handled in src/nativeMenu.ts.
 //! `"help"` (Help → Help and FAQ) and `"about"` (Help → About Pixelforge Arcade) open the web pages `/help` and
 //! `/about` (F034; no accelerators). `/about` shows the app version and server, replacing the native About dialog. `"profile"` is View → My Profile (no accelerator,
@@ -8,7 +8,8 @@
 //! `"collections"` is View → Collections (`CmdOrCtrl+Shift+L`, F008), which opens the user's collections.
 //! `"creators"` is View → Creators (no accelerator, F035), which opens the public `/creators` page.
 //! `"home"` (View → Home) and `"browse"` (View → Browse games) open the sectioned home page `/` and the full game
-//! grid `/browse` (F032); both sit at the top of View and have no accelerator.
+//! grid `/browse` (F032); both sit at the top of View and have no accelerator. `"search"` (View → Search, F033,
+//! directly after Browse games, no accelerator) opens `/search`.
 //! `"screenshot"` (View → Take Screenshot, `CmdOrCtrl+Shift+S`) is a native accelerator, so it fires even while
 //! the sandboxed game iframe has focus; the webview turns it into `PLAYER_SCREENSHOT_EVENT`. Likewise
 //! `"controls"` (View → Controls, `CmdOrCtrl+Shift+K`) becomes `PLAYER_CONTROLS_EVENT` (opens the controls panel).
@@ -28,6 +29,7 @@ const FORWARDED: &[&str] = &[
     "settings",
     "home",
     "browse",
+    "search",
     "profile",
     "feed",
     "notifications",
@@ -54,6 +56,28 @@ const ACCELERATORS: &[(&str, &str)] = &[
     ("reload", "CmdOrCtrl+R"),
     ("fullscreen", "F11"),
 ];
+
+/// The View submenu as (id, label) groups, separated in the menu. `&` marks the Alt mnemonic, which must be unique
+/// within View (`view_mnemonics_are_unique`).
+const VIEW_GROUPS: &[&[(&str, &str)]] = &[
+    &[
+        ("home", "&Home"),
+        ("browse", "&Browse games"),
+        ("search", "Se&arch"),
+        ("profile", "My &Profile"),
+    ],
+    &[
+        ("feed", "F&eed"),
+        ("notifications", "&Notifications"),
+        ("collections", "Co&llections"),
+        ("creators", "Crea&tors"),
+        ("screenshot", "Take &Screenshot"),
+        ("controls", "&Controls"),
+    ],
+    &[("reload", "&Reload"), ("fullscreen", "Toggle &Fullscreen")],
+];
+/// View → Toggle Developer Tools (debug builds only).
+const DEVTOOLS_LABEL: &str = "Toggle &Developer Tools";
 
 fn accelerator(id: &str) -> Option<&'static str> {
     ACCELERATORS
@@ -117,24 +141,19 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .item(&quit.build(app)?)
         .build()?;
 
-    let view = SubmenuBuilder::new(app, "&View")
-        .item(&item(app, "home", "&Home")?)
-        .item(&item(app, "browse", "&Browse games")?)
-        .item(&item(app, "profile", "My &Profile")?)
-        .separator()
-        .item(&item(app, "feed", "F&eed")?)
-        .item(&item(app, "notifications", "&Notifications")?)
-        .item(&item(app, "collections", "Co&llections")?)
-        .item(&item(app, "creators", "Crea&tors")?)
-        .item(&item(app, "screenshot", "Take &Screenshot")?)
-        .item(&item(app, "controls", "&Controls")?)
-        .separator()
-        .item(&item(app, "reload", "&Reload")?)
-        .item(&item(app, "fullscreen", "Toggle &Fullscreen")?);
+    let mut view = SubmenuBuilder::new(app, "&View");
+    for (i, group) in VIEW_GROUPS.iter().enumerate() {
+        if i > 0 {
+            view = view.separator();
+        }
+        for (id, label) in *group {
+            view = view.item(&item(app, id, label)?);
+        }
+    }
     #[cfg(debug_assertions)]
     let view = view
         .separator()
-        .item(&MenuItemBuilder::with_id("devtools", "Toggle &Developer Tools").build(app)?);
+        .item(&MenuItemBuilder::with_id("devtools", DEVTOOLS_LABEL).build(app)?);
     let view = view.build()?;
 
     let help = SubmenuBuilder::new(app, "&Help")
@@ -249,6 +268,55 @@ mod tests {
             assert!(FORWARDED.contains(&id), "{id} is forwarded");
             assert_eq!(accelerator(id), None, "{id} has no accelerator");
             assert!(ACCELERATORS.iter().all(|(item, _)| *item != id));
+        }
+    }
+
+    /// F033: View → Search is forwarded, sits directly after Browse games and has no accelerator.
+    #[test]
+    fn search_is_forwarded_without_an_accelerator() {
+        assert!(FORWARDED.contains(&"search"));
+        assert_eq!(accelerator("search"), None);
+        assert!(ACCELERATORS.iter().all(|(id, _)| *id != "search"));
+        let ids: Vec<&str> = VIEW_GROUPS[0].iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, ["home", "browse", "search", "profile"]);
+        let label = VIEW_GROUPS[0][2].1;
+        assert_eq!(label, "Se&arch");
+    }
+
+    /// The Alt mnemonic (the letter after `&`) of every View item, devtools included, is present and unique.
+    #[test]
+    fn view_mnemonics_are_unique() {
+        let labels = VIEW_GROUPS
+            .iter()
+            .flat_map(|g| g.iter().map(|(_, label)| *label))
+            .chain([DEVTOOLS_LABEL]);
+        let mut seen: Vec<char> = Vec::new();
+        for label in labels {
+            let (_, rest) = label
+                .split_once('&')
+                .unwrap_or_else(|| panic!("{label} has no mnemonic"));
+            let c = rest
+                .chars()
+                .next()
+                .expect("a letter after &")
+                .to_ascii_lowercase();
+            assert!(
+                !seen.contains(&c),
+                "{label}: mnemonic '{c}' is already used in View"
+            );
+            seen.push(c);
+        }
+        assert!(seen.contains(&'a'), "Se&arch owns 'a'");
+    }
+
+    /// Every View item id is either forwarded or handled in Rust.
+    #[test]
+    fn view_items_are_handled() {
+        for (id, _) in VIEW_GROUPS.iter().flat_map(|g| g.iter()) {
+            assert!(
+                FORWARDED.contains(id) || ["reload", "fullscreen"].contains(id),
+                "View item {id} is not handled"
+            );
         }
     }
 

@@ -80,6 +80,8 @@ export const FOOTER_COLUMNS: readonly FooterColumn[] = [
     links: [
       { label: "Browse", to: "/browse", exact: true },
       { label: "Creators", to: "/creators", exact: true },
+      // F033: the tags index is the Tags tab of /search. A plain Link: a NavLink would match every /search.
+      { label: "Tags", to: "/search?type=tags", exact: false },
     ],
   },
   {

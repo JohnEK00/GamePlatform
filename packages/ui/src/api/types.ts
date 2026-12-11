@@ -358,7 +358,15 @@ export type UpdateMeRequest = {
 };
 
 /** F032 `"updated"`: only games with `lastUpdatedAt` (F004), newest update first. */
-export type GameSort = "new" | "popular" | "top" | "favorites" | "trending" | "updated";
+export type GameSort =
+  | "new"
+  | "popular"
+  | "top"
+  | "favorites"
+  | "trending"
+  | "updated"
+  /** F033: best match for `q` first (title equals, starts with, contains, a tag, then description). Without `q` it orders like `new`. */
+  | "relevance";
 
 export type ListGamesQuery = {
   q?: string;
@@ -1087,3 +1095,41 @@ export type CreatePostRequest = {
   gameId?: string | null;
   collectionId?: string | null;
 };
+
+// ---------- F033: Search ----------
+
+/** F033: the `?type=` of `/search` (client-side only). */
+export type SearchType = "games" | "people" | "collections" | "tags";
+
+/** F033: the order of `GET /api/search/tags`. */
+export type TagSort = "count" | "name";
+
+/** F033: `GET /api/search?q=`, the result counts of the search tabs. */
+export type SearchCounts = {
+  /** The trimmed q as received (no @/# stripping, no case change). */
+  q: string;
+  /** 0-1000 each; 1000 means "1000 or more". */
+  games: number;
+  people: number;
+  collections: number;
+  tags: number;
+};
+
+/** F033: one item of `GET /api/search/people`. */
+export type PersonResult = {
+  user: UserRef;
+  /** The first 160 code points of the bio as stored ("" when empty); plain text, may contain "\n". */
+  bioExcerpt: string;
+  /** >= 0: the user's published games. */
+  games: number;
+  /** Users following this user. */
+  followers: number;
+  /** The viewer follows this user; false when anonymous and for yourself. */
+  isFollowing: boolean;
+};
+
+/** F033: `GET /api/search/people` and `/api/search/collections` (`q` required). */
+export type SearchQuery = { q: string; page?: number; perPage?: number };
+
+/** F033: `GET /api/search/tags` (`q` optional: empty = every tag). */
+export type TagSearchQuery = { q?: string; sort?: TagSort; page?: number; perPage?: number };

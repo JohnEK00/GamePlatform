@@ -210,6 +210,7 @@ describe("Layout footer (F034)", () => {
     expect(Array.from(footer().querySelectorAll("a")).map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
       ["Browse", "/browse"],
       ["Creators", "/creators"],
+      ["Tags", "/search?type=tags"],
       ["Studio", "/studio"],
       ["Docs", "/docs"],
       ["Upload", "/upload"],
@@ -217,6 +218,13 @@ describe("Layout footer (F034)", () => {
       ["Help", "/help"],
       ["Report a problem", "/help?topic=reporting"],
     ]);
+  });
+
+  it("F033: footer Tags is a plain link, never current (not even on /search?type=tags)", async () => {
+    await renderWith(makeClient(null), tree, "/search?type=tags");
+    const tags = within(footer()).getByRole("link", { name: "Tags" });
+    expect(tags.getAttribute("href")).toBe("/search?type=tags");
+    expect(tags.getAttribute("aria-current")).toBeNull();
   });
 
   it("on /help: Help is current, Report a problem is not", async () => {

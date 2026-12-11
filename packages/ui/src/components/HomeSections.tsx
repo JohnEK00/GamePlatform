@@ -8,6 +8,7 @@ import { useApi } from "../context/config";
 import { useAuth } from "../context/auth";
 import { isValidCreator } from "../creators";
 import { BROWSE_PATH, browsePath, HOME_COLLECTIONS_SIZE, HOME_TAGS_MAX, isValidSpotlight } from "../home";
+import { TAGS_INDEX_PATH } from "../search";
 import { useAsync } from "../util";
 import { CollectionGrid } from "./CollectionCard";
 import { Skeleton, TagChip } from "./common";
@@ -168,6 +169,10 @@ export function TagsSection() {
       <p className="pf-home-tags__all">
         <Link className="pf-btn pf-btn--primary" to={BROWSE_PATH}>
           Browse all games
+        </Link>{" "}
+        {/* F033: the tags index (the Tags tab of /search). */}
+        <Link className="pf-btn pf-btn--ghost" to={TAGS_INDEX_PATH}>
+          All tags
         </Link>
       </p>
     </section>

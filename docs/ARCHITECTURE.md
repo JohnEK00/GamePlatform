@@ -2257,3 +2257,22 @@ Search page with the F036 tags index (spec: `docs/features/F033-search-page.md`;
   | Page past the end | 1.3 s | 0.09 ms |
 
   Each refresh takes about 164 ms once per TTL.
+
+### F033 implementation notes (as shipped)
+- **Join forms differ from the SQL above.** The results are the same; only the query plans differ.
+  - **Collections search:** `EXISTS (… collection_games cg CROSS JOIN games g …)`, `CROSS JOIN users u` for the owner, and `+c.visibility = 'public'`. Without these, a connection opened before `ANALYZE` planned from `idx_games_pub_new` and ran for minutes at 40,000 collections (the review-13 failure mode).
+  - **Tags search and index:** `t.game_id IN (SELECT g.id FROM games g WHERE g.published = 1)` instead of a join. The join driven from `game_tags` cost about 1.1 s.
+- **Count queries:** the people, collections and tags lists skip the count query when the page is short, following the same rule as `GET /api/games`.
+- **Plan test:** `tests/f033.rs` `search_query_plans_with_statistics` runs `ANALYZE` (STAT4 on) and explains each statement with real values bound. It checks connections opened both before and after `ANALYZE`, and also covers `USER_COLLECTIONS_FILTER`.
+- **`USER_COLLECTIONS_FILTER`:** measured with statistics present, it keeps the good plan (owner index, then `collection_games`, then `games` by key) in every case: about 0.2–2.7 ms at 408 collections. It is unchanged.
+- **Cost:** measured on a debug build with 5,000 users, 30,000 games and 40,000 collections, statistics present.
+
+  | Endpoint | Time |
+  |---|---|
+  | People search | 2–12 ms |
+  | Tags index | about 130 ms |
+  | Collections search, broad query | about 240 ms |
+  | Collections search, narrow query | 10–26 ms |
+  | `GET /api/search` counts | 85–250 ms |
+
+  Most of the counts time is the games count, which uses the existing `list_filter` with `q` and has to scan every published game when nothing matches. An FTS index (a later item) would fix that.

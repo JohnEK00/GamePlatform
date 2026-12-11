@@ -1,6 +1,6 @@
 # F033: Search page (with the F036 tags index)
 
-Status: **specced**. Size: **M**. One round. Areas: backend, frontend, desktop. Engine: none.
+Status: **shipped**. Size: **M**. One round. Areas: backend, frontend, desktop. Engine: none.
 
 Size breakdown:
 - **backend:** migration `0028_f033.sql` (a denormalised `users.followers_count` kept by two triggers), a new `routes/search.rs` with four read endpoints (`GET /api/search`, `/api/search/people`, `/api/search/collections`, `/api/search/tags`), one new rate-limit bucket `Limit::Search`, and `sort=relevance` on `GET /api/games`.
