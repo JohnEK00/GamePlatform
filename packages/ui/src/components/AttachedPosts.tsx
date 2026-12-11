@@ -7,7 +7,7 @@ import { useApi } from "../context/config";
 import { useAuth } from "../context/auth";
 import { ATTACHED_POSTS_PER_PAGE, attachedPostsEmptyText, attachedPostsTitle, isValidPost, ownerBadgeLabel } from "../posts";
 import { errorMessage, formatCount } from "../util";
-import { LoadError, Spinner } from "./common";
+import { loadMoreHasFocus, LoadMoreStatus, Spinner } from "./common";
 import { PostCard } from "./PostCard";
 import { pagesForOffset } from "./ScreenshotGallery";
 
@@ -26,12 +26,19 @@ type State = {
   loadingMore: boolean;
   /** The last "Show more posts" failed. */
   moreError: unknown;
+  /** The last "Show more posts" brought nothing new (the list shrank on the server). */
+  noMore: boolean;
 };
 
-const INITIAL: State = { items: [], total: 0, shown: false, loadingMore: false, moreError: null };
+const INITIAL: State = { items: [], total: 0, shown: false, loadingMore: false, moreError: null, noMore: false };
 
-/** Where focus goes after the next render. */
-type PendingFocus = { kind: "card"; index: number } | { kind: "heading" };
+const NO_MORE_TEXT = "No more posts.";
+
+/**
+ * Where focus goes after the next render: a card (clamped to the last one), the h2, the Retry button of the status
+ * line (a failed Show more), or the Show more button (a Retry that started a new load). Review 14, L1.
+ */
+type PendingFocus = { kind: "card"; index: number } | { kind: "heading" } | { kind: "retry" } | { kind: "more" };
 
 /**
  * Public posts with this game or collection attached, newest first, 5 at a time. Hidden while the first page loads,
@@ -47,6 +54,8 @@ export function AttachedPosts({ target, ownerId }: AttachedPostsProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const pendingFocus = useRef<PendingFocus | null>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
   const viewer = user?.id ?? null;
   const { type, id } = target;
 
@@ -75,7 +84,7 @@ export function AttachedPosts({ target, ownerId }: AttachedPostsProps) {
           }
         const t = Number(r?.total);
         const total = Number.isFinite(t) ? Math.max(t, items.length) : items.length;
-        setSt({ items, total, shown: items.length > 0, loadingMore: false, moreError: null });
+        setSt({ items, total, shown: items.length > 0, loadingMore: false, moreError: null, noMore: false });
       },
       (e: unknown) => {
         if (g !== gen.current) return;
@@ -90,10 +99,13 @@ export function AttachedPosts({ target, ownerId }: AttachedPostsProps) {
     const g = gen.current;
     const offset = st.items.length;
     const pages = pagesForOffset(offset, st.total, ATTACHED_POSTS_PER_PAGE);
-    setSt((s) => ({ ...s, loadingMore: true, moreError: null }));
+    // A Retry unmounts with the error text: hand its focus to the Show more button that replaces it.
+    if (retryRef.current && document.activeElement === retryRef.current) pendingFocus.current = { kind: "more" };
+    setSt((s) => ({ ...s, loadingMore: true, moreError: null, noMore: false }));
     Promise.all(pages.map((p) => fetchPage(p))).then(
       (rs) => {
         if (g !== gen.current) return;
+        const hadFocus = moreHasFocus();
         setSt((s) => {
           const merged = [...s.items];
           const seen = new Set(merged.map((x) => x.id));
@@ -107,16 +119,24 @@ export function AttachedPosts({ target, ownerId }: AttachedPostsProps) {
           const t = Number(rs[rs.length - 1]?.total);
           // Nothing new came back: stop offering more (the list shrank on the server).
           const total = merged.length === before ? merged.length : Number.isFinite(t) ? Math.max(t, merged.length) : merged.length;
-          if (merged.length > before) pendingFocus.current = { kind: "card", index: before };
-          return { ...s, items: merged, total, loadingMore: false, moreError: null };
+          const noMore = merged.length === before;
+          if (!noMore) pendingFocus.current = { kind: "card", index: before };
+          // The Show more button goes away: keep the keyboard user on the list (the last card).
+          else if (hadFocus) pendingFocus.current = { kind: "card", index: merged.length - 1 };
+          return { ...s, items: merged, total, loadingMore: false, moreError: null, noMore };
         });
       },
       (e: unknown) => {
         if (g !== gen.current) return;
+        // The Show more button is replaced by the error and its Retry: move a keyboard user's focus there.
+        if (moreHasFocus()) pendingFocus.current = { kind: "retry" };
         setSt((s) => ({ ...s, loadingMore: false, moreError: e }));
       },
     );
   };
+
+  /** Focus is on the Show more button (or nowhere, as after a click in Safari). */
+  const moreHasFocus = () => loadMoreHasFocus(moreRef.current);
 
   const onDeleted = (post: Post) => {
     setSt((cur) => {
@@ -128,12 +148,24 @@ export function AttachedPosts({ target, ownerId }: AttachedPostsProps) {
     });
   };
 
-  // After Show more (the first new card) or a delete (the card now at that index, else the previous, else the h2).
+  // After Show more (the first new card; the last card when nothing new came; Retry on a failure), a Retry (the Show
+  // more button) or a delete (the card now at that index, else the previous, else the h2).
   useEffect(() => {
     const f = pendingFocus.current;
     if (!f) return;
     pendingFocus.current = null;
-    if (f.kind === "card") {
+    if (f.kind === "retry" || f.kind === "more") {
+      const el = f.kind === "retry" ? retryRef.current : moreRef.current;
+      if (el) {
+        el.focus();
+        return;
+      }
+      const cards = listRef.current?.querySelectorAll<HTMLElement>("article.pf-post");
+      if (cards && cards.length) {
+        cards[cards.length - 1].focus();
+        return;
+      }
+    } else if (f.kind === "card") {
       const cards = listRef.current?.querySelectorAll<HTMLElement>("article.pf-post");
       if (cards && cards.length) {
         cards[Math.min(f.index, cards.length - 1)].focus();
@@ -141,10 +173,11 @@ export function AttachedPosts({ target, ownerId }: AttachedPostsProps) {
       }
     }
     headingRef.current?.focus();
-  }, [st.items]);
+  }, [st]);
 
   if (!st.shown) return null;
-  const { items, total, loadingMore, moreError } = st;
+  const { items, total, loadingMore, moreError, noMore } = st;
+  const moreStatus = moreError ? `Couldn't load more: ${errorMessage(moreError)}` : noMore ? NO_MORE_TEXT : "";
   const badge = ownerBadgeLabel(type);
   const hasMore = items.length < total;
 
@@ -162,10 +195,11 @@ export function AttachedPosts({ target, ownerId }: AttachedPostsProps) {
           ))}
         </div>
       )}
-      {moreError ? <LoadError message={`Couldn't load more: ${errorMessage(moreError)}`} onRetry={loadMore} /> : null}
+      {/* Always mounted, so its text is announced when set (review 14, L1). */}
+      <LoadMoreStatus message={moreStatus} onRetry={moreError ? loadMore : undefined} retryRef={retryRef} />
       {hasMore && !moreError && items.length > 0 && (
         <div className="pf-posts__more">
-          <button type="button" className="pf-btn pf-btn--sm" aria-disabled={loadingMore || undefined} onClick={loadMore}>
+          <button type="button" className="pf-btn pf-btn--sm" aria-disabled={loadingMore || undefined} onClick={loadMore} ref={moreRef}>
             {loadingMore ? <Spinner size={12} /> : null} Show more posts
           </button>
         </div>

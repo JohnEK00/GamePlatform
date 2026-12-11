@@ -3,7 +3,7 @@ import type { Game, Screenshot } from "../api/types";
 import { useApi } from "../context/config";
 import { useAuth } from "../context/auth";
 import { errorMessage } from "../util";
-import { LoadError, Skeleton, Spinner } from "./common";
+import { applyLoadMoreFocus, LoadError, loadMoreHasFocus, LoadMoreStatus, Skeleton, Spinner, type LoadMoreFocus } from "./common";
 import { SCREENSHOTS_CHANGED_EVENT, SCREENSHOTS_SECTION_ID } from "./ScreenshotDialog";
 import { ScreenshotLightbox } from "./ScreenshotLightbox";
 
@@ -16,7 +16,18 @@ export type ScreenshotGalleryProps = {
   onGameUpdated?: (g: Game) => void;
 };
 
-type State = { items: Screenshot[]; total: number; loading: boolean; error: unknown };
+type State = {
+  items: Screenshot[];
+  total: number;
+  loading: boolean;
+  error: unknown;
+  /** The last "Load more" brought nothing new (the list shrank on the server). */
+  noMore: boolean;
+};
+
+const NO_MORE_TEXT = "No more screenshots.";
+
+type PendingFocus = LoadMoreFocus;
 
 /**
  * Pages to request for the rows starting at `offset` with OFFSET paging (review 3, L2). After a local delete the
@@ -34,11 +45,14 @@ export function pagesForOffset(offset: number, total: number, perPage = SCREENSH
 export function ScreenshotGallery({ game, onGameUpdated }: ScreenshotGalleryProps) {
   const api = useApi();
   const { user, loading: authLoading } = useAuth();
-  const [st, setSt] = useState<State>({ items: [], total: 0, loading: true, error: null });
+  const [st, setSt] = useState<State>({ items: [], total: 0, loading: true, error: null, noMore: false });
   const [open, setOpen] = useState<number | null>(null);
   const gen = useRef(0);
   const gridRef = useRef<HTMLUListElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const pendingFocus = useRef<PendingFocus | null>(null);
   // Grid position of the open item, kept for the focus fallback after a delete.
   const lastOpen = useRef(0);
   if (open !== null) lastOpen.current = open;
@@ -49,13 +63,18 @@ export function ScreenshotGallery({ game, onGameUpdated }: ScreenshotGalleryProp
   const load = useCallback(
     (offset: number, total = 0) => {
       const g = offset === 0 ? ++gen.current : gen.current;
-      setSt((s) => ({ ...s, loading: true, error: null }));
+      const more = offset > 0;
+      // A Retry unmounts with the error text: hand its focus to the Load more button that replaces it.
+      if (more && retryRef.current && document.activeElement === retryRef.current) pendingFocus.current = { kind: "more" };
+      setSt((s) => ({ ...s, loading: true, error: null, noMore: false }));
       const pages = offset === 0 ? [1] : pagesForOffset(offset, total);
       Promise.all(pages.map((page) => api.listScreenshots(gameId, { page, perPage: SCREENSHOT_GALLERY_PER_PAGE }))).then(
         (rs) => {
           if (g !== gen.current) return;
+          const hadFocus = more && loadMoreHasFocus(moreRef.current);
           setSt((s) => {
             const merged = offset === 0 ? [] : [...s.items];
+            const before = merged.length;
             const seen = new Set(merged.map((x) => x.id));
             for (const r of rs)
               for (const x of r.items)
@@ -63,11 +82,18 @@ export function ScreenshotGallery({ game, onGameUpdated }: ScreenshotGalleryProp
                   seen.add(x.id);
                   merged.push(x);
                 }
-            return { items: merged, total: rs[rs.length - 1].total, loading: false, error: null };
+            // Nothing new came back: stop offering more, so the button can't loop.
+            const noMore = more && merged.length === before;
+            const total = noMore ? merged.length : Math.max(rs[rs.length - 1].total, merged.length);
+            // If the focused Load more button goes away, focus the first new item (else the last one).
+            if (hadFocus) pendingFocus.current = { kind: "item", index: before };
+            return { items: merged, total, loading: false, error: null, noMore };
           });
         },
         (e: unknown) => {
           if (g !== gen.current) return;
+          // The Load more button is replaced by the error and its Retry: move a keyboard user's focus there.
+          if (more && loadMoreHasFocus(moreRef.current)) pendingFocus.current = { kind: "retry" };
           setSt((s) => ({ ...s, loading: false, error: e }));
         },
       );
@@ -103,9 +129,23 @@ export function ScreenshotGallery({ game, onGameUpdated }: ScreenshotGalleryProp
     return headingRef.current;
   };
 
-  const { items, total, loading, error } = st;
+  // After a Load more or a Retry (see PendingFocus); never moves focus off a Load more button that is still there.
+  useEffect(() => {
+    const f = pendingFocus.current;
+    if (!f) return;
+    pendingFocus.current = null;
+    applyLoadMoreFocus(f, {
+      retry: retryRef.current,
+      more: moreRef.current,
+      items: gridRef.current?.querySelectorAll<HTMLElement>(".pf-shots__item"),
+      fallback: headingRef.current,
+    });
+  }, [st]);
+
+  const { items, total, loading, error, noMore } = st;
   const hasMore = items.length < total;
   const loadMore = () => load(items.length, total);
+  const moreStatus = error ? `Couldn't load more: ${errorMessage(error)}` : noMore ? NO_MORE_TEXT : "";
   return (
     <section className="pf-panel pf-shots" id={SCREENSHOTS_SECTION_ID} aria-labelledby={`${SCREENSHOTS_SECTION_ID}-title`}>
       <h2 className="pf-panel__title" id={`${SCREENSHOTS_SECTION_ID}-title`} ref={headingRef} tabIndex={-1}>
@@ -138,10 +178,11 @@ export function ScreenshotGallery({ game, onGameUpdated }: ScreenshotGalleryProp
               </li>
             ))}
           </ul>
-          {error && <LoadError message={`Couldn't load more: ${errorMessage(error)}`} onRetry={loadMore} />}
+          {/* Always mounted while there are items, so its text is announced when set (review 14, L1). */}
+          <LoadMoreStatus message={moreStatus} onRetry={error ? loadMore : undefined} retryRef={retryRef} />
           {hasMore && !error && (
             <div className="pf-shots__more">
-              <button type="button" className="pf-btn pf-btn--sm" onClick={() => !loading && loadMore()} aria-disabled={loading}>
+              <button type="button" className="pf-btn pf-btn--sm" onClick={() => !loading && loadMore()} aria-disabled={loading} ref={moreRef}>
                 {loading ? <Spinner size={12} /> : null} Load more
               </button>
             </div>

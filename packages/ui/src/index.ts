@@ -341,6 +341,9 @@ export {
   ErrorState,
   FallbackArt,
   LoadError,
+  LoadMoreStatus,
+  loadMoreHasFocus,
+  applyLoadMoreFocus,
   Pagination,
   ProgressBar,
   Skeleton,
@@ -350,6 +353,7 @@ export {
   Thumbnail,
   UserLink,
 } from "./components/common";
+export type { LoadMoreFocus } from "./components/common";
 export { useModal } from "./components/useModal";
 export type { UseModalOptions } from "./components/useModal";
 

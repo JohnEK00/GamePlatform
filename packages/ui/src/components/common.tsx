@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode, type Ref } from "react";
 import { Link } from "react-router-dom";
 import { isApiError } from "../api/client";
 import type { UserRef } from "../api/types";
@@ -74,6 +74,59 @@ export function LoadError({ message, onRetry }: { message: string; onRetry?: () 
       )}
     </p>
   );
+}
+
+/**
+ * The status line under a "Load more" / "Show more" control (review 14, L1). Unlike {@link LoadError} it is always
+ * mounted (visually hidden and empty while there is nothing to say), so setting its text is announced by screen
+ * readers. With `onRetry` and a message, it shows a Retry button; `retryRef` lets the caller move focus there when the
+ * focused load-more button goes away.
+ */
+export function LoadMoreStatus({ message, onRetry, retryRef }: { message: string; onRetry?: () => void; retryRef?: Ref<HTMLButtonElement> }) {
+  return (
+    <p className={message ? "pf-load-error pf-muted pf-small" : "pf-sr-only"} role="status">
+      {message ? <span>{message}</span> : null}
+      {message && onRetry ? (
+        <button type="button" className="pf-linkbtn" onClick={onRetry} ref={retryRef}>
+          Retry
+        </button>
+      ) : null}
+    </p>
+  );
+}
+
+/**
+ * Focus is on the load-more button `el`, or nowhere (as after a mouse click in Safari): a load-more result may then
+ * move focus. Focus anywhere else on the page is left alone (review 14, L1).
+ */
+export function loadMoreHasFocus(el: HTMLElement | null): boolean {
+  const a = document.activeElement;
+  return !a || a === document.body || (el !== null && a === el);
+}
+
+/**
+ * Where focus goes after a load-more (review 14, L1): the status line's Retry (a failure), the load-more button (a
+ * Retry that started a new load), or, only when the load-more button went away, the item at `index` (clamped to the
+ * last one).
+ */
+export type LoadMoreFocus = { kind: "retry" } | { kind: "more" } | { kind: "item"; index: number };
+
+/** Applies a {@link LoadMoreFocus} after the render; never moves focus off a load-more button that is still there. */
+export function applyLoadMoreFocus(
+  f: LoadMoreFocus,
+  els: { retry: HTMLElement | null; more: HTMLElement | null; items: ArrayLike<HTMLElement> | null | undefined; fallback?: HTMLElement | null },
+): void {
+  if (f.kind === "retry" && els.retry) return els.retry.focus();
+  if (els.more) {
+    if (f.kind !== "item") els.more.focus();
+    return;
+  }
+  const items = els.items;
+  if (items && items.length) {
+    items[Math.min(f.kind === "item" ? f.index : items.length - 1, items.length - 1)].focus();
+    return;
+  }
+  els.fallback?.focus();
 }
 
 export function Alert({ kind = "error", children }: { kind?: "error" | "info" | "success"; children: ReactNode }) {

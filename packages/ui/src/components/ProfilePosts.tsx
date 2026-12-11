@@ -7,7 +7,7 @@ import { useAuth } from "../context/auth";
 import { isValidPost, POSTS_PER_PAGE } from "../posts";
 import { profilePath } from "../profile";
 import { errorMessage } from "../util";
-import { EmptyState, LoadError, Spinner } from "./common";
+import { applyLoadMoreFocus, EmptyState, LoadError, loadMoreHasFocus, LoadMoreStatus, Spinner, type LoadMoreFocus } from "./common";
 import { PostCard, PostCardSkeleton } from "./PostCard";
 import { pagesForOffset } from "./ScreenshotGallery";
 
@@ -42,9 +42,13 @@ type State = {
   loaded: boolean;
   /** A local delete emptied a list that had items (keeps the shelf heading as the focus target). */
   emptiedLocally: boolean;
+  /** The last "Load more" brought nothing new (the list shrank on the server). */
+  noMore: boolean;
 };
 
-const INITIAL: State = { items: [], total: 0, loading: true, error: null, loaded: false, emptiedLocally: false };
+const INITIAL: State = { items: [], total: 0, loading: true, error: null, loaded: false, emptiedLocally: false, noMore: false };
+
+const NO_MORE_TEXT = "No more posts.";
 
 /**
  * F030 profile posts, newest first: the Posts section list or the Overview shelf. Your own profile always shows it
@@ -63,19 +67,28 @@ export function ProfilePosts({ username, isMe, preview, onChanged, focusFallback
   const headingRef = useRef<HTMLHeadingElement>(null);
   /** Index of the card that was just deleted; the focus effect below consumes it. */
   const pendingFocus = useRef<number | null>(null);
+  /** Where focus goes after a "Load more" (review 14, L1); the effect below consumes it. */
+  const moreFocus = useRef<LoadMoreFocus | null>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
   const viewer = user?.id ?? null;
 
   /** `offset` 0 reloads from page 1; otherwise loads the rows from `offset` on. */
   const load = useCallback(
     (offset: number, total = 0) => {
       const g = offset === 0 ? ++gen.current : gen.current;
-      setSt((s) => (offset === 0 ? { ...INITIAL } : { ...s, loading: true, error: null }));
+      const more = offset > 0;
+      // A Retry unmounts with the error text: hand its focus to the Load more button that replaces it.
+      if (more && retryRef.current && document.activeElement === retryRef.current) moreFocus.current = { kind: "more" };
+      setSt((s) => (offset === 0 ? { ...INITIAL } : { ...s, loading: true, error: null, noMore: false }));
       const pages = offset === 0 ? [1] : pagesForOffset(offset, total, perPage);
       Promise.all(pages.map((page) => api.listUserPosts(username, { page, perPage }))).then(
         (rs) => {
           if (g !== gen.current) return;
+          const hadFocus = more && loadMoreHasFocus(moreRef.current);
           setSt((s) => {
             const merged = offset === 0 ? [] : [...s.items];
+            const before = merged.length;
             const seen = new Set(merged.map((x) => x.id));
             for (const r of rs)
               for (const x of Array.isArray(r?.items) ? r.items : [])
@@ -83,13 +96,19 @@ export function ProfilePosts({ username, isMe, preview, onChanged, focusFallback
                   seen.add(x.id);
                   merged.push(x);
                 }
+            // Nothing new came back: stop offering more, so the button can't loop.
+            const noMore = more && merged.length === before;
             const t = Number(rs[rs.length - 1]?.total);
-            const total = Number.isFinite(t) ? Math.max(t, merged.length) : merged.length;
-            return { items: merged, total, loading: false, error: null, loaded: true, emptiedLocally: offset === 0 ? false : s.emptiedLocally };
+            const total = noMore ? merged.length : Number.isFinite(t) ? Math.max(t, merged.length) : merged.length;
+            // If the focused Load more button goes away, focus the first new card (else the last one).
+            if (hadFocus) moreFocus.current = { kind: "item", index: before };
+            return { items: merged, total, loading: false, error: null, loaded: true, emptiedLocally: offset === 0 ? false : s.emptiedLocally, noMore };
           });
         },
         (e: unknown) => {
           if (g !== gen.current) return;
+          // The Load more button is replaced by the error and its Retry: move a keyboard user's focus there.
+          if (more && loadMoreHasFocus(moreRef.current)) moreFocus.current = { kind: "retry" };
           setSt((s) => ({ ...s, loading: false, error: e }));
         },
       );
@@ -142,7 +161,20 @@ export function ProfilePosts({ username, isMe, preview, onChanged, focusFallback
     target?.focus();
   }, [st.items, focusFallback]);
 
-  const { items, total, loading, error, loaded, emptiedLocally } = st;
+  // After a "Load more" or a Retry (see LoadMoreFocus).
+  useEffect(() => {
+    const f = moreFocus.current;
+    if (!f) return;
+    moreFocus.current = null;
+    applyLoadMoreFocus(f, {
+      retry: retryRef.current,
+      more: moreRef.current,
+      items: listRef.current?.querySelectorAll<HTMLElement>("article.pf-post"),
+      fallback: focusFallback?.() ?? headingRef.current,
+    });
+  }, [st, focusFallback]);
+
+  const { items, total, loading, error, loaded, emptiedLocally, noMore } = st;
   // An older server (no endpoint) or a user deleted mid-request: hidden everywhere.
   if (error && isApiError(error) && error.status === 404) return null;
   const firstLoading = !loaded && !error;
@@ -154,6 +186,7 @@ export function ProfilePosts({ username, isMe, preview, onChanged, focusFallback
   const hasMore = !previewSize && items.length < total;
   const seeAll = !!previewSize && total > previewSize;
   const loadMore = () => load(items.length, total);
+  const moreStatus = error ? `Couldn't load more: ${errorMessage(error)}` : noMore ? NO_MORE_TEXT : "";
 
   const list =
     error && items.length === 0 ? (
@@ -191,10 +224,12 @@ export function ProfilePosts({ username, isMe, preview, onChanged, focusFallback
             <PostCard key={p.id} post={p} onDeleted={onDeleted} />
           ))}
         </div>
-        {error && <LoadError message={`Couldn't load more: ${errorMessage(error)}`} onRetry={loadMore} />}
+        {/* The section list (it has Load more): always mounted while there are cards, so its text is announced when
+            set (review 14, L1). */}
+        {!previewSize && <LoadMoreStatus message={moreStatus} onRetry={error ? loadMore : undefined} retryRef={retryRef} />}
         {hasMore && !error && (
           <div className="pf-posts__more">
-            <button type="button" className="pf-btn pf-btn--sm" onClick={() => !loading && loadMore()} aria-disabled={loading}>
+            <button type="button" className="pf-btn pf-btn--sm" onClick={() => !loading && loadMore()} aria-disabled={loading} ref={moreRef}>
               {loading ? <Spinner size={12} /> : null} Load more
             </button>
           </div>

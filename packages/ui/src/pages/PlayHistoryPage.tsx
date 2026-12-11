@@ -31,8 +31,11 @@ const INITIAL: State = { items: [], rawCount: 0, total: 0, perPage: PLAY_HISTORY
 
 const UNREADABLE = "Couldn't read your play history.";
 
-/** Where focus goes after the next render: the Remove button at an index, or the h1. */
-type PendingFocus = { kind: "remove"; index: number } | { kind: "heading" };
+/**
+ * Where focus goes after the next render: the Remove button of game `id` (picked when the Remove finished, so a
+ * refill landing in the same render can't shift it), else the one at `index`; or the h1.
+ */
+type PendingFocus = { kind: "remove"; index: number; id?: string } | { kind: "heading" };
 
 export function PlayHistoryPage() {
   const api = useApi();
@@ -54,6 +57,12 @@ export function PlayHistoryPage() {
   /** After Clear history drops `?page`, the new page 1 is already known to be empty: skip that one load. */
   const skipLoad = useRef(false);
   const removingRef = useRef(new Set<string>());
+  /** Bumped by every full page load: a refill started before it is dropped. */
+  const loadGen = useRef(0);
+  /** Bumped by every refill: only the latest one is applied. */
+  const refillGen = useRef(0);
+  /** Games removed since the page loaded: a refill answered before a later delete must not bring them back. */
+  const removedIds = useRef(new Set<string>());
 
   const reload = useCallback(() => setTick((t) => t + 1), []);
 
@@ -62,6 +71,8 @@ export function PlayHistoryPage() {
       skipLoad.current = false;
       return;
     }
+    loadGen.current++;
+    removedIds.current = new Set();
     let alive = true;
     setSt((s) => ({ ...s, loading: true, error: null }));
     api.listPlayHistory({ page, perPage: PLAY_HISTORY_PER_PAGE }).then(
@@ -93,7 +104,8 @@ export function PlayHistoryPage() {
     if (f.kind === "remove") {
       const buttons = gridRef.current?.querySelectorAll<HTMLElement>(".pf-history__remove");
       if (buttons && buttons.length) {
-        buttons[Math.min(f.index, buttons.length - 1)].focus();
+        const byId = f.id === undefined ? -1 : st.items.findIndex((x) => x.game.id === f.id);
+        buttons[byId >= 0 && byId < buttons.length ? byId : Math.min(f.index, buttons.length - 1)].focus();
         return;
       }
     }
@@ -107,17 +119,61 @@ export function PlayHistoryPage() {
     setParams(next, replace ? { replace: true } : undefined);
   };
 
+  /**
+   * Quietly reloads the current page after a Remove (review 14, L2): no skeletons, no announcement, and the focused
+   * Remove button keeps focus (cards are keyed by game id). Only the latest refill of the current page load is
+   * applied, games removed meanwhile are filtered out, and a failure keeps the local page.
+   */
+  const refill = (lg: number) => {
+    if (lg !== loadGen.current) return;
+    const rg = ++refillGen.current;
+    api.listPlayHistory({ page, perPage: PLAY_HISTORY_PER_PAGE }).then(
+      (r) => {
+        if (lg !== loadGen.current || rg !== refillGen.current) return;
+        const raw = (Array.isArray(r?.items) ? r.items : []).filter((x) => !removedIds.current.has((x as Partial<PlayHistoryItem> | null)?.game?.id ?? ""));
+        const items = raw.filter(isValidPlayHistoryItem);
+        // Nothing readable: keep what is shown (the next page load sorts it out).
+        if (items.length === 0) return;
+        const cur = stRef.current;
+        const t = Number(r?.total);
+        const total = Number.isFinite(t) && t >= 0 ? Math.max(t, items.length) : items.length;
+        const pp = Number(r?.perPage);
+        const perPage = Number.isFinite(pp) && pp > 0 ? pp : cur.perPage;
+        // If the focused Remove button's game is gone (removed elsewhere), focus the one now at its place.
+        if (!pendingFocus.current) {
+          const buttons = Array.from(gridRef.current?.querySelectorAll<HTMLElement>(".pf-history__remove") ?? []);
+          const fi = buttons.indexOf(document.activeElement as HTMLElement);
+          const focusedId = fi >= 0 ? cur.items[fi]?.game.id : undefined;
+          if (focusedId !== undefined && !items.some((x) => x.game.id === focusedId)) pendingFocus.current = { kind: "remove", index: fi };
+        }
+        const next: State = { items, rawCount: raw.length, total, perPage, loading: false, error: null, loaded: true };
+        stRef.current = next;
+        setSt(next);
+      },
+      (e: unknown) => {
+        console.warn("Couldn't refill the play history page", e);
+      },
+    );
+  };
+
   const remove = async (item: PlayHistoryItem) => {
     const id = item.game.id;
     if (removingRef.current.has(id)) return;
     removingRef.current.add(id);
     setRemoving(new Set(removingRef.current));
+    // The page load this Remove belongs to (a refill is dropped if the page changed meanwhile).
+    const lg = loadGen.current;
     try {
       await api.removeFromPlayHistory(id);
+      removedIds.current.add(id);
       // Read the latest state (another Remove may have finished meanwhile), then set it.
       const cur = stRef.current;
       const index = cur.items.findIndex((x) => x.game.id === id);
-      if (index < 0) return;
+      if (index < 0) {
+        // A refill already dropped it: still announce the removal.
+        setStatus(removedText(item.game.title));
+        return;
+      }
       const nextItems = cur.items.filter((x) => x.game.id !== id);
       const remainingTotal = Math.max(nextItems.length, cur.total - 1);
       const emptied = nextItems.length === 0;
@@ -126,7 +182,12 @@ export function PlayHistoryPage() {
       setSt(nextState);
       setStatus(removedText(item.game.title));
       if (!emptied) {
-        pendingFocus.current = { kind: "remove", index: Math.max(0, index) };
+        // The next Remove, otherwise the previous one.
+        const target = nextItems[Math.min(index, nextItems.length - 1)];
+        pendingFocus.current = { kind: "remove", index: Math.max(0, index), id: target.game.id };
+        // Later pages have shifted up by one: bring the row that moved onto this page in, so paging on skips
+        // nothing (review 14, L2).
+        if (remainingTotal > (page - 1) * cur.perPage + nextItems.length) refill(lg);
       } else {
         pendingFocus.current = { kind: "heading" };
         if (page > 1) setPageParam(page - 1, true);
@@ -148,6 +209,8 @@ export function PlayHistoryPage() {
       setClearing(false);
       setConfirmClear(false);
       toast.success("Play history cleared");
+      // Drop any refill in flight (it would bring the cleared games back).
+      loadGen.current++;
       setSt((s) => ({ ...s, items: [], rawCount: 0, total: 0, loading: false, error: null, loaded: true }));
       pendingFocus.current = { kind: "heading" };
       if (params.has("page")) {

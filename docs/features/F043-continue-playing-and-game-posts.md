@@ -412,3 +412,15 @@ As listed in § 4 desktop-dev, plus the `menu.rs` unit test.
   - **Focus after a removal:** focus moves to the h1 when a removal empties a later page, or when more items remain and the page reloads.
   - **Clear history from `?page=2`:** shows the empty state without reloading page 1.
   - **"Show more posts":** if the list shrinks, `total` is clamped to the loaded count so the button can't loop.
+
+## Review-fix additions (REVIEW-2026-12-11-14)
+- **Load-more status (L1).** AttachedPosts, ScreenshotGallery, ProfilePosts and ProfileScreenshots share `LoadMoreStatus`, a `role="status"` paragraph in `common.tsx`. It stays mounted, and only its text changes.
+  - **Failure:** if focus was on Load more (or on `<body>`), it moves to Retry. Retry hands focus back to the Load more button while it loads.
+  - **Nothing new:** focus moves to the last item, and the status reads "No more posts." or "No more screenshots.". `total` is capped at the number loaded.
+  - **Focus elsewhere** on the page is never moved.
+  - **Shared helpers:** `loadMoreHasFocus` and `applyLoadMoreFocus`.
+- **Play history refill (L2).** After a Remove, if rows exist past the current page, that page quietly reloads, so paging forward doesn't skip a game.
+  - Only the latest refill is applied.
+  - A refill is dropped if the page changes or Clear history runs first.
+  - Games already removed are filtered out of a late response.
+  - Focus after a Remove is chosen by game id.

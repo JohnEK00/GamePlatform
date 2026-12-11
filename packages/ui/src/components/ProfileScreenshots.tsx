@@ -5,7 +5,7 @@ import type { UserScreenshot } from "../api/types";
 import { useApi } from "../context/config";
 import { useAuth } from "../context/auth";
 import { errorMessage, gameScreenshotsPath } from "../util";
-import { EmptyState, LoadError, Skeleton, Spinner } from "./common";
+import { applyLoadMoreFocus, EmptyState, LoadError, loadMoreHasFocus, LoadMoreStatus, Skeleton, Spinner, type LoadMoreFocus } from "./common";
 import { pagesForOffset } from "./ScreenshotGallery";
 import { ScreenshotLightbox } from "./ScreenshotLightbox";
 
@@ -31,9 +31,13 @@ type State = {
   loaded: boolean;
   /** A local delete emptied a list that had items (keeps the heading as the focus target). */
   emptiedLocally: boolean;
+  /** The last "Load more" brought nothing new (the list shrank on the server). */
+  noMore: boolean;
 };
 
-const INITIAL: State = { items: [], total: 0, loading: true, error: null, loaded: false, emptiedLocally: false };
+const INITIAL: State = { items: [], total: 0, loading: true, error: null, loaded: false, emptiedLocally: false, noMore: false };
+
+const NO_MORE_TEXT = "No more screenshots.";
 
 const isValid = (s: unknown): s is UserScreenshot =>
   !!s && typeof s === "object" && typeof (s as UserScreenshot).id === "string" && typeof (s as UserScreenshot).thumbUrl === "string";
@@ -60,18 +64,27 @@ export function ProfileScreenshots({ username, isMe, preview }: ProfileScreensho
   const lastOpen = useRef(0);
   if (open !== null) lastOpen.current = open;
   const viewer = user?.id ?? null;
+  /** Where focus goes after a "Load more" (review 14, L1); the effect below consumes it. */
+  const moreFocus = useRef<LoadMoreFocus | null>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
 
   /** `offset` 0 reloads from page 1; otherwise loads the rows from `offset` on (see `pagesForOffset`). */
   const load = useCallback(
     (offset: number, total = 0) => {
       const g = offset === 0 ? ++gen.current : gen.current;
-      setSt((s) => (offset === 0 ? { ...INITIAL } : { ...s, loading: true, error: null }));
+      const more = offset > 0;
+      // A Retry unmounts with the error text: hand its focus to the Load more button that replaces it.
+      if (more && retryRef.current && document.activeElement === retryRef.current) moreFocus.current = { kind: "more" };
+      setSt((s) => (offset === 0 ? { ...INITIAL } : { ...s, loading: true, error: null, noMore: false }));
       const pages = offset === 0 ? [1] : pagesForOffset(offset, total, perPage);
       Promise.all(pages.map((page) => api.listUserScreenshots(username, { page, perPage }))).then(
         (rs) => {
           if (g !== gen.current) return;
+          const hadFocus = more && loadMoreHasFocus(moreRef.current);
           setSt((s) => {
             const merged = offset === 0 ? [] : [...s.items];
+            const before = merged.length;
             const seen = new Set(merged.map((x) => x.id));
             for (const r of rs)
               for (const x of Array.isArray(r?.items) ? r.items : [])
@@ -79,13 +92,19 @@ export function ProfileScreenshots({ username, isMe, preview }: ProfileScreensho
                   seen.add(x.id);
                   merged.push(x);
                 }
+            // Nothing new came back: stop offering more, so the button can't loop.
+            const noMore = more && merged.length === before;
             const t = Number(rs[rs.length - 1]?.total);
-            const total = Number.isFinite(t) ? Math.max(t, merged.length) : merged.length;
-            return { items: merged, total, loading: false, error: null, loaded: true, emptiedLocally: offset === 0 ? false : s.emptiedLocally };
+            const total = noMore ? merged.length : Number.isFinite(t) ? Math.max(t, merged.length) : merged.length;
+            // If the focused Load more button goes away, focus the first new thumbnail (else the last one).
+            if (hadFocus) moreFocus.current = { kind: "item", index: before };
+            return { items: merged, total, loading: false, error: null, loaded: true, emptiedLocally: offset === 0 ? false : s.emptiedLocally, noMore };
           });
         },
         (e: unknown) => {
           if (g !== gen.current) return;
+          // The Load more button is replaced by the error and its Retry: move a keyboard user's focus there.
+          if (more && loadMoreHasFocus(moreRef.current)) moreFocus.current = { kind: "retry" };
           setSt((s) => ({ ...s, loading: false, error: e }));
         },
       );
@@ -115,7 +134,20 @@ export function ProfileScreenshots({ username, isMe, preview }: ProfileScreensho
     return headingRef.current;
   };
 
-  const { items, total, loading, error, loaded, emptiedLocally } = st;
+  // After a "Load more" or a Retry (see LoadMoreFocus).
+  useEffect(() => {
+    const f = moreFocus.current;
+    if (!f) return;
+    moreFocus.current = null;
+    applyLoadMoreFocus(f, {
+      retry: retryRef.current,
+      more: moreRef.current,
+      items: gridRef.current?.querySelectorAll<HTMLElement>(".pf-shots__item"),
+      fallback: headingRef.current,
+    });
+  }, [st]);
+
+  const { items, total, loading, error, loaded, emptiedLocally, noMore } = st;
   // An older server (no endpoint) or a user deleted mid-request: hidden on every profile.
   if (error && isApiError(error) && error.status === 404) return null;
   // Other profiles: nothing while loading, when empty, or on an error (a local delete keeps the heading).
@@ -125,6 +157,7 @@ export function ProfileScreenshots({ username, isMe, preview }: ProfileScreensho
   const seeAll = !!previewSize && total > items.length;
   const loadMore = () => load(items.length, total);
   const firstLoading = !loaded && !error;
+  const moreStatus = error ? `Couldn't load more: ${errorMessage(error)}` : noMore ? NO_MORE_TEXT : "";
 
   return (
     <section className="pf-shelf pf-profile-shots" aria-labelledby={titleId}>
@@ -176,10 +209,12 @@ export function ProfileScreenshots({ username, isMe, preview }: ProfileScreensho
               );
             })}
           </ul>
-          {error && <LoadError message={`Couldn't load more: ${errorMessage(error)}`} onRetry={loadMore} />}
+          {/* The full section (it has Load more): always mounted while there are thumbnails, so its text is announced
+              when set (review 14, L1). */}
+          {!previewSize && <LoadMoreStatus message={moreStatus} onRetry={error ? loadMore : undefined} retryRef={retryRef} />}
           {hasMore && !error && (
             <div className="pf-shots__more">
-              <button type="button" className="pf-btn pf-btn--sm" onClick={() => !loading && loadMore()} aria-disabled={loading}>
+              <button type="button" className="pf-btn pf-btn--sm" onClick={() => !loading && loadMore()} aria-disabled={loading} ref={moreRef}>
                 {loading ? <Spinner size={12} /> : null} Load more
               </button>
             </div>
