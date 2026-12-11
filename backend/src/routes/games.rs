@@ -21,6 +21,7 @@ use crate::models::{
 };
 use crate::ratelimit::{ClientIp, Limit, key_for};
 use crate::routes::GAME_VERSION_HEADER;
+use crate::routes::history;
 use crate::routes::search::{like_contains, like_escape, like_prefix};
 use crate::storage::validate_image;
 use crate::trending;
@@ -1082,6 +1083,10 @@ pub async fn record_play(
     state.limiter.check(Limit::Play, &key)?;
     fetch_visible_game(&state, &id, viewer.id()).await?;
     if !state.play_dedupe.should_count(&id, &key) {
+        // F043: a deduplicated play still moves the caller's history forward (best effort).
+        if let Some(uid) = viewer.id() {
+            history::record_history(&state, uid, &id, &now_rfc3339()).await;
+        }
         let plays: i64 = sqlx::query_scalar("SELECT plays FROM games WHERE id = ?")
             .bind(&id)
             .fetch_optional(&state.db)
@@ -1090,6 +1095,7 @@ pub async fn record_play(
         return Ok(Json(PlaysResponse { plays }));
     }
     let now = chrono::Utc::now();
+    let now_s = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let res: AppResult<i64> = async {
         let mut tx = state.db.begin().await?;
         let plays: i64 =
@@ -1105,7 +1111,7 @@ pub async fn record_play(
         .bind(&id)
         .bind(viewer.id())
         .bind(now.format("%Y-%m-%d").to_string())
-        .bind(now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+        .bind(&now_s)
         .bind(trending::viewer_key(&state.config, viewer.id(), &ip.0))
         .execute(&mut *tx)
         .await?;
@@ -1114,7 +1120,13 @@ pub async fn record_play(
     }
     .await;
     match res {
-        Ok(plays) => Ok(Json(PlaysResponse { plays })),
+        Ok(plays) => {
+            // F043: after the commit, best effort.
+            if let Some(uid) = viewer.id() {
+                history::record_history(&state, uid, &id, &now_s).await;
+            }
+            Ok(Json(PlaysResponse { plays }))
+        }
         Err(e) => {
             state.play_dedupe.forget(&id, &key);
             Err(e)

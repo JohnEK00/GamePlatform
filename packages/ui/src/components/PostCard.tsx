@@ -40,13 +40,17 @@ export type PostCardProps = {
    * F031: the card sits above its own reply thread (the permalink page), so the replies link is hidden. Default false.
    */
   inThread?: boolean;
+  /** F043/F044: don't render the attachment card (lists on the attached game's or collection's own page). */
+  hideAttachment?: boolean;
+  /** F043/F044: a badge after the author's name, e.g. "Creator" on the game page. */
+  authorBadge?: string;
 };
 
 /**
  * F030 § 0.13: one post (head, body, attachment, Delete or Report). F031 § 0.11: with the server's F031 fields the
  * actions row always shows the heart and (outside the thread) a replies link before Delete / Report.
  */
-export function PostCard({ post, onDeleted, feedId, inThread = false }: PostCardProps) {
+export function PostCard({ post, onDeleted, feedId, inThread = false, hideAttachment = false, authorBadge }: PostCardProps) {
   const api = useApi();
   const toast = useToast();
   const { user } = useAuth();
@@ -94,6 +98,7 @@ export function PostCard({ post, onDeleted, feedId, inThread = false }: PostCard
           <Link to={authorPath} className="pf-post__author">
             <strong>{name}</strong>
           </Link>
+          {authorBadge ? <span className="pf-badge pf-badge--creator">{authorBadge}</span> : null}
           <span className="pf-muted">@{author.username}</span>
           <span aria-hidden="true"> · </span>
           <Link to={postPath(post.id)} className="pf-post__time pf-muted">
@@ -104,7 +109,7 @@ export function PostCard({ post, onDeleted, feedId, inThread = false }: PostCard
         </div>
       </div>
       <PostBody body={post.body} />
-      {post.attachment ? <PostAttachmentCard attachment={post.attachment} /> : null}
+      {post.attachment && !hideAttachment ? <PostAttachmentCard attachment={post.attachment} /> : null}
       {(social || canDelete || showReport) && (
         <div className={`pf-post__actions${social ? " pf-post__actions--social" : ""}`}>
           {social && (

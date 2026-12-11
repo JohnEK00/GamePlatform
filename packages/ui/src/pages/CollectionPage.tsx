@@ -8,6 +8,7 @@ import { useAuth } from "../context/auth";
 import { useToast } from "../context/toast";
 import { CollectionCover, PrivateBadge } from "../components/CollectionCard";
 import { CollectionFormDialog } from "../components/CollectionFormDialog";
+import { AttachedPosts } from "../components/AttachedPosts";
 import { CollectionItemRow, collectionItemTitle, type MoveDirection } from "../components/CollectionItemRow";
 import { ConfirmDialog, EmptyState, Skeleton, Spinner, UserLink } from "../components/common";
 import { PageError } from "../components/PageStates";
@@ -458,6 +459,8 @@ export function CollectionPage() {
           </ol>
         )}
       </section>
+
+      {isPublic && <AttachedPosts target={{ type: "collection", id: c.id }} ownerId={c.owner.id} />}
 
       <CollectionFormDialog
         open={editOpen}

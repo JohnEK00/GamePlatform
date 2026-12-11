@@ -3,7 +3,8 @@
  * Rust handles window actions itself; navigation items arrive as the `app-menu` event with the item id.
  * `"collections"` (View → Collections, F008) navigates to `/collections`, which the UI redirects to the user's
  * collections page (or to login when signed out). `"profile"` (View → My Profile, F028) navigates to `/me`, which
- * the UI redirects to the user's profile (or to login when signed out). `"creators"` (View → Creators, F035)
+ * the UI redirects to the user's profile (or to login when signed out). `"history"` (View → Play History, F043)
+ * navigates to the private play history `/me/history` (login when signed out). `"creators"` (View → Creators, F035)
  * navigates to the public `/creators` page. `"home"` (View → Home, F032) navigates to the sectioned home page `/`
  * and `"browse"` (View → Browse games, F032) to the full game grid `/browse`. `"search"` (View → Search, F033)
  * navigates to `/search`, whose field is focused on a wide layout when the query is empty. `"help"` (Help → Help and FAQ, F034)
@@ -27,6 +28,7 @@ const ROUTES: Record<string, string> = {
   browse: "/browse",
   search: "/search",
   profile: "/me",
+  history: "/me/history",
   feed: "/feed",
   notifications: "/notifications",
   collections: "/collections",

@@ -11,16 +11,32 @@ describe("nav.ts (F034)", () => {
   });
 
   it("ACCOUNT_ITEMS per role and collections support", () => {
-    expect(labels(visibleItems(ACCOUNT_ITEMS, { signedIn: true, admin: false, collections: false }))).toEqual(["Profile", "My games", "Favorites", "Settings"]);
+    expect(labels(visibleItems(ACCOUNT_ITEMS, { signedIn: true, admin: false, collections: false }))).toEqual([
+      "Profile",
+      "My games",
+      "Favorites",
+      "Play history",
+      "Settings",
+    ]);
     expect(labels(visibleItems(ACCOUNT_ITEMS, { signedIn: true, admin: true, collections: true }))).toEqual([
       "Profile",
       "My games",
       "Favorites",
+      "Play history",
       "Collections",
       "Settings",
       "Moderation",
     ]);
-    expect(ACCOUNT_ITEMS.map((i) => i.to)).toEqual(["/me", "/dashboard", "/favorites", "/collections", "/settings", "/admin"]);
+    expect(ACCOUNT_ITEMS.map((i) => i.to)).toEqual(["/me", "/dashboard", "/favorites", "/me/history", "/collections", "/settings", "/admin"]);
+  });
+
+  it("F043: accountLinkCurrent for history", () => {
+    expect(accountLinkCurrent("history", "/me/history", "mia")).toBe(true);
+    expect(accountLinkCurrent("history", "/ME/History", "mia")).toBe(true);
+    expect(accountLinkCurrent("history", "/me", "mia")).toBe(false);
+    expect(accountLinkCurrent("history", "/me/history/x", "mia")).toBe(false);
+    expect(accountLinkCurrent("profile", "/me/history", "mia")).toBe(false);
+    expect(accountLinkCurrent("favorites", "/me/history", "mia")).toBe(false);
   });
 
   it("SHEET_GROUPS keys, labels and links", () => {

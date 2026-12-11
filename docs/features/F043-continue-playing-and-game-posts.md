@@ -1,6 +1,6 @@
 # F043: Continue playing and play history (with F044 posts on game and collection pages)
 
-Status: **specced**. Size: **M** (two S items folded into one round). Areas: backend, frontend, desktop. Engine: none.
+Status: **shipped**. Size: **M** (two S items folded into one round). Areas: backend, frontend, desktop. Engine: none.
 
 Size breakdown:
 - **backend:** migration `0029_f043.sql` (a `play_history` table backfilled from `play_events`, and two `posts` indexes that replace the F030 ones), a new `routes/history.rs` with three endpoints (`GET`/`DELETE /api/users/me/history`, `DELETE /api/users/me/history/{gameId}`), a history write in `POST /api/games/{id}/play`, and two public post lists (`GET /api/games/{id}/posts`, `GET /api/collections/{id}/posts`) in `routes/posts.rs`. A plan test with statistics present covers every new query.
@@ -391,3 +391,24 @@ As listed in § 4 desktop-dev, plus the `menu.rs` unit test.
 7. Post about a public collection: it appears on the collection page with `Curator` for the owner. Make the collection private: the section is gone for the owner and the page is 404 for others.
 8. At 375 px: two-column cards, a full-width Remove button, and the Clear history button wraps under the title.
 9. Desktop: View → Play History opens the page.
+
+## Implementation notes (as shipped)
+- **Backend:**
+  - **Counted plays:** the history write reuses the play's `play_events.created_at` string, so one `now` covers both.
+  - **Deduplicated plays:** the write runs straight after the dedupe check.
+  - **Plan test:** `f043_query_plans_with_statistics` passes on connections opened both before and after `ANALYZE`. The plan helpers now live in `tests/common/mod.rs`.
+  - **Cost:** release build, 20,000 users, about 600,000 history rows, 300,000 posts.
+
+    | Request | Time |
+    |---|---|
+    | History page | 0.6–2.1 ms |
+    | History, past the end | 7.5 ms |
+    | Game or collection posts | about 0.6 ms |
+    | `record_history` upsert | about 0.2 ms |
+
+  - **Skipped count:** when the count query is skipped, `total` is the number of rows on the page. If a game is deleted between the page read and loading the games, that response can return one item fewer than `total`.
+- **Frontend:**
+  - **Play history page states,** in order: error, then `page > 1` with no raw items gives "No more games.", then `total > 0` with no valid items gives "Couldn't read your play history.", otherwise the empty state.
+  - **Focus after a removal:** focus moves to the h1 when a removal empties a later page, or when more items remain and the page reloads.
+  - **Clear history from `?page=2`:** shows the empty state without reloading page 1.
+  - **"Show more posts":** if the list shrinks, `total` is clamped to the loaded count so the button can't loop.

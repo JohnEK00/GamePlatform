@@ -331,6 +331,82 @@ pub fn png_bytes() -> Vec<u8> {
     v
 }
 
+// ---------------------------------------------------------------------------
+// Query-plan helpers (F033, shared with F043)
+// ---------------------------------------------------------------------------
+
+/// A bind value for the plan and timing helpers.
+#[derive(Clone, Copy, Debug)]
+pub enum B<'a> {
+    S(&'a str),
+    I(i64),
+    Null,
+}
+
+pub type SqliteQuery<'q> = sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>>;
+
+pub fn bind_all<'q>(mut q: SqliteQuery<'q>, binds: &[B<'q>]) -> SqliteQuery<'q> {
+    for b in binds {
+        q = match *b {
+            B::S(s) => q.bind(s),
+            B::I(i) => q.bind(i),
+            B::Null => q.bind(None::<String>),
+        };
+    }
+    q
+}
+
+/// A new connection to the test database (not from the pool). One opened after `ANALYZE` is
+/// sure to plan with the statistics (pool connections opened earlier may not have loaded them,
+/// review 13); one opened and used before keeps its old view, like a long-lived pool
+/// connection.
+pub async fn stats_conn(t: &TestApp) -> sqlx::SqliteConnection {
+    use sqlx::ConnectOptions;
+    sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(t.state.config.data_dir.join("webgame.db"))
+        .foreign_keys(true)
+        .connect()
+        .await
+        .unwrap()
+}
+
+/// `EXPLAIN QUERY PLAN` details with real binds (with `SQLITE_ENABLE_STAT4` a plan can depend
+/// on the bound values).
+pub async fn plan_of(conn: &mut sqlx::SqliteConnection, sql: &str, binds: &[B<'_>]) -> Vec<String> {
+    use sqlx::Row;
+    let explain = format!("EXPLAIN QUERY PLAN {sql}");
+    bind_all(sqlx::query(&explain), binds)
+        .fetch_all(&mut *conn)
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.get::<String, _>(3))
+        .collect()
+}
+
+/// Mean time of `runs` executions of `sql` on `conn`, and the row count.
+pub async fn time_sql(
+    conn: &mut sqlx::SqliteConnection,
+    sql: &str,
+    binds: &[B<'_>],
+    runs: u32,
+) -> (std::time::Duration, usize) {
+    let mut n = 0;
+    let start = std::time::Instant::now();
+    for _ in 0..runs {
+        n = bind_all(sqlx::query(sql), binds)
+            .fetch_all(&mut *conn)
+            .await
+            .unwrap()
+            .len();
+    }
+    (start.elapsed() / runs, n)
+}
+
+pub fn has(plan: &[String], pred: impl Fn(&str) -> bool) -> bool {
+    plan.iter().any(|d| pred(d))
+}
+
 /// Runs a test body that needs all of its real-time writes and reads to fall on one UTC day
 /// (per-day coalescing in the feed, the `day` leaderboard period). The server reads the wall
 /// clock itself, so these tests can't pin the date. If the body fails *and* the UTC date

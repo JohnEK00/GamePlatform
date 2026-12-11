@@ -11,6 +11,7 @@ pub mod feed;
 pub mod files;
 pub mod follows;
 pub mod games;
+pub mod history;
 pub mod notifications;
 pub mod play;
 pub mod post_replies;
@@ -85,6 +86,15 @@ pub fn api_router() -> Router<AppState> {
         .route("/users/me/stats", get(stats::my_stats))
         // F029/F032: featured games on the caller's profile.
         .route("/users/me/featured", put(users::put_featured))
+        // F043: private play history (static, so it wins over `/users/{username}`).
+        .route(
+            "/users/me/history",
+            get(history::list_history).delete(history::clear_history),
+        )
+        .route(
+            "/users/me/history/{gameId}",
+            delete(history::remove_history_item),
+        )
         .route("/users/{username}", get(users::get_user))
         .route(
             "/users/{username}/collections",
@@ -183,6 +193,8 @@ pub fn api_router() -> Router<AppState> {
         )
         .route("/games/{id}/play", post(games::record_play))
         .route("/games/{id}/related", get(related::related_games))
+        // F043/F044: posts with this game attached (public, no rate limit).
+        .route("/games/{id}/posts", get(posts::list_game_posts))
         .route("/games/{id}/preview-token", post(games::preview_token))
         .route(
             "/games/{id}/rating",
@@ -273,6 +285,8 @@ pub fn api_router() -> Router<AppState> {
             "/collections/{id}/order",
             put(collections::put_collection_order),
         )
+        // F043/F044: posts with this collection attached (public, no rate limit).
+        .route("/collections/{id}/posts", get(posts::list_collection_posts))
         .route(
             "/games/{id}/collections",
             get(collections::list_game_collections),

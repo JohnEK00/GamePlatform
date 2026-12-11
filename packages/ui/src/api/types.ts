@@ -1133,3 +1133,15 @@ export type SearchQuery = { q: string; page?: number; perPage?: number };
 
 /** F033: `GET /api/search/tags` (`q` optional: empty = every tag). */
 export type TagSearchQuery = { q?: string; sort?: TagSort; page?: number; perPage?: number };
+
+// ---------- F043: Play history ----------
+
+/** F043: one item of `GET /api/users/me/history` (private to the caller). */
+export type PlayHistoryItem = {
+  /** As `GET /api/games` returns it (published, or a draft the caller owns). */
+  game: GameSummary;
+  /** RFC3339 millis Z: the caller's most recent play of this game. */
+  lastPlayedAt: string;
+  /** `game.lastUpdatedAt` is set and later than `lastPlayedAt`. Clients read a missing or non-boolean value as false. */
+  updatedSincePlayed: boolean;
+};

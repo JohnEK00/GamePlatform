@@ -84,6 +84,8 @@ async function setup(h: Handlers = {}, opts: { url?: string; signedIn?: boolean;
   const spotlight = vi.spyOn(client, "getCreatorSpotlight").mockImplementation(() => all.spotlight());
   const collections = vi.spyOn(client, "listCollections").mockImplementation(() => all.collections());
   const tags = vi.spyOn(client, "listTags").mockImplementation(() => all.tags());
+  // F043: signed in, the Continue playing shelf asks for the history (empty here, so it stays hidden).
+  vi.spyOn(client, "listPlayHistory").mockResolvedValue({ items: [], total: 0, page: 1, perPage: 4 });
   const utils = await renderWith(
     client,
     <Routes>
@@ -253,6 +255,8 @@ describe("HomePage F032: creator spotlight", () => {
     );
     await waitFor(() => expect(screen.getByRole("button", { name: "Following Mia elsewhere" }).getAttribute("data-following")).toBe("true"));
     expect(screen.getByRole("button", { name: "Following Mia" })).toBeTruthy();
+    // F043: an empty play history adds no Continue playing section.
+    expect(screen.queryByRole("heading", { name: "Continue playing" })).toBeNull();
   });
 });
 

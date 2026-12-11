@@ -154,6 +154,8 @@ async function setupCollection(coll: Collection, user: User = anaUser) {
   vi.spyOn(client, "listMyFavorites").mockResolvedValue({ items: [], total: 0, page: 1, perPage: 100 });
   vi.spyOn(client, "unreadNotificationCount").mockResolvedValue({ unread: 0, latestAt: null, pollAfterSecs: 600 });
   vi.spyOn(client, "getCollection").mockImplementation(async () => structuredClone(coll));
+  // F043/F044: public collections request their posts (none here).
+  vi.spyOn(client, "listCollectionPosts").mockResolvedValue({ items: [], total: 0, page: 1, perPage: 5 });
   render(
     <WebGameProviders config={{ apiBaseUrl: "http://api.test", routerMode: "browser" }} client={client}>
       <MemoryRouter initialEntries={["/c/c1"]}>

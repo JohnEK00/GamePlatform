@@ -1075,75 +1075,8 @@ async fn populate(db: &sqlx::SqlitePool, users: u32, games: u32, collections: u3
     exec(db, "ANALYZE").await;
 }
 
-/// A bind value for the plan and timing helpers.
-#[derive(Clone, Copy, Debug)]
-enum B<'a> {
-    S(&'a str),
-    I(i64),
-    Null,
-}
-
-type SqliteQuery<'q> = sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>>;
-
-fn bind_all<'q>(mut q: SqliteQuery<'q>, binds: &[B<'q>]) -> SqliteQuery<'q> {
-    for b in binds {
-        q = match *b {
-            B::S(s) => q.bind(s),
-            B::I(i) => q.bind(i),
-            B::Null => q.bind(None::<String>),
-        };
-    }
-    q
-}
-
-/// A connection opened after `ANALYZE`, so it is sure to plan with the statistics (pool
-/// connections opened earlier may not have loaded them, review 13).
-async fn stats_conn(t: &TestApp) -> sqlx::SqliteConnection {
-    use sqlx::ConnectOptions;
-    sqlx::sqlite::SqliteConnectOptions::new()
-        .filename(t.state.config.data_dir.join("webgame.db"))
-        .foreign_keys(true)
-        .connect()
-        .await
-        .unwrap()
-}
-
-/// `EXPLAIN QUERY PLAN` details with real binds (with `SQLITE_ENABLE_STAT4` a plan can depend
-/// on the bound values).
-async fn plan_of(conn: &mut sqlx::SqliteConnection, sql: &str, binds: &[B<'_>]) -> Vec<String> {
-    use sqlx::Row;
-    let explain = format!("EXPLAIN QUERY PLAN {sql}");
-    bind_all(sqlx::query(&explain), binds)
-        .fetch_all(&mut *conn)
-        .await
-        .unwrap()
-        .iter()
-        .map(|r| r.get::<String, _>(3))
-        .collect()
-}
-
-/// Mean time of `runs` executions of `sql` on `conn`, and the row count.
-async fn time_sql(
-    conn: &mut sqlx::SqliteConnection,
-    sql: &str,
-    binds: &[B<'_>],
-    runs: u32,
-) -> (Duration, usize) {
-    let mut n = 0;
-    let start = Instant::now();
-    for _ in 0..runs {
-        n = bind_all(sqlx::query(sql), binds)
-            .fetch_all(&mut *conn)
-            .await
-            .unwrap()
-            .len();
-    }
-    (start.elapsed() / runs, n)
-}
-
-fn has(plan: &[String], pred: impl Fn(&str) -> bool) -> bool {
-    plan.iter().any(|d| pred(d))
-}
+// The plan helpers (`B`, `bind_all`, `stats_conn`, `plan_of`, `time_sql`, `has`) live in
+// `tests/common/mod.rs` (shared with F043).
 
 /// The `EXISTS` / published-game subquery runs `collection_games` by collection, then `games`
 /// by primary key, never from `idx_games_pub_new` / `idx_games_owner_*`.

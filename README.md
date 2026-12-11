@@ -29,6 +29,7 @@ To seed a demo account and the example games, see [backend/README.md](backend/RE
 ## Features
 - **Home & discover**: a sectioned home page (Featured, Trending, New releases, a daily Creator spotlight, Recently updated, Player collections, tags) and the full catalogue at `/browse`.
 - **Search**: `/search` with Games, People, Collections and Tags tabs (best-match game order, people by name or @username, tags by #tag), recent searches kept on your device, and a tags index at `/tags`.
+- **Continue playing**: a home shelf of your recently played games and a private play history at `/me/history` (remove one or clear all; marks games updated since you last played). Game and public collection pages list the posts about them.
 - **Play & share**: upload games as `.zip` bundles, browse/search/sort by tags (including Trending and Recently updated), ratings, favorites, "More like this", and release notes with an "Updated" badge.
 - **Leaderboards**: daily, weekly and all-time boards, lower-is-better and time scores, and boards games can show in-game.
 - **Profiles**: public profiles at `/u/{name}` (and `/me`) with a banner, bio, up to 3 links, stats, up to 4 featured games, Overview/Games/Screenshots/Collections sections, Copy link and profile reports.
@@ -46,7 +47,7 @@ To seed a demo account and the example games, see [backend/README.md](backend/RE
 - **Engine**: WebGL2 sprite batching, input with remappable actions, audio, scenes, tilemaps, physics, particles, tweens, bitmap and pixel fonts, 9-slice panels, menu widgets (buttons, sliders, toggles, text fields and lists), frame capture, and an F3 debug overlay. There are six example games: Space Dodge, Pixel Peaks, Brick Breaker, Ember Garden, Overclock and Kiln Clash.
 - **Studio extras**: open your own published games, publish updates with release notes, and start from templates including Time trial and Menu & HUD.
 - **Navigation & help**: one tidy header (Browse, Creators, Feed, Studio) with an account menu, a mobile menu sheet, a three-column footer, breadcrumbs on edit, stats and follower pages, shared loading and error states, and About and Help pages (`/about`, `/help?topic=`).
-- **Desktop**: native menu (Home, Browse, Search, My Profile, Feed, Controls, Notifications, Collections, Creators, Take Screenshot, Help and FAQ, About), F11 fullscreen, native open and save dialogs, local game folders in the Studio, opt-in OS notifications, and a configurable server.
+- **Desktop**: native menu (Home, Browse, Search, My Profile, Play History, Feed, Controls, Notifications, Collections, Creators, Take Screenshot, Help and FAQ, About), F11 fullscreen, native open and save dialogs, local game folders in the Studio, opt-in OS notifications, and a configurable server.
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for shipped and upcoming features and [docs/reviews/](docs/reviews/) for the review history.
 

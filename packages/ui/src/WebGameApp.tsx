@@ -27,6 +27,7 @@ import { AboutPage } from "./pages/AboutPage";
 import { HelpPage } from "./pages/HelpPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { FavoritesPage } from "./pages/FavoritesPage";
+import { PlayHistoryPage } from "./pages/PlayHistoryPage";
 import { GameStatsPage } from "./pages/GameStatsPage";
 import { AdminPage } from "./pages/AdminPage";
 import { StudioPage } from "./pages/StudioPage";
@@ -165,6 +166,14 @@ export function WebGameRoutes({ extraRoutes }: { extraRoutes?: ReactNode }) {
           element={
             <RequireAuth>
               <MyProfileRedirect />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="me/history"
+          element={
+            <RequireAuth>
+              <PlayHistoryPage />
             </RequireAuth>
           }
         />

@@ -82,7 +82,12 @@ describe("HelpPage (F037)", () => {
     await setup();
     const qs = (id: string) => Array.from(document.querySelectorAll(`section[aria-labelledby="help-${id}"] h3`)).map((h) => h.textContent);
     expect(qs("account")).toEqual(["Do I need an account to play?", "How do I change my name, bio, avatar or banner?", "Can people see my profile?"]);
-    expect(qs("playing")).toEqual(["How do I find games?", "Can other people see what I searched for?", "What are leaderboards?"]);
+    expect(qs("playing")).toEqual([
+      "How do I find games?",
+      "Can other people see what I searched for?",
+      "Where are the games I played?",
+      "What are leaderboards?",
+    ]);
     expect(qs("controls")).toEqual(["How do I see or change a game's controls?", "My gamepad doesn't work."]);
     expect(qs("saves")).toEqual(["Are my saves kept?"]);
     expect(qs("uploading")).toEqual(["How do I make a game?", "What can I upload?", "How do I update a game?"]);
@@ -112,7 +117,15 @@ describe("HelpPage (F037)", () => {
       ["Search", "/search"],
       ["Browse", "/browse"],
       ["Creators", "/creators"],
+      ["Play history", "/me/history"],
     ]);
+    // F043: the play history entry and the posts answer.
+    expect(document.querySelector('section[aria-labelledby="help-playing"]')!.textContent).toContain(
+      "When you're signed in, the games you play appear under Continue playing on the home page and in Play history. Only you can see them, and you can remove a game or clear the list there.",
+    );
+    expect(document.querySelector('section[aria-labelledby="help-posts"]')!.textContent).toContain(
+      "Posts are public on your profile and appear in your followers' feeds. A post about a game or a collection also appears on that game's or collection's page.",
+    );
     // F033: the answer text and the privacy entry.
     const playing = document.querySelector('section[aria-labelledby="help-playing"]')!;
     expect(playing.textContent).toContain(

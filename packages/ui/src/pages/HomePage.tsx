@@ -4,6 +4,7 @@ import type { GameSummary, Page } from "../api/types";
 import { useApi } from "../context/config";
 import { useAuth } from "../context/auth";
 import { EmptyState, Skeleton, StarsDisplay, Thumbnail } from "../components/common";
+import { ContinuePlaying } from "../components/ContinuePlaying";
 import { CollectionsShelf, CreatorSpotlightSection, GameShelf, TagsSection } from "../components/HomeSections";
 import { BROWSE_PATH, browsePath, HOME_SHELF_SIZE, legacyHomeRedirect } from "../home";
 import { formatCount, useAsync, useDocumentTitle } from "../util";
@@ -131,6 +132,7 @@ function Home() {
         </EmptyState>
       ) : (
         <>
+          <ContinuePlaying />
           <Featured />
           <GameShelf
             id="pf-trending-title"

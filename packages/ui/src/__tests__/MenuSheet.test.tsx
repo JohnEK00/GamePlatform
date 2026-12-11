@@ -92,7 +92,8 @@ describe("MenuSheet (F034, narrow)", () => {
       ["Make a game", "/docs"],
       ["Upload a game", "/upload"],
     ]);
-    expect(links("you").map(([t]) => t)).toEqual(["Profile", "My games", "Favorites", "Collections", "Settings"]);
+    expect(links("you").map(([t]) => t)).toEqual(["Profile", "My games", "Favorites", "Play history", "Collections", "Settings"]);
+    expect(links("you").find(([t]) => t === "Play history")?.[1]).toBe("/me/history");
     expect(links("arcade")).toEqual([
       ["About", "/about"],
       ["Help", "/help"],

@@ -52,6 +52,7 @@ import type {
   Page,
   RelatedGame,
   PageQuery,
+  PlayHistoryItem,
   ThreadState,
   PlayResponse,
   PreviewTokenResponse,
@@ -865,6 +866,31 @@ export class ApiClient {
   /** Author or admin: turn replies on (idempotent). */
   unlockPost(id: string): Promise<Post> {
     return this.request(`/api/posts/${encodeURIComponent(id)}/lock`, { method: "DELETE" });
+  }
+
+  // ---------- F043: Play history; F044: posts about a game or collection ----------
+  /** Private: the caller's played games, most recent first. perPage: default 24, 1-48. 401 without a token. */
+  listPlayHistory(query: PageQuery = {}, signal?: AbortSignal): Promise<Page<PlayHistoryItem>> {
+    return this.request("/api/users/me/history", { query: { page: query.page, perPage: query.perPage }, signal });
+  }
+  /** 204, also when the game isn't in the history or doesn't exist. */
+  removeFromPlayHistory(gameId: string): Promise<void> {
+    return this.request(`/api/users/me/history/${encodeURIComponent(gameId)}`, { method: "DELETE" });
+  }
+  /** 204, also when already empty. Plays, scores, achievements and saves are kept. */
+  clearPlayHistory(): Promise<void> {
+    return this.request("/api/users/me/history", { method: "DELETE" });
+  }
+  /** Public posts with this game attached, newest first. perPage: default 20, 1-50. 404 `Game not found`. */
+  listGamePosts(gameId: string, query: PageQuery = {}, signal?: AbortSignal): Promise<Page<Post>> {
+    return this.request(`/api/games/${encodeURIComponent(gameId)}/posts`, { query: { page: query.page, perPage: query.perPage }, signal });
+  }
+  /** Public posts with this collection attached, newest first. perPage: default 20, 1-50. 404 `Collection not found`. */
+  listCollectionPosts(collectionId: string, query: PageQuery = {}, signal?: AbortSignal): Promise<Page<Post>> {
+    return this.request(`/api/collections/${encodeURIComponent(collectionId)}/posts`, {
+      query: { page: query.page, perPage: query.perPage },
+      signal,
+    });
   }
 }
 

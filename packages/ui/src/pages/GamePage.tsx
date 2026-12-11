@@ -13,6 +13,7 @@ import { FavoriteButton } from "../components/Favorite";
 import { AddToCollectionButton } from "../components/AddToCollectionDialog";
 import { MuteGameButton } from "../components/MuteGameButton";
 import { GameCollections } from "../components/GameCollections";
+import { AttachedPosts } from "../components/AttachedPosts";
 import { FollowButton, useFollows } from "../components/Follow";
 import { RelatedGames } from "../components/RelatedGames";
 import { ScreenshotGallery } from "../components/ScreenshotGallery";
@@ -458,6 +459,7 @@ export function GamePage() {
         {(!game.achievements || game.achievements.length > 0) && <GameAchievements gameId={game.id} refreshKey={achKey} />}
         <ScreenshotGallery game={game} onGameUpdated={(g) => setData(g)} />
         <GameCollections gameId={game.id} />
+        <AttachedPosts target={{ type: "game", id: game.id }} ownerId={game.owner.id} />
         <Comments gameId={game.id} isGameOwner={game.isOwner} focusCommentId={focusCommentId} />
       </div>
       <aside className="pf-gamepage__side">

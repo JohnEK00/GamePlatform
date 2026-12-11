@@ -7703,3 +7703,44 @@ a.pf-tag-tile:focus-visible {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ---------- F043: Continue playing, play history; F044: posts about a game or collection ---------- */
+.pf-card__played {
+  margin: 0;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pf-card__played time {
+  color: inherit;
+}
+.pf-card__actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--pf-border);
+}
+.pf-history__remove[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: progress;
+}
+.pf-home-continue {
+  margin-top: 8px;
+}
+.pf-history-page .pf-grid {
+  margin-top: 8px;
+}
+.pf-attached-posts {
+  margin-top: 32px;
+}
+.pf-attached-posts .pf-section-title__count {
+  font-weight: 500;
+}
+@media (max-width: 480px) {
+  .pf-card__actions .pf-btn {
+    flex: 1;
+    min-height: 44px;
+  }
+}

@@ -148,6 +148,27 @@ pub fn user_posts_page_sql() -> String {
     )
 }
 
+/// F043/F044 posts about a game (`?1` game id, `?2` limit, `?3` offset). Walks
+/// `idx_posts_game_created`; `POST_SELECT`'s `CROSS JOIN` keeps `posts` outside.
+pub fn game_posts_page_sql() -> String {
+    format!(
+        "{POST_SELECT} WHERE p.game_id = ?1 ORDER BY p.created_at DESC, p.id LIMIT ?2 OFFSET ?3"
+    )
+}
+
+/// F043/F044 posts about a collection (`?1` collection id, `?2` limit, `?3` offset). Walks
+/// `idx_posts_collection_created`.
+pub fn collection_posts_page_sql() -> String {
+    format!(
+        "{POST_SELECT} WHERE p.collection_id = ?1 ORDER BY p.created_at DESC, p.id \
+         LIMIT ?2 OFFSET ?3"
+    )
+}
+
+/// F043/F044 totals (`?1` target id), answered from the per-target indexes.
+pub const GAME_POSTS_COUNT_SQL: &str = "SELECT COUNT(*) FROM posts WHERE game_id = ?1";
+pub const COLLECTION_POSTS_COUNT_SQL: &str = "SELECT COUNT(*) FROM posts WHERE collection_id = ?1";
+
 /// F030 guarded insert: the post is written only while the author has fewer than
 /// [`POSTS_PER_DAY_MAX`] posts created after `?8` (now − 24 h).
 const GUARDED_INSERT_SQL: &str = "\
@@ -420,6 +441,85 @@ pub async fn list_user_posts(
         page,
         per_page,
     }))
+}
+
+/// One page of posts attached to a target, shared by the F043/F044 lists.
+async fn attached_posts_page(
+    state: &AppState,
+    viewer: Option<&str>,
+    target_id: &str,
+    query: &PostsQuery,
+    page_sql: &str,
+    count_sql: &str,
+) -> AppResult<Page<Post>> {
+    let (page, per_page) = parse_paging(
+        query.page.as_deref(),
+        query.per_page.as_deref(),
+        POSTS_PER_PAGE_DEFAULT,
+    )?;
+    let per_page = per_page.clamp(1, POSTS_PER_PAGE_MAX);
+    let total: i64 = sqlx::query_scalar(count_sql)
+        .bind(target_id)
+        .fetch_one(&state.db)
+        .await?;
+    let rows = sqlx::query(page_sql)
+        .bind(target_id)
+        .bind(per_page)
+        .bind(page_offset(page, per_page))
+        .fetch_all(&state.db)
+        .await?;
+    let items = posts_for(state, &rows, viewer).await?;
+    Ok(Page {
+        items,
+        total,
+        page,
+        per_page,
+    })
+}
+
+/// `GET /api/games/{id}/posts?page=&perPage=` (🔓, no rate limit): posts with this game
+/// attached, newest first. 404 `Game not found` (the `GET /api/games/{id}` rule) → `page` →
+/// `perPage`.
+pub async fn list_game_posts(
+    State(state): State<AppState>,
+    viewer: MaybeAuthUser,
+    ApiPath(id): ApiPath<String>,
+    ApiQuery(query): ApiQuery<PostsQuery>,
+) -> AppResult<Json<Page<Post>>> {
+    let game = fetch_visible_game(&state, &id, viewer.id()).await?;
+    let page = attached_posts_page(
+        &state,
+        viewer.id(),
+        &game.id,
+        &query,
+        &game_posts_page_sql(),
+        GAME_POSTS_COUNT_SQL,
+    )
+    .await?;
+    Ok(Json(page))
+}
+
+/// `GET /api/collections/{id}/posts?page=&perPage=` (🔓, no rate limit): posts with this
+/// collection attached, newest first. 404 `Collection not found` (the
+/// `GET /api/collections/{id}` rule: public, owner or admin) → `page` → `perPage`.
+pub async fn list_collection_posts(
+    State(state): State<AppState>,
+    viewer: MaybeAuthUser,
+    ApiPath(id): ApiPath<String>,
+    ApiQuery(query): ApiQuery<PostsQuery>,
+) -> AppResult<Json<Page<Post>>> {
+    let admin = is_admin(&state, viewer.id()).await?;
+    let c = load_collection(&state, &id, viewer.id(), admin).await?;
+    let page = attached_posts_page(
+        &state,
+        viewer.id(),
+        &c.id,
+        &query,
+        &collection_posts_page_sql(),
+        COLLECTION_POSTS_COUNT_SQL,
+    )
+    .await?;
+    Ok(Json(page))
 }
 
 /// Delete a post (`DELETE /api/posts/{id}` and the report `delete` action), in one

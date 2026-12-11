@@ -117,8 +117,8 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F034 | Navigation and UI polish: header, mobile menu sheet, footer, breadcrumbs, shared states (with F037) | M | shipped |
 | F037 | About and Help pages (folded into F034) | S | shipped |
 | F033 | Search page: games, people, collections and tags, with the tags index (index half of F036) | M | shipped |
-| F043 | Continue playing and play history, with posts on game and collection pages (F044) | M | specced |
-| F044 | Posts about this game, on game pages (folded into F043) | S | specced |
+| F043 | Continue playing and play history, with posts on game and collection pages (F044) | M | shipped |
+| F044 | Posts about this game, on game pages (folded into F043) | S | shipped (folded into F043) |
 | F036 | Tag pages (`/tags/{tag}`); the tags index ships in F033 | S | proposed |
 | F045 | Pin a post to your profile | S | proposed |
 | F041 | Link previews: Open Graph and Twitter cards for shared links | S | proposed |
@@ -568,7 +568,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: with posts and replies (F030/F031) players talk to each other directly. A personal block is the basic safety tool every social platform needs, and it doesn't wait for an admin.
 - **Areas**: backend (`user_blocks` table, `PUT`/`DELETE /api/users/{u}/block`, `GET /api/users/me/blocks`; checks in the follow, reply, comment, heart and notification write paths and read-time filters), frontend (block buttons, collapsed items, Settings list), desktop (verification). No engine changes.
 
-### F043: Continue playing and play history (M, specced → [spec](features/F043-continue-playing-and-game-posts.md); F044 folded in)
+### F043: Continue playing and play history (M, shipped → [spec](features/F043-continue-playing-and-game-posts.md); F044 folded in)
 - **Specced 2026-12-11.** The final shape:
   - A signed-in **Continue playing** shelf, the first section after the hero. It shows 4 games with "Played 2 days ago", a "New version" badge when the game was updated since your last play, and `Play history →`.
   - A private `/me/history` page (24 per page) with Remove per game and Clear history, linked from the account menu (`Play history`) and desktop View → Play History.
@@ -583,7 +583,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: returning players are one click from their game, and the updated badge turns F004 changelogs into a reason to come back.
 - **Areas**: backend (migration with an index, three endpoints), frontend (home shelf, history page), desktop (verification). No engine changes.
 
-### F044: Posts about this game, on game pages (S, specced inside F043 → [spec](features/F043-continue-playing-and-game-posts.md) § 0.9–0.10)
+### F044: Posts about this game, on game pages (S, shipped inside F043 → [spec](features/F043-continue-playing-and-game-posts.md) § 0.9–0.10)
 - **Folded into F043 (2026-12-11).** The final shape:
   - **Where it shows:** "Posts about this game {n}" on game pages, between the collections shelf and Comments, and "Posts about this collection {n}" on public collection pages, after the games.
   - **Cards:** 5 posts at a time with `Show more posts`. They are `PostCard`s without the repeated attachment card, with a `Creator`/`Curator` badge on the owner's posts. The section is hidden when there are no posts.

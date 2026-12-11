@@ -1,10 +1,11 @@
 //! Native application menu. Window actions (reload, fullscreen, devtools, quit) run in Rust;
 //! navigation items are forwarded to the webview as a `MENU_EVENT` event whose payload is the item id
-//! (`"upload"`, `"open-folder"`, `"settings"`, `"home"`, `"browse"`, `"search"`, `"profile"`, `"feed"`, `"notifications"`, `"collections"`, `"creators"`,
+//! (`"upload"`, `"open-folder"`, `"settings"`, `"home"`, `"browse"`, `"search"`, `"profile"`, `"history"`, `"feed"`, `"notifications"`, `"collections"`, `"creators"`,
 //! `"help"`, `"docs"`, `"about"`, `"screenshot"`, `"controls"`), handled in src/nativeMenu.ts.
 //! `"help"` (Help → Help and FAQ) and `"about"` (Help → About Pixelforge Arcade) open the web pages `/help` and
 //! `/about` (F034; no accelerators). `/about` shows the app version and server, replacing the native About dialog. `"profile"` is View → My Profile (no accelerator,
-//! F028), which opens the user's own profile via `/me`. `"notifications"` is View → Notifications (`CmdOrCtrl+Shift+N`, F007);
+//! F028), which opens the user's own profile via `/me`. `"history"` is View → Play History (directly after My
+//! Profile, no accelerator, F043), which opens the private play history `/me/history`. `"notifications"` is View → Notifications (`CmdOrCtrl+Shift+N`, F007);
 //! `"collections"` is View → Collections (`CmdOrCtrl+Shift+L`, F008), which opens the user's collections.
 //! `"creators"` is View → Creators (no accelerator, F035), which opens the public `/creators` page.
 //! `"home"` (View → Home) and `"browse"` (View → Browse games) open the sectioned home page `/` and the full game
@@ -31,6 +32,7 @@ const FORWARDED: &[&str] = &[
     "browse",
     "search",
     "profile",
+    "history",
     "feed",
     "notifications",
     "collections",
@@ -65,6 +67,7 @@ const VIEW_GROUPS: &[&[(&str, &str)]] = &[
         ("browse", "&Browse games"),
         ("search", "Se&arch"),
         ("profile", "My &Profile"),
+        ("history", "Play H&istory"),
     ],
     &[
         ("feed", "F&eed"),
@@ -278,9 +281,25 @@ mod tests {
         assert_eq!(accelerator("search"), None);
         assert!(ACCELERATORS.iter().all(|(id, _)| *id != "search"));
         let ids: Vec<&str> = VIEW_GROUPS[0].iter().map(|(id, _)| *id).collect();
-        assert_eq!(ids, ["home", "browse", "search", "profile"]);
+        assert_eq!(ids, ["home", "browse", "search", "profile", "history"]);
         let label = VIEW_GROUPS[0][2].1;
         assert_eq!(label, "Se&arch");
+    }
+
+    /// F043: View → Play History is forwarded, sits directly after My Profile, has no accelerator and owns the
+    /// `i` mnemonic.
+    #[test]
+    fn history_is_forwarded_without_an_accelerator() {
+        assert!(FORWARDED.contains(&"history"));
+        assert_eq!(accelerator("history"), None);
+        assert!(ACCELERATORS.iter().all(|(id, _)| *id != "history"));
+        let group = VIEW_GROUPS[0];
+        let at = group
+            .iter()
+            .position(|(id, _)| *id == "history")
+            .expect("history is in the first View group");
+        assert_eq!(group[at - 1].0, "profile");
+        assert_eq!(group[at].1, "Play H&istory");
     }
 
     /// The Alt mnemonic (the letter after `&`) of every View item, devtools included, is present and unique.
@@ -307,6 +326,7 @@ mod tests {
             seen.push(c);
         }
         assert!(seen.contains(&'a'), "Se&arch owns 'a'");
+        assert!(seen.contains(&'i'), "Play H&istory owns 'i'");
     }
 
     /// Every View item id is either forwarded or handled in Rust.

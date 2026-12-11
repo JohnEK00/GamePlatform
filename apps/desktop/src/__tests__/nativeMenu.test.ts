@@ -73,6 +73,7 @@ describe("native menu events", () => {
       ["search", "/search"],
       ["settings", "/settings"],
       ["profile", "/me"],
+      ["history", "/me/history"],
       ["feed", "/feed"],
       ["notifications", "/notifications"],
       ["collections", "/collections"],
@@ -159,6 +160,20 @@ describe("native menu events", () => {
     window.location.hash = "#/u/sam/games";
     m.handler!({ payload: "profile" });
     expect(window.location.hash).toBe("#/me");
+    expect(seen).toEqual([]);
+    expect(pendingFlag()).toBeUndefined();
+  });
+
+  it("history (View → Play History, F043) navigates to #/me/history from any route", async () => {
+    const seen = capture("webgame:player-screenshot", "webgame:player-controls", "webgame:studio-open-folder");
+    cleanup = installNativeIntegrations();
+    await flush();
+    window.location.hash = "#/play/abc";
+    m.handler!({ payload: "history" });
+    expect(window.location.hash).toBe("#/me/history");
+    window.location.hash = "#/me/history?page=2";
+    m.handler!({ payload: "history" });
+    expect(window.location.hash).toBe("#/me/history");
     expect(seen).toEqual([]);
     expect(pendingFlag()).toBeUndefined();
   });

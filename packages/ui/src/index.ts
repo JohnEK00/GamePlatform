@@ -555,6 +555,24 @@ export {
 } from "./search";
 export type { SearchParams } from "./search";
 export type { SearchType, SearchCounts, PersonResult, TagSort, SearchQuery, TagSearchQuery } from "./api/types";
+
+// F043: Continue playing and play history; F044: posts about a game or collection
+export {
+  PLAY_HISTORY_PATH,
+  CONTINUE_PLAYING_SIZE,
+  PLAY_HISTORY_PER_PAGE,
+  PLAY_HISTORY_LINK_LABEL,
+  isValidPlayHistoryItem,
+  isUpdatedSincePlayed,
+  playedText,
+  removedText,
+} from "./history";
+export type { PlayHistoryItem } from "./api/types";
+export { ATTACHED_POSTS_PER_PAGE, attachedPostsTitle, attachedPostsEmptyText, ownerBadgeLabel } from "./posts";
+export { PlayHistoryPage } from "./pages/PlayHistoryPage";
+export { ContinuePlaying } from "./components/ContinuePlaying";
+export { AttachedPosts } from "./components/AttachedPosts";
+export type { AttachedPostsProps } from "./components/AttachedPosts";
 export { NotificationsPage, NOTIFICATIONS_PER_PAGE } from "./pages/NotificationsPage";
 export { CollectionPage, LINK_COPIED_MS, COLLECTION_CONFLICT_MESSAGE } from "./pages/CollectionPage";
 export { UserCollectionsPage, MyCollectionsRedirect, USER_COLLECTIONS_PER_PAGE } from "./pages/UserCollectionsPage";

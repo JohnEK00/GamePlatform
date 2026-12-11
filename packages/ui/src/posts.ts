@@ -147,6 +147,26 @@ export function isValidPost(x: unknown): x is Post {
   return !!a && typeof a === "object" && typeof a.username === "string";
 }
 
+// ---------- F043/F044: posts about a game or collection ----------
+
+/** Page size of the Posts about this game / collection sections. */
+export const ATTACHED_POSTS_PER_PAGE = 5;
+
+/** The section heading: `Posts about this game` / `Posts about this collection`. */
+export function attachedPostsTitle(type: PostAttachmentType): string {
+  return type === "collection" ? "Posts about this collection" : "Posts about this game";
+}
+
+/** The text left after deleting the last post: `No posts about this game yet.` / `... collection yet.` */
+export function attachedPostsEmptyText(type: PostAttachmentType): string {
+  return type === "collection" ? "No posts about this collection yet." : "No posts about this game yet.";
+}
+
+/** The badge on the owner's posts: `Creator` (game) / `Curator` (collection). */
+export function ownerBadgeLabel(type: PostAttachmentType): string {
+  return type === "collection" ? "Curator" : "Creator";
+}
+
 // ---------- F031: replies and hearts ----------
 
 /** Replies per post (server cap; also the page maximum, so the whole thread loads in one request). */

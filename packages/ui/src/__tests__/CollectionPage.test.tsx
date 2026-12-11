@@ -21,6 +21,8 @@ async function setup(coll: Collection | Error, { user = null, path = "/c/c1" }: 
   });
   vi.spyOn(client, "listMyFavorites").mockResolvedValue({ items: [], total: 0, page: 1, perPage: 100 });
   vi.spyOn(client, "unreadNotificationCount").mockResolvedValue({ unread: 0, latestAt: null, pollAfterSecs: 60 });
+  // F043/F044: public collections request their posts (none here, so the section stays hidden).
+  vi.spyOn(client, "listCollectionPosts").mockResolvedValue({ items: [], total: 0, page: 1, perPage: 5 });
   const get = vi.spyOn(client, "getCollection");
   if (coll instanceof Error) get.mockRejectedValue(coll);
   else get.mockImplementation(async () => structuredClone(coll));

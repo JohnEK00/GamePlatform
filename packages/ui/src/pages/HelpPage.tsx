@@ -49,6 +49,15 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
         a: "No. Recent searches are kept only in this browser, and you can clear them on the Search page.",
       },
       {
+        q: "Where are the games I played?",
+        a: (
+          <>
+            When you're signed in, the games you play appear under Continue playing on the home page and in{" "}
+            <Link to="/me/history">Play history</Link>. Only you can see them, and you can remove a game or clear the list there.
+          </>
+        ),
+      },
+      {
         q: "What are leaderboards?",
         a: "Games can submit scores to daily, weekly and all-time boards, shown on the game page. Sign in so your scores count.",
       },
@@ -132,7 +141,7 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
     entries: [
       {
         q: "Who sees my posts?",
-        a: "Posts are public on your profile and appear in your followers' feeds.",
+        a: "Posts are public on your profile and appear in your followers' feeds. A post about a game or a collection also appears on that game's or collection's page.",
       },
       {
         q: "How do I control notifications?",

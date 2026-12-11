@@ -1,6 +1,8 @@
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { GameSummary } from "../api/types";
-import { formatCount, isRecentlyUpdated, timeAgo } from "../util";
+import { playedText } from "../history";
+import { formatCount, formatDate, isRecentlyUpdated, timeAgo } from "../util";
 import { FavoriteButton } from "./Favorite";
 import { Avatar, Skeleton, StarsDisplay, Thumbnail } from "./common";
 
@@ -14,20 +16,47 @@ export type GameCardProps = {
   highlight?: GameCardHighlight;
   /** With highlight="related": the tags shared with the source game (up to 2 are shown). */
   sharedTags?: string[];
+  /** F043: shows "Played {timeAgo}" and switches to the history badge rule (no 7-day "Updated" badge). */
+  lastPlayedAt?: string;
+  /** F043: with lastPlayedAt, shows the "New version" badge. */
+  updatedSincePlayed?: boolean;
+  /** F043: rendered last in the card body (the history page's Remove button). */
+  actions?: ReactNode;
 };
 
-export function GameCard({ game, showStatus, highlight, sharedTags }: GameCardProps) {
+function isParseableDate(iso: unknown): iso is string {
+  return typeof iso === "string" && iso !== "" && !Number.isNaN(new Date(iso).getTime());
+}
+
+export function GameCard({ game, showStatus, highlight, sharedTags, lastPlayedAt, updatedSincePlayed, actions }: GameCardProps) {
   // Older servers don't send playsWeek: treat it as 0.
   const playsWeek = typeof game.playsWeek === "number" && game.playsWeek > 0 ? game.playsWeek : 0;
   const showTrending = highlight === "trending" && playsWeek > 0;
   const shown = highlight === "related" && sharedTags ? sharedTags.slice(0, 2) : [];
+  // F043: history mode only when lastPlayedAt parses; otherwise the normal badge rule.
+  const historyMode = isParseableDate(lastPlayedAt);
+  const played = historyMode ? playedText(lastPlayedAt) : "";
   // F004: "Draft" wins over "Updated"; older servers omit lastUpdatedAt (no badge).
   const showDraft = !!showStatus && !game.published;
-  const showUpdated = !showDraft && isRecentlyUpdated(game);
+  const showNewVersion = historyMode && !showDraft && updatedSincePlayed === true;
+  const showUpdated = !historyMode && !showDraft && isRecentlyUpdated(game);
   const updatedTitle = showUpdated ? `Updated ${timeAgo(game.lastUpdatedAt as string)}` : "";
+  const newVersionTitle = showNewVersion
+    ? isParseableDate(game.lastUpdatedAt)
+      ? `Updated ${timeAgo(game.lastUpdatedAt)}, after you last played`
+      : "Updated after you last played"
+    : "";
   // N7: the link's aria-label replaces its content, so the badge must be part of the label (and the
   // visual badge is hidden from AT to avoid a double announcement).
-  const linkLabel = `Play ${game.title}${showDraft ? ", draft" : showUpdated ? `, ${updatedTitle.charAt(0).toLowerCase()}${updatedTitle.slice(1)}` : ""}`;
+  const linkLabel = `Play ${game.title}${
+    showDraft
+      ? ", draft"
+      : showNewVersion
+        ? ", updated since you last played"
+        : showUpdated
+          ? `, ${updatedTitle.charAt(0).toLowerCase()}${updatedTitle.slice(1)}`
+          : ""
+  }`;
   return (
     <article className="pf-card">
       <Link to={`/games/${game.id}`} className="pf-card__link" aria-label={linkLabel}>
@@ -45,6 +74,11 @@ export function GameCard({ game, showStatus, highlight, sharedTags }: GameCardPr
             Updated
           </span>
         )}
+        {showNewVersion && (
+          <span className="pf-badge pf-badge--updated pf-card__badge" aria-hidden="true" title={newVersionTitle}>
+            New version
+          </span>
+        )}
       </Link>
       <div className="pf-card__body">
         <h3 className="pf-card__title">
@@ -54,6 +88,13 @@ export function GameCard({ game, showStatus, highlight, sharedTags }: GameCardPr
           <Avatar user={game.owner} size={18} />
           <span>{game.owner.displayName || game.owner.username}</span>
         </Link>
+        {played && (
+          <p className="pf-card__played pf-muted pf-small">
+            <time dateTime={lastPlayedAt} title={formatDate(lastPlayedAt as string)}>
+              {played}
+            </time>
+          </p>
+        )}
         {shown.length > 0 && (
           <p className="pf-card__shared" title={`Shares ${shown.map((t) => `#${t}`).join(", ")}`}>
             {shown.map((t) => `#${t}`).join(" ")}
@@ -74,6 +115,7 @@ export function GameCard({ game, showStatus, highlight, sharedTags }: GameCardPr
           {game.ratingCount > 0 ? <StarsDisplay value={game.ratingAvg} count={game.ratingCount} /> : <span className="pf-muted">Not rated</span>}
           <FavoriteButton gameId={game.id} gameTitle={game.title} favorites={game.favorites ?? 0} />
         </div>
+        {actions != null && actions !== false && <div className="pf-card__actions">{actions}</div>}
       </div>
     </article>
   );
