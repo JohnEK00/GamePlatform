@@ -2408,3 +2408,67 @@ type PersonResult = {
 - **503 when no snapshot exists (L3).** `GET /api/creators`, `GET /api/creators/spotlight` and `GET /api/collections` return 503 `unavailable` with `Retry-After` (1–60 s) when no snapshot has ever been built and an inline build fails. The message is `The {creators|collections} list is temporarily unavailable; try again in {n} seconds`. A failed refresh keeps serving the previous snapshot.
 - **Spotlight (L1):** the pick is memoised per UTC day. The same creator is shown all day while they stay eligible. If they become ineligible, a new pick is made, noticed within one TTL. A server restart may also pick again.
 - **`clearProfile` (L2)** updates `/creators` and the spotlight immediately: the display name reverts to the username, and the avatar, banner and bio are cleared.
+
+## F043 additions
+Continue playing and play history, with F044 posts on game and collection pages folded in (spec: `docs/features/F043-continue-playing-and-game-posts.md`; § 0 there settles every ambiguity). All earlier rules apply, including F003, F004, F008, F030 and F031. This round adds five endpoints, changes one endpoint and adds one migration (`0029_f043.sql`). There is no new rate-limit bucket.
+
+### Types
+```ts
+type PlayHistoryItem = {
+  game: GameSummary;            // as GET /api/games returns it (published, or a draft the caller owns)
+  lastPlayedAt: string;         // RFC3339 millis Z: the caller's most recent play of this game
+  updatedSincePlayed: boolean;  // game.lastUpdatedAt is set and later than lastPlayedAt
+}
+```
+- Clients must drop items without a `game` that has string `id` and `title` and an `owner.username` string, or without a string `lastPlayedAt`. A missing or non-boolean `updatedSincePlayed` reads as `false`.
+- `Post` is unchanged (F030 + F031).
+
+### New endpoints
+| Method | Path | Query | Response |
+|---|---|---|---|
+| GET 🔒 | /api/users/me/history | `?page=1&perPage=24` | `Page<PlayHistoryItem>` |
+| DELETE 🔒 | /api/users/me/history | none | 204 |
+| DELETE 🔒 | /api/users/me/history/{gameId} | none | 204 |
+| GET 🔓 | /api/games/{id}/posts | `?page=1&perPage=20` | `Page<Post>` |
+| GET 🔓 | /api/collections/{id}/posts | `?page=1&perPage=20` | `Page<Post>` |
+
+**`GET /api/users/me/history`** (private play history):
+- 401 `unauthorized` without a valid token.
+- Lists the caller's played games, `lastPlayedAt` desc, then `game.id` asc.
+- An item is listed when its game is published or the caller owns it. Other games (unpublished by their owners) are left out of `items` and `total`, are kept, and reappear if published again. Deleted games are gone for good.
+- `page`: default 1, clamped to 1–1,000,000. `perPage`: default **24**, clamped to **1–48**. A non-integer value → 400 `bad_request` `page must be an integer` / `perPage must be an integer`.
+- Order of checks: 401 → `page` → `perPage`.
+
+**`DELETE /api/users/me/history/{gameId}`:** removes that game from the caller's history and returns 204. It also returns 204 when the game isn't in the history, and when no such game exists, so it never reveals whether a game exists. The plays, stats, scores, achievements and saves are not touched. 401 without a token.
+
+**`DELETE /api/users/me/history`:** removes every game from the caller's history → 204 (also when already empty). Nothing else is touched. 401 without a token.
+
+**`GET /api/games/{id}/posts`** (posts with this game attached):
+- 404 `not_found` `Game not found` unless the game is published or the caller owns it (the `GET /api/games/{id}` rule).
+- Every post whose attachment is this game, `createdAt` desc, then `id` asc. Each `Post` is exactly what `GET /api/posts/{id}` returns for this viewer.
+- `perPage`: default **20**, clamped to **1–50** (the `GET /api/users/{username}/posts` rule). Order of checks: 404 → `page` → `perPage`.
+- No rate limit.
+
+**`GET /api/collections/{id}/posts`** (posts with this collection attached):
+- 404 `not_found` `Collection not found` unless the collection is public, or the caller owns it, or the caller is an admin (the `GET /api/collections/{id}` rule).
+- Otherwise the same as `GET /api/games/{id}/posts`.
+
+### Changed endpoints
+- **`POST /api/games/{id}/play`:** when the caller is signed in, the play also sets that game's `lastPlayedAt` in their history to now. This happens after the existing checks (rate limit, 404), whether or not the play is counted: a play deduplicated by the 10-minute window still updates `lastPlayedAt`.
+  - `lastPlayedAt` never moves backwards.
+  - It is best effort: a failure to write the history never changes the response.
+  - Anonymous plays record no history.
+  - The response, the play counting and `play_events` are unchanged.
+
+### Web routes
+| Path | Auth | Content |
+|---|---|---|
+| `/me/history?page=` | signed in (otherwise login with `next`) | The Play history page: played games newest first, `Remove` per game, `Clear history`. `page` omitted for 1. |
+- `/` gains a **Continue playing** shelf (up to 4 games, signed in only), and links to `/me/history`.
+- `/games/{id}` gains a **Posts about this game** section, and public `/c/{id}` pages gain a **Posts about this collection** section (5 posts at a time).
+- With `WEB_DIST` set, `/me/history` falls back to `index.html` like every SPA route. Under the desktop hash router it is `#/me/history`.
+
+### Privacy
+- Play history is visible only to its owner, through `/api/users/me/history`. No other endpoint, profile, feed item, search result, notification or admin view exposes it. Removing a game or clearing the history deletes the rows.
+- History rows are created from signed-in plays only. The migration backfills each user's latest signed-in play per game from the existing play log, so a user's history starts with games played before this release.
+- The game and collection post lists expose only posts that are already public (F030), and never reveal a draft game or a private collection to others (404).

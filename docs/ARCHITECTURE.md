@@ -2276,3 +2276,100 @@ Search page with the F036 tags index (spec: `docs/features/F033-search-page.md`;
   | `GET /api/search` counts | 85–250 ms |
 
   Most of the counts time is the games count, which uses the existing `list_filter` with `q` and has to scan every published game when nothing matches. An FTS index (a later item) would fix that.
+
+## F043 additions
+Continue playing and play history, with F044 posts on game and collection pages folded in (spec: `docs/features/F043-continue-playing-and-game-posts.md`; contract: API § F043). There is one migration, `0029_f043.sql`, after which the next free number becomes `0030`. No new rate-limit bucket, no new dependencies, no engine changes and no Tauri capability changes.
+
+- **Migration `0029_f043.sql`** (verbatim):
+  ```sql
+  -- F043 (+ F044): a private per-user play history, and per-target post indexes for the game and
+  -- collection Posts sections (docs/ARCHITECTURE.md § F043 additions).
+
+  -- 1. F043: the latest play per (user, game). Separate from play_events, so removing history
+  --    never changes plays, stats or trending.
+  CREATE TABLE play_history (
+      user_id        TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      game_id        TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      last_played_at TEXT NOT NULL,                                        -- RFC3339 millis Z
+      PRIMARY KEY (user_id, game_id)
+  );
+  CREATE INDEX idx_play_history_user_last ON play_history(user_id, last_played_at DESC, game_id);
+  CREATE INDEX idx_play_history_game ON play_history(game_id);           -- game-delete cascade
+
+  -- 2. Backfill from signed-in plays (anonymous rows and rows of deleted accounts have user_id NULL).
+  INSERT INTO play_history (user_id, game_id, last_played_at)
+  SELECT user_id, game_id, MAX(created_at) FROM play_events
+  WHERE user_id IS NOT NULL
+  GROUP BY user_id, game_id;
+
+  -- 3. F044: newest-first post lists per attached game / collection. These replace the F030
+  --    single-column partial indexes, which they cover (including the ON DELETE SET NULL lookups).
+  CREATE INDEX idx_posts_game_created ON posts(game_id, created_at DESC, id) WHERE game_id IS NOT NULL;
+  CREATE INDEX idx_posts_collection_created ON posts(collection_id, created_at DESC, id) WHERE collection_id IS NOT NULL;
+  DROP INDEX idx_posts_game;
+  DROP INDEX idx_posts_collection;
+  ```
+- **History write** (`routes/history.rs` `record_history`, called from `games::record_play` for signed-in callers on both the counted path, after commit, and the deduplicated path; best effort, `tracing::warn!` on error):
+  ```sql
+  INSERT INTO play_history (user_id, game_id, last_played_at) VALUES (?1, ?2, ?3)
+  ON CONFLICT (user_id, game_id) DO UPDATE SET last_played_at = excluded.last_played_at
+  WHERE excluded.last_played_at > play_history.last_played_at;
+  ```
+- **History reads** (`routes/history.rs`; `HISTORY_PER_PAGE_DEFAULT = 24`, `HISTORY_PER_PAGE_MAX = 48`). These are the review-13 join forms: `play_history` is pinned as the outer loop by `CROSS JOIN` and its index is named with `INDEXED BY`, so neither the join order nor the index can change once SQLite has statistics.
+  ```sql
+  -- page (?1 = caller id, ?2 = limit, ?3 = offset)
+  SELECT h.game_id, h.last_played_at
+  FROM play_history h INDEXED BY idx_play_history_user_last
+  CROSS JOIN games g ON g.id = h.game_id
+  WHERE h.user_id = ?1 AND (g.published = 1 OR g.owner_id = ?1)
+  ORDER BY h.last_played_at DESC, h.game_id
+  LIMIT ?2 OFFSET ?3;
+
+  -- total (skipped when page 1 returns fewer than perPage rows)
+  SELECT COUNT(*)
+  FROM play_history h INDEXED BY idx_play_history_user_last
+  CROSS JOIN games g ON g.id = h.game_id
+  WHERE h.user_id = ?1 AND (g.published = 1 OR g.owner_id = ?1);
+
+  -- the page's games (?1 = JSON array of the page's game ids), mapped back in page order in Rust
+  {GAME_SELECT} WHERE g.id IN (SELECT value FROM json_each(?1));
+
+  -- remove one / clear (always 204)
+  DELETE FROM play_history WHERE user_id = ?1 AND game_id = ?2;
+  DELETE FROM play_history WHERE user_id = ?1;
+  ```
+  `updatedSincePlayed` = `game.last_updated_at.is_some_and(|u| u > last_played_at)`. A plain string comparison is correct because both columns use the `now_rfc3339()` format.
+- **Post lists** (`routes/posts.rs`). Both use `POST_SELECT`, whose `CROSS JOIN users` keeps `posts` outside, and `posts_for` for assembly. Paging is `parse_paging(…, POSTS_PER_PAGE_DEFAULT)` clamped to `POSTS_PER_PAGE_MAX`.
+  ```sql
+  -- game_posts_page_sql()        (?1 = game id, ?2 = limit, ?3 = offset); visibility first: fetch_visible_game
+  {POST_SELECT} WHERE p.game_id = ?1 ORDER BY p.created_at DESC, p.id LIMIT ?2 OFFSET ?3;
+  SELECT COUNT(*) FROM posts WHERE game_id = ?1;
+
+  -- collection_posts_page_sql()  (?1 = collection id, …); visibility first: load_collection(viewer, is_admin)
+  {POST_SELECT} WHERE p.collection_id = ?1 ORDER BY p.created_at DESC, p.id LIMIT ?2 OFFSET ?3;
+  SELECT COUNT(*) FROM posts WHERE collection_id = ?1;
+  ```
+- **Plan test.** `tests/f043.rs` `f043_query_plans_with_statistics` follows `f033`: it populates the tables, runs `ANALYZE` with STAT4 on, and explains each statement above with real binds, on connections opened both before and after `ANALYZE`. The plan helpers move from `tests/f033.rs` to `tests/common/mod.rs`.
+  - **History statements:** `h` is searched through `idx_play_history_user_last (user_id=?)` and `games` by primary key, with no `SCAN` and no `USE TEMP B-TREE`.
+  - **`GAME_SELECT … json_each`:** `g` and `u` are both searched by primary key.
+  - **Post lists:** `idx_posts_game_created (game_id=?)` / `idx_posts_collection_created (collection_id=?)`, with no temp B-tree.
+- **Cost.**
+  - Each history request is one index range scan bounded by the caller's own rows (at most one per game), plus primary-key probes.
+  - Each posts page is an index range scan of at most `perPage` rows, plus one covering-index count.
+  - The write is one primary-key upsert per accepted play, bounded by `Limit::Play` (30/min).
+- **UI** (`@webgame/ui`):
+  - `history.ts` (new, pure): paths, sizes, `isValidPlayHistoryItem`, `playedText`, `removedText`.
+  - `posts.ts`: `ATTACHED_POSTS_PER_PAGE` and the section texts.
+  - `components/GameCard.tsx`: the history mode (`lastPlayedAt`, `updatedSincePlayed`, `actions`).
+  - `components/PostCard.tsx`: `hideAttachment` and `authorBadge`.
+  - `components/ContinuePlaying.tsx` (new): the home shelf, the first section after the hero, signed in only.
+  - `pages/PlayHistoryPage.tsx` (new): route `me/history`, behind `RequireAuth`.
+  - `components/AttachedPosts.tsx` (new): the posts section on `GamePage` (between `GameCollections` and `Comments`) and on public `CollectionPage`s (after the games).
+  - `nav.ts`: `ACCOUNT_ITEMS` gains `Play history` after `Favorites`, and `accountLinkCurrent("history")`.
+  - `pages/HelpPage.tsx`: two entries.
+  - The home page now fires 8 independent requests when signed in.
+- **Desktop.** View → Play History, a forwarded menu id `"history"` with no accelerator and the mnemonic `&I`. It goes to `/me/history` through `nativeMenu.ts` `ROUTES`.
+- **Ownership:**
+  - backend-dev: `migrations/0029_f043.sql` (new), `routes/history.rs` (new), `routes/games.rs` (`record_play`), `routes/posts.rs`, `routes/mod.rs`, `tests/f043.rs` (new), `tests/common/mod.rs`, `tests/f033.rs` (helpers moved), `backend/README.md`.
+  - frontend-dev: `api/types.ts`, `api/client.ts`, `history.ts` (new), `posts.ts`, `components/GameCard.tsx`, `components/PostCard.tsx`, `components/ContinuePlaying.tsx` (new), `components/AttachedPosts.tsx` (new), `pages/PlayHistoryPage.tsx` (new), `pages/HomePage.tsx`, `pages/GamePage.tsx`, `pages/CollectionPage.tsx`, `pages/HelpPage.tsx`, `nav.ts`, `WebGameApp.tsx`, `index.ts`, `styles.css`, `packages/ui/README.md` and tests.
+  - desktop-dev: `src-tauri/src/menu.rs`, `src/nativeMenu.ts`, `src/__tests__/nativeMenu.test.ts`, `src/__tests__/f043.desktop.test.tsx` (new), `apps/desktop/README.md`.

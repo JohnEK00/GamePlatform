@@ -1075,3 +1075,7 @@ None. The regrouped header, the mobile menu sheet, the footer, breadcrumbs, the 
 
 ## F033 additions
 None. The Search page, people/collection/tag search and the tags index are platform-only: there are no engine, message, game.json, bundle or player page changes. The Tags tab lists the tags creators set on their games (at most 8 per game, each at most 24 chars, lowercased); those limits are unchanged. Specific tags make a game easier to find there, as they already do for "More like this".
+
+
+## F043 additions
+None. Continue playing, play history and the posts sections on game and collection pages are platform-only: there are no engine, message, game.json, bundle or player page changes. History is recorded from the player's existing `POST /api/games/{id}/play` call, and games can't read it. A bundle replace of a published game (F004) is what makes the "New version" badge appear for players who played before it.

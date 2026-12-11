@@ -5,7 +5,22 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 
 **Direction (2026-11-17, set by the user):** new work should improve the **platform itself**: more pages, UI improvements, public profile pages, and letting people post. Platform items (profiles, posts, home and discovery, navigation and search, new pages) come first. Engine-only and notification-plumbing items (F025, F026) move to the bottom. Creation tools (F011, F014) and the desktop library (F010) sit in between.
 
-**Cycle plan (2026-12-10):** F034 (with F037) shipped. This round ships **F033** (M) with the **index half of F036** folded in.
+**Cycle plan (2026-12-11):** F033 shipped. This round ships **F043** (S) with **F044** (S) folded in, as one M round ([spec](features/F043-continue-playing-and-game-posts.md)).
+- **Why F043 now:** the home page is the same for a returning player as for a first-time visitor. The play log has had `user_id` since v2, but nothing gives it back to the player. A Continue playing shelf and a private Play history page turn every return visit into one click. The "New version" badge turns F004 bundle updates into a reason to replay.
+- **Why F044 folds in:** both items add a section to existing pages from data the platform already has. Each needs one list endpoint and one index. Today `✎ Post about this` is a dead end: the post never shows on the game page. Together the two make one backend round (a migration, five read/delete endpoints, a write hook) and one frontend round (a shelf, a page, a section component, two card props).
+- **Decisions:**
+  - History is a new private table (`play_history`), not deletes from `play_events`, so "Remove" and "Clear" never touch plays, stats or trending.
+  - There is one history endpoint for both the shelf and the page, not a separate `/recent`.
+  - A deduplicated play still moves the game to the front.
+  - Your own games count as history.
+  - The posts sections reuse `PostCard` without the attachment card, with `Creator`/`Curator` badges for the owner, and show 5 posts at a time.
+  - Collection pages show the section only when the collection is public.
+- **Scope kept to one round:** no pause-history setting, no play counts or play time, no inline composer on game pages, and no `?section=posts` deep link.
+- **Query plans:** every new query uses the review-13 forms (`CROSS JOIN`, plus `INDEXED BY` for history), and a plan test runs with statistics present.
+- **Migration:** `0029_f043.sql`. The next free number becomes `0030`.
+- **Next after this cycle:** F036 (tag pages), F045 (pin a post), F041 (link previews).
+
+**Earlier cycle (2026-12-10):** F034 (with F037) shipped. That round shipped **F033** (M) with the **index half of F036** folded in.
 - **Why F033 now:** every page has a header search box, but it only finds games and drops you on the Browse grid. People (including players who post but never publish), collections and tags can't be searched at all, and the footer still has no tags link because there is no tags page. Search is the biggest remaining navigation gap after F034.
 - **Why the F036 index folds in:** the Tags tab of the search page with an empty query *is* the tags index (every tag with its game count, by size or A–Z). `/tags` redirects there, and the footer and home page link to it. It costs one endpoint that the Tags tab needs anyway. Tag *pages* (`/tags/{tag}`) stay in F036.
 - **Why not F043 as well:** F043 adds three endpoints, a home shelf and a history page. With four search endpoints, a migration and a new page, the backend and frontend rounds are already full.
@@ -102,17 +117,17 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F034 | Navigation and UI polish: header, mobile menu sheet, footer, breadcrumbs, shared states (with F037) | M | shipped |
 | F037 | About and Help pages (folded into F034) | S | shipped |
 | F033 | Search page: games, people, collections and tags, with the tags index (index half of F036) | M | shipped |
-| F043 | Continue playing: recently played games | S | proposed |
-| F044 | Posts about this game, on game pages | S | proposed |
+| F043 | Continue playing and play history, with posts on game and collection pages (F044) | M | specced |
+| F044 | Posts about this game, on game pages (folded into F043) | S | specced |
+| F036 | Tag pages (`/tags/{tag}`); the tags index ships in F033 | S | proposed |
+| F045 | Pin a post to your profile | S | proposed |
 | F041 | Link previews: Open Graph and Twitter cards for shared links | S | proposed |
 | F042 | Block users | M | proposed |
 | F047 | Curated home picks: admin-chosen Featured games on the home page | S | proposed |
-| F036 | Tag pages (`/tags/{tag}`); the tags index ships in F033 | S | proposed |
 | F048 | Route-change focus and page announcements | S | proposed |
 | F038 | Images in posts | S | proposed |
 | F039 | Post composer 2: attachment picker and drafts | S | proposed |
 | F040 | Post threads 2: mute a post's notifications and hearts on replies | S | proposed |
-| F045 | Pin a post to your profile | S | proposed |
 | F046 | @mentions in posts, replies and comments | M | proposed |
 | F027 | Featured screenshots: owners pin up to 3 shots on the game page | S | proposed |
 | F011 | Studio sprite tools (sheet slicer and pixel editor) | M | proposed |
@@ -553,8 +568,14 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: with posts and replies (F030/F031) players talk to each other directly. A personal block is the basic safety tool every social platform needs, and it doesn't wait for an admin.
 - **Areas**: backend (`user_blocks` table, `PUT`/`DELETE /api/users/{u}/block`, `GET /api/users/me/blocks`; checks in the follow, reply, comment, heart and notification write paths and read-time filters), frontend (block buttons, collapsed items, Settings list), desktop (verification). No engine changes.
 
-### F043: Continue playing: recently played games (S, proposed; added 2026-11-19)
-- **Pitch**:
+### F043: Continue playing and play history (M, specced → [spec](features/F043-continue-playing-and-game-posts.md); F044 folded in)
+- **Specced 2026-12-11.** The final shape:
+  - A signed-in **Continue playing** shelf, the first section after the hero. It shows 4 games with "Played 2 days ago", a "New version" badge when the game was updated since your last play, and `Play history →`.
+  - A private `/me/history` page (24 per page) with Remove per game and Clear history, linked from the account menu (`Play history`) and desktop View → Play History.
+  - Endpoints: `GET`/`DELETE /api/users/me/history` and `DELETE /api/users/me/history/{gameId}`. There is no separate `/recent`: the shelf uses `perPage=4`.
+  - History lives in a new `play_history` table, upserted on every signed-in `POST /play` (also when deduplicated) and backfilled from `play_events`. Removing history never touches plays or stats.
+  - Migration `0029_f043.sql`.
+- **Original pitch** (kept for history):
   - Signed-in players get a "Continue playing" shelf at the top of the home page: up to 8 games they played most recently, from the existing F003 `play_events` with `user_id`. Each card shows "Played 2 days ago" and an "Updated since you played" badge when `lastUpdatedAt` is later (F004).
   - A `/me/history` page lists everything played, with "Remove from history".
   - `GET /api/users/me/recent?limit=8`, `GET /api/users/me/history?page=` and `DELETE /api/users/me/history/{gameId}`, plus a `play_events(user_id, created_at)` index.
@@ -562,8 +583,12 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: returning players are one click from their game, and the updated badge turns F004 changelogs into a reason to come back.
 - **Areas**: backend (migration with an index, three endpoints), frontend (home shelf, history page), desktop (verification). No engine changes.
 
-### F044: Posts about this game, on game pages (S, proposed; added 2026-11-19; after F030)
-- **Pitch**:
+### F044: Posts about this game, on game pages (S, specced inside F043 → [spec](features/F043-continue-playing-and-game-posts.md) § 0.9–0.10)
+- **Folded into F043 (2026-12-11).** The final shape:
+  - **Where it shows:** "Posts about this game {n}" on game pages, between the collections shelf and Comments, and "Posts about this collection {n}" on public collection pages, after the games.
+  - **Cards:** 5 posts at a time with `Show more posts`. They are `PostCard`s without the repeated attachment card, with a `Creator`/`Curator` badge on the owner's posts. The section is hidden when there are no posts.
+  - **Endpoints:** `GET /api/games/{id}/posts` and `GET /api/collections/{id}/posts`. They follow the target's visibility rule (404 when hidden), use per-target `(…, created_at DESC, id)` indexes, and have no rate limit.
+- **Original pitch** (kept for history):
   - A "Posts" section on every game page lists public posts with that game attached (F030), newest first, 5 at a time with "Show more". It uses the F030 `PostCard`, with F031 hearts and reply links.
   - The owner's own posts get a "Creator" badge, so dev-log posts read as news.
   - Collection pages get the same section for posts that attach the collection.
