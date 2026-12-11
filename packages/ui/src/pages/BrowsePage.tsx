@@ -4,7 +4,7 @@ import { useApi } from "../context/config";
 import { EmptyState, ErrorState, Pagination, Skeleton, TagChip } from "../components/common";
 import { GameGrid } from "../components/GameCard";
 import { ToggleGroup, type TabItem } from "../components/Tabs";
-import { useAsync, useDocumentTitle } from "../util";
+import { parsePage, scrollBehavior, useAsync, useDocumentTitle } from "../util";
 
 /** The sort toggles, in order (F032 adds Recently updated last). */
 export const BROWSE_SORTS: { key: GameSort; label: string }[] = [
@@ -33,7 +33,8 @@ export function BrowsePage() {
   const tag = params.get("tag") ?? "";
   const sortParam = params.get("sort");
   const sort: GameSort = BROWSE_SORTS.some((s) => s.key === sortParam) ? (sortParam as GameSort) : "new";
-  const page = Math.max(1, Number(params.get("page")) || 1);
+  // Review 13 L6: a non-integer or huge `?page=` counts as page 1 instead of a permanent 400.
+  const page = parsePage(params.get("page"));
   useDocumentTitle(q ? `Search: ${q}` : tag ? `#${tag}` : "Browse games");
 
   const tags = useAsync(() => api.listTags(), [api]);
@@ -137,7 +138,7 @@ export function BrowsePage() {
             perPage={games.data.perPage || PER_PAGE}
             onPage={(p) => {
               update({ page: p === 1 ? null : String(p) });
-              document.getElementById("pf-browse")?.scrollIntoView?.({ behavior: "smooth" });
+              document.getElementById("pf-browse")?.scrollIntoView?.({ behavior: scrollBehavior() });
             }}
           />
         )}

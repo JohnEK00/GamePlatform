@@ -13,6 +13,7 @@ import { useModal } from "./useModal";
 const UP = String.fromCodePoint(0x2191);
 const DOWN = String.fromCodePoint(0x2193);
 const ELLIPSIS = String.fromCodePoint(0x2026);
+const NBSP = String.fromCodePoint(0xa0);
 /** Candidates fetched per list (the API maximum). */
 const CANDIDATES_PER_LIST = 100;
 
@@ -28,6 +29,16 @@ export type FeaturedGamesDialogProps = {
 };
 
 const ownerName = (g: GameSummary) => g.owner.displayName || g.owner.username;
+
+/** Review 13 L5: the live-region texts (spec F032 § 0.15). */
+export const featuredCountText = (n: number) => `${n} of ${FEATURED_GAMES_MAX} selected.`;
+export const FEATURED_FULL_HINT = "You can feature up to 4 games. Remove one to add another.";
+export const featuredAddStatus = (title: string, n: number) =>
+  `Added ${title}. ${featuredCountText(n)}${n >= FEATURED_GAMES_MAX ? ` ${FEATURED_FULL_HINT}` : ""}`;
+export const featuredRemoveStatus = (title: string, n: number) => `Removed ${title}. ${featuredCountText(n)}`;
+export const featuredMoveStatus = (title: string, position: number, n: number) => `Moved ${title} to position ${position}. ${featuredCountText(n)}`;
+/** The accessible name of a candidate's Add button: it starts with the visible text (WCAG 2.5.3). */
+export const featuredAddLabel = (title: string, added: boolean) => (added ? `Added: ${title}` : `Add ${title}`);
 const isPublished = (g: GameSummary) => !!g && typeof g.id === "string" && g.published !== false;
 
 /** Picker dialog for F029 featured games: up to 4, ordered, from your published games and your favorites. */
@@ -78,21 +89,32 @@ function FeaturedGamesDialogBody({ initial, onClose, onSaved, returnFocus }: Fea
   const full = selected.length >= FEATURED_GAMES_MAX;
   const selectedIds = useMemo(() => new Set(selected.map((g) => g.id)), [selected]);
 
+  // Review 13 L5: a polite live region reports each add, remove and move with the selected count.
+  // The text alternates a trailing no-break space so a repeat of the same message is announced again.
+  const [status, setStatus] = useState({ text: "", seq: 0 });
+  const announce = (text: string) => setStatus((s) => ({ text, seq: s.seq + 1 }));
+
   const move = (index: number, delta: -1 | 1) => {
     if (savingRef.current) return;
     const to = index + delta;
     if (to < 0 || to >= selected.length) return;
-    pendingFocus.current = { kind: "move", id: selected[index].id, dir: delta < 0 ? "up" : "down" };
+    const g = selected[index];
+    pendingFocus.current = { kind: "move", id: g.id, dir: delta < 0 ? "up" : "down" };
     setSelected((s) => moveItem(s, index, delta));
+    announce(featuredMoveStatus(g.title, to + 1, selected.length));
   };
   const remove = (id: string) => {
     if (savingRef.current) return;
+    const g = selected.find((x) => x.id === id);
+    if (!g) return;
     pendingFocus.current = { kind: "heading" };
-    setSelected((s) => s.filter((g) => g.id !== id));
+    setSelected((s) => s.filter((x) => x.id !== id));
+    announce(featuredRemoveStatus(g.title, selected.length - 1));
   };
   const add = (g: GameSummary) => {
     if (savingRef.current || selectedIds.has(g.id) || full) return;
     setSelected((s) => (s.length >= FEATURED_GAMES_MAX || s.some((x) => x.id === g.id) ? s : [...s, g]));
+    announce(featuredAddStatus(g.title, selected.length + 1));
   };
   const save = async () => {
     if (savingRef.current) return;
@@ -137,7 +159,7 @@ function FeaturedGamesDialogBody({ initial, onClose, onSaved, returnFocus }: Fea
           <button
             type="button"
             className="pf-btn pf-btn--sm"
-            aria-label={`Add ${g.title}`}
+            aria-label={featuredAddLabel(g.title, added)}
             aria-disabled={off ? "true" : undefined}
             onClick={guard(off, () => add(g))}
           >
@@ -156,6 +178,9 @@ function FeaturedGamesDialogBody({ initial, onClose, onSaved, returnFocus }: Fea
           Featured games
         </h2>
         <p className="pf-muted">Pick up to 4 games. They show first on your profile, in this order.</p>
+        <p className="pf-sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="featured-status">
+          {status.text ? `${status.text}${status.seq % 2 ? "" : NBSP}` : ""}
+        </p>
 
         <h3 id="featured-selected-title" className="pf-featured-dialog__subtitle" tabIndex={-1}>
           Selected ({selected.length}/{FEATURED_GAMES_MAX})
@@ -214,7 +239,7 @@ function FeaturedGamesDialogBody({ initial, onClose, onSaved, returnFocus }: Fea
         )}
 
         <div className="pf-featured-candidates">
-          {full && <p className="pf-muted pf-small">You can feature up to 4 games. Remove one to add another.</p>}
+          {full && <p className="pf-muted pf-small">{FEATURED_FULL_HINT}</p>}
           {candidates.error ? (
             <LoadError message="Couldn't load your games." onRetry={candidates.reload} />
           ) : candidates.loading || !lists ? (

@@ -25,7 +25,7 @@ import { PostAboutThisLink } from "../components/PostAboutThis";
 import { useAuth } from "../context/auth";
 import { Leaderboard } from "../components/Leaderboard";
 import { StarRating } from "../components/StarRating";
-import { errorMessage, formatCount, formatDate, looksLikeZip, useAsync, useDocumentTitle, VERSIONS_SECTION, SCREENSHOTS_SECTION, isNotesError, REPLACE_CONFLICT_MESSAGE } from "../util";
+import { errorMessage, formatCount, formatDate, looksLikeZip, useAsync, useDocumentTitle, VERSIONS_SECTION, SCREENSHOTS_SECTION, isNotesError, REPLACE_CONFLICT_MESSAGE, scrollBehavior } from "../util";
 import { SCREENSHOTS_SECTION_ID } from "../components/ScreenshotDialog";
 import { browsePath } from "../home";
 
@@ -378,7 +378,7 @@ export function GamePage() {
   useEffect(() => {
     if (!sectionTarget || !gameLoaded) return;
     const el = document.getElementById(sectionTarget);
-    if (el && typeof el.scrollIntoView === "function") el.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (el && typeof el.scrollIntoView === "function") el.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
   }, [sectionTarget, gameLoaded, id]);
 
   /** Refetch without the loading skeleton, so open forms (picked file, typed notes) survive. */

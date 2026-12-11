@@ -15,7 +15,7 @@ import {
   screenshotFileName,
 } from "../screenshot";
 import { downloadBlob } from "../studio/project";
-import { errorMessage } from "../util";
+import { errorMessage, scrollBehavior } from "../util";
 import { ConfirmDialog, Spinner } from "./common";
 import { useModal } from "./useModal";
 import type { ScreenshotItem } from "./useScreenshotCapture";
@@ -31,7 +31,7 @@ export function notifyScreenshotsChanged(gameId: string): void {
 
 export function scrollToScreenshots(): void {
   const el = document.getElementById(SCREENSHOTS_SECTION_ID);
-  if (el && typeof el.scrollIntoView === "function") el.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (el && typeof el.scrollIntoView === "function") el.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
 }
 
 /** User-facing text for a failed screenshot post / thumbnail update (F005 § 2.2). */

@@ -231,3 +231,30 @@ export const REPLACE_CONFLICT_MESSAGE = "This game was updated to a newer versio
 export function isNotesError(e: unknown): boolean {
   return isApiError(e) && e.code === "validation" && /notes/i.test(e.message);
 }
+
+/** The server's page clamp on every paginated endpoint (API: `page` is clamped to 1–1,000,000). */
+export const MAX_PAGE = 1_000_000;
+
+/**
+ * `?page=` as a safe integer clamped to 1–MAX_PAGE; anything else (missing, "", "x", 2.5, 1e21, 1e400) is 1,
+ * so a hand-edited link never sends the server a value it rejects with 400 (review 13 L6).
+ */
+export function parsePage(v: string | null | undefined): number {
+  if (v == null || v.trim() === "") return 1;
+  const n = Number(v);
+  if (!Number.isSafeInteger(n)) return 1;
+  return Math.min(MAX_PAGE, Math.max(1, n));
+}
+
+/** True when the user asked for reduced motion (false where matchMedia is unavailable, e.g. jsdom). */
+export function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/**
+ * The `behavior` for a JS scroll: an explicit "smooth" overrides CSS `scroll-behavior`, so honour
+ * `prefers-reduced-motion` here (review 13 L7).
+ */
+export function scrollBehavior(): ScrollBehavior {
+  return prefersReducedMotion() ? "auto" : "smooth";
+}

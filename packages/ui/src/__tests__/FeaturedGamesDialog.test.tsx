@@ -206,6 +206,61 @@ describe("FeaturedGamesDialog: add, remove, move", () => {
   });
 });
 
+describe("FeaturedGamesDialog: review 13 L5 (label in name, live count)", () => {
+  const NBSP = String.fromCodePoint(0xa0);
+  const status = () => within(dialog()).getByTestId("featured-status");
+  const statusText = () => (status().textContent ?? "").split(NBSP).join("");
+
+  it("an added game's accessible name starts with its visible text", async () => {
+    await setup({ initial: [own("g1", "Alpha")] });
+    const added = btn("Added: Alpha");
+    expect(added.textContent).toBe("Added");
+    expect(added.getAttribute("aria-label")!.startsWith(added.textContent!)).toBe(true);
+    expect(within(dialog()).queryByRole("button", { name: "Add Alpha" })).toBeNull();
+    const add = btn("Add Beta");
+    add.focus();
+    await act(async () => fireEvent.click(add));
+    expect(add.getAttribute("aria-label")).toBe("Added: Beta");
+    expect(document.activeElement).toBe(add);
+  });
+
+  it("a polite, atomic status region starts empty and announces each add, remove and move with the count", async () => {
+    await setup({ initial: [own("g1", "Alpha")] });
+    const s = status();
+    expect(s.getAttribute("role")).toBe("status");
+    expect(s.getAttribute("aria-live")).toBe("polite");
+    expect(s.getAttribute("aria-atomic")).toBe("true");
+    expect(s.textContent).toBe("");
+
+    await act(async () => fireEvent.click(btn("Add Beta")));
+    expect(statusText()).toBe("Added Beta. 2 of 4 selected.");
+    await act(async () => fireEvent.click(btn("Move Beta up")));
+    expect(statusText()).toBe("Moved Beta to position 1. 2 of 4 selected.");
+    await act(async () => fireEvent.click(btn("Remove Alpha")));
+    expect(statusText()).toBe("Removed Alpha. 1 of 4 selected.");
+    // The same region node throughout (a remounted live region may not be announced).
+    expect(status()).toBe(s);
+  });
+
+  it("reaching 4 adds the limit hint; consecutive messages alternate a trailing no-break space", async () => {
+    await setup({ initial: [fav("f7", "One"), fav("f8", "Two"), fav("f9", "Three")] });
+    await act(async () => fireEvent.click(btn("Add Alpha")));
+    expect(statusText()).toBe("Added Alpha. 4 of 4 selected. You can feature up to 4 games. Remove one to add another.");
+    const a = status().textContent!;
+    await act(async () => fireEvent.click(btn("Move Alpha up")));
+    expect(statusText()).toBe("Moved Alpha to position 3. 4 of 4 selected.");
+    const b = status().textContent!;
+    // So two identical messages in a row still change the region's text and are announced again.
+    expect(a.endsWith(NBSP)).not.toBe(b.endsWith(NBSP));
+  });
+
+  it("a press on an aria-disabled Add announces nothing", async () => {
+    await setup({ initial: [own("g1", "Alpha")] });
+    await act(async () => fireEvent.click(btn("Added: Alpha")));
+    expect(status().textContent).toBe("");
+  });
+});
+
 describe("FeaturedGamesDialog: save", () => {
   it("sends the shown order, toasts, closes and calls onSaved", async () => {
     const { save, onSaved, onClose } = await setup({ initial: [own("g1", "Alpha"), own("g2", "Beta")] });

@@ -169,8 +169,22 @@ function UserMenu() {
         <div id="pf-usermenu" className="pf-usermenu__menu" role="menu" ref={menuRef} onKeyDown={onMenuKeyDown}>
           {visible.map((it) => {
             const current = accountLinkCurrent(it.id, location.pathname, user.username);
+            // Review 13 L4: close on every choice, not only on a pathname change. For the current page the
+            // pathname stays put, so also return focus to the button (the item is about to unmount).
+            const onChoose = () => {
+              setOpen(false);
+              if (current) btnRef.current?.focus();
+            };
             return (
-              <Link key={it.id} role="menuitem" tabIndex={-1} to={it.to} aria-current={current ? "page" : undefined} className={current ? "active" : undefined}>
+              <Link
+                key={it.id}
+                role="menuitem"
+                tabIndex={-1}
+                to={it.to}
+                aria-current={current ? "page" : undefined}
+                className={current ? "active" : undefined}
+                onClick={onChoose}
+              >
                 {it.label}
               </Link>
             );

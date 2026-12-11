@@ -6,7 +6,7 @@ import { useToast } from "../context/toast";
 import { EmptyState, ErrorState, Pagination, Skeleton, StarsDisplay, Thumbnail } from "../components/common";
 import { PageHeader } from "../components/PageHeader";
 import { PlaysChart } from "../components/PlaysChart";
-import { errorMessage, formatCount, formatDate, useAsync, useDocumentTitle } from "../util";
+import { errorMessage, formatCount, formatDate, scrollBehavior, useAsync, useDocumentTitle } from "../util";
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
@@ -85,7 +85,7 @@ export function DashboardPage() {
     if (p === 1) next.delete("page");
     else next.set("page", String(p));
     setParams(next);
-    window.scrollTo?.({ top: 0, behavior: "smooth" });
+    window.scrollTo?.({ top: 0, behavior: scrollBehavior() });
   };
   const t = stats.data?.totals;
   const dash = "–";

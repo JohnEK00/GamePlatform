@@ -166,4 +166,41 @@ describe("BrowsePage (F032)", () => {
     expect(scroll).toHaveBeenCalled();
     expect(screen.getByRole("navigation", { name: "Pagination" })).toBeTruthy();
   });
+
+  // Review 13 L6: the server rejects a non-integer page with 400, so such values count as page 1.
+  it.each([
+    ["2.5", 1],
+    ["1e20", 1],
+    ["1e400", 1],
+    ["abc", 1],
+    ["", 1],
+    ["0", 1],
+    ["-3", 1],
+    ["3", 3],
+    ["2000000", 1_000_000],
+  ])("?page=%s requests page %i", async (raw, expected) => {
+    const { listGames } = await setup(`/browse?page=${raw}`);
+    expect(listGames).toHaveBeenCalledTimes(1);
+    expect(listGames).toHaveBeenCalledWith(expect.objectContaining({ page: expected }));
+  });
+
+  // Review 13 L7: an explicit smooth scroll overrides CSS, so it must follow prefers-reduced-motion.
+  it.each([
+    [true, "auto"],
+    [false, "smooth"],
+  ])("pagination scroll with reduced motion %s uses behavior %s", async (reduce, behavior) => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((q: string) => ({ matches: q === "(prefers-reduced-motion: reduce)" ? reduce : false, media: q, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    );
+    try {
+      const scroll = vi.fn();
+      await setup("/browse", async () => page([game("m1", "Main Grid Game")], 60));
+      document.getElementById("pf-browse")!.scrollIntoView = scroll;
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "2" })));
+      expect(scroll).toHaveBeenCalledWith({ behavior });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

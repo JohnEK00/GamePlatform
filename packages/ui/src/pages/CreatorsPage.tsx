@@ -7,17 +7,7 @@ import { CreatorCard, CreatorCardSkeleton } from "../components/CreatorCard";
 import { EmptyState, ErrorState, Pagination } from "../components/common";
 import { useFollows } from "../components/Follow";
 import { CREATOR_SORTS, CREATOR_SORT_LABELS, CREATORS_PER_PAGE, creatorsPath, isValidCreator, parseCreatorSort } from "../creators";
-import { useAsync, useDocumentTitle } from "../util";
-
-/** The server's page clamp (API § F035: `page` is clamped to 1–1,000,000). */
-const MAX_PAGE = 1_000_000;
-
-/** `?page=` as a safe integer clamped to 1–MAX_PAGE; anything else (missing, "x", 2.5, 1e21, 1e400) is 1. */
-function parsePage(v: string | null): number {
-  const n = Number(v);
-  if (!Number.isSafeInteger(n)) return 1;
-  return Math.min(MAX_PAGE, Math.max(1, n));
-}
+import { parsePage, useAsync, useDocumentTitle } from "../util";
 
 /** Shown when page 1 reports creators but none of the items can be read (an incompatible server). */
 const UNREADABLE = new Error("Couldn't read the list of creators.");

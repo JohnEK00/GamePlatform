@@ -414,3 +414,6 @@ As listed in § 4 desktop-dev, plus the `menu.rs` unit test.
   - **Tab:** Tab moves focus back to the menu button and then closes the menu, without `preventDefault`.
   - **Log out:** Log out uses `flushSync`, so focus can fall back to `#pf-main` when needed.
 - **Desktop:** the native About dialog is gone. Help → About opens `/about`, whose "This app" section (`DesktopAbout`) shows the version from `tauri.conf.json` and the configured server.
+
+## Review-fix additions (REVIEW-2026-12-10-13)
+- **L4:** choosing an account-menu item always closes the menu. If the item is for the page you're already on, focus returns to the menu button.

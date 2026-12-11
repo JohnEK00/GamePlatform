@@ -314,3 +314,16 @@ As listed in § 4 desktop-dev, plus the `menu.rs` unit test.
 4. On your profile, Feature games → add 2 own games and 1 favourite, reorder with ↑/↓ using only the keyboard, Save. The Overview shows them in order; a visitor sees the same.
 5. At 360 px the home shelves wrap to two columns, the spotlight stacks, and the picker fits the screen with scrolling candidates.
 6. On desktop, View → Home and View → Browse games open the pages; spotlight banners load from the configured server.
+
+## Review-fix additions (REVIEW-2026-12-10-13)
+- **L5 (amends § 0.15).** These changes are in the featured-games dialog.
+  - An added candidate's button shows "Added" and its accessible name is `Added: {title}`. Before the game is added, the name stays `Add {title}`.
+  - A visually hidden live region (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`) announces each change:
+    - `Added {title}. {n} of 4 selected.`
+    - When the 4th game is added: `Added {title}. 4 of 4 selected. You can feature up to 4 games. Remove one to add another.`
+    - `Removed {title}. {n} of 4 selected.`
+    - `Moved {title} to position {p}. {n} of 4 selected.`
+  - Every second message ends with a no-break space, so the same message twice in a row is still announced.
+  - Pressing an `aria-disabled` button announces nothing.
+- **L6:** `/browse` and `/creators` parse `?page=` with the shared `parsePage`. Anything that isn't a safe integer counts as page 1, and the result is clamped to 1–1,000,000.
+- **L7:** scrolls triggered by pagination and by screenshot links use `behavior: "auto"` when the user prefers reduced motion. The helper is `scrollBehavior()` in `util.ts`.
