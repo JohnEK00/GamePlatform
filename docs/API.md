@@ -2472,3 +2472,78 @@ type PlayHistoryItem = {
 - Play history is visible only to its owner, through `/api/users/me/history`. No other endpoint, profile, feed item, search result, notification or admin view exposes it. Removing a game or clearing the history deletes the rows.
 - History rows are created from signed-in plays only. The migration backfills each user's latest signed-in play per game from the existing play log, so a user's history starts with games played before this release.
 - The game and collection post lists expose only posts that are already public (F030), and never reveal a draft game or a private collection to others (404).
+
+## F036 additions
+Tag pages, with F045 pinned posts folded in (spec: `docs/features/F036-tag-pages-and-pinned-posts.md`; § 0 there settles every ambiguity). All earlier rules apply, including F003 (tags), F008 (collection visibility), F017 (the pin pattern), F030 and F031. This round adds three endpoints, changes one endpoint and adds one migration (`0030_f036.sql`). There is no new rate-limit bucket.
+
+### Types
+```ts
+type Post = {
+  ...F030, F031,
+  pinned: boolean;              // F045: the author pinned this post to their profile (at most one per author)
+}
+// Every Post the API returns carries it (posts, profile lists, the feed, game/collection post lists,
+// the lock and pin endpoints). Older servers omit it: treat as false.
+
+type UserProfileResponse = {
+  ...F002, F028, F032,
+  pinnedPost: Post | null;      // F045: the user's pinned post as this viewer sees it; null when none
+}
+// Older servers omit pinnedPost: clients show no pinned slot and no Pin buttons.
+```
+- `CollectionSummary` is unchanged (F008).
+
+### New endpoints
+| Method | Path | Body / Query | Response |
+|---|---|---|---|
+| PUT 🔒 author | /api/posts/{id}/pin | – | `Post` (idempotent) |
+| DELETE 🔒 author | /api/posts/{id}/pin | – | `Post` (idempotent) |
+| GET 🔓 | /api/tags/{tag}/collections | `?page=1&perPage=12` | `Page<CollectionSummary>` |
+
+Request bodies are ignored on the pin endpoints.
+
+**`PUT /api/posts/{id}/pin`** (pin to the author's profile), checked in this order:
+1. Auth → 401 `unauthorized`.
+2. Unknown post → 404 `not_found` `Post not found`.
+3. The caller isn't the post's author → 403 `forbidden`. Admins can't pin other people's posts.
+4. `Limit::ThreadTools` → 429 `rate_limited` with `Retry-After`.
+5. In one transaction, the author's other pinned post (if any) is unpinned and this post is pinned. If it is already pinned, nothing changes. If the post is deleted meanwhile → 404 `Post not found`, and the earlier pin is kept.
+6. 200 with the `Post` as the caller sees it (`pinned: true`).
+
+**`DELETE /api/posts/{id}/pin`**: the same checks 1–4. Unpins the post (if it isn't pinned: unchanged) → 200 with the `Post` (`pinned: false`).
+
+Pins write no notifications and no feed events. Deleting a post (by its author, an admin or a report `delete`) removes its pin.
+
+**`GET /api/tags/{tag}/collections`** (collections featuring a tag's games):
+- `{tag}` is the percent-decoded path segment, trimmed and lowercased (the F003 tag rule). A blank tag, a tag longer than 24 characters, or a tag that no published game carries → 200 with an empty page (`total` 0). There is never a 404 or 400 for the tag.
+- Lists **public** collections that contain **at least one published game** carrying the tag. Private collections are never listed, for any viewer (including their owner and admins).
+- Order: the number of published games in the collection that carry the tag, desc; then `updatedAt` desc; then `id` desc.
+- `gameCount` and `coverUrls` follow the F008 viewer rule (unchanged `CollectionSummary`).
+- `page`: default 1, clamped to 1–1,000,000. `perPage`: default **12**, clamped to **1–48**. A non-integer value → 400 `bad_request` `page must be an integer` / `perPage must be an integer`. Order of checks: `page` → `perPage`.
+- `total` counts every matching collection.
+- No rate limit.
+
+### Changed endpoints
+- **`GET /api/users/{username}`:** gains `pinnedPost` (`Post | null`). It is the same post for every viewer; the `Post` fields that depend on the viewer (`canDelete`, `myHeart`, the attachment's visibility) follow F030/F031.
+- **Every `Post`:** gains `pinned`.
+- **`GET /api/users/{username}/posts`:** the order (`createdAt` desc, then `id` asc) and `total` are unchanged. The pinned post stays in its place with `pinned: true`. Clients that show it at the top drop it from the list by id.
+- `GET /api/games?tag=` is unchanged. The tag page uses it for its grid and count.
+
+### Rate limits
+| Bucket | Endpoints | Quota | Key |
+|---|---|---|---|
+| `Limit::ThreadTools` (existing, shared with F017 comment pins/locks, F020 comment settings and F031 post locks) | `PUT`/`DELETE /api/posts/{id}/pin` | 60 / 10 min | user |
+- `GET /api/tags/{tag}/collections` has no limit, like `GET /api/games?tag=`.
+
+### Web routes
+| Path | Auth | Content |
+|---|---|---|
+| `/tags/{tag}?sort=&page=` | public | The tag page: `#tag` with its game count, the game grid sorted like `/browse` (`sort` omitted for `new`; `page` omitted for 1; keys in the order `sort`, `page`), and the public collections featuring the tag's games. `{tag}` is `encodeURIComponent` of the lowercased tag. A different case or surrounding spaces redirect (client-side, replacing the history entry) to the canonical path, and a blank tag redirects to `/search?type=tags`. |
+- Tag chips on game pages, the home page's tag chips and the Search Tags tab now link to `/tags/{tag}`. `/browse?tag=` keeps working unchanged, and `/tags` still redirects to `/search?type=tags`.
+- Share links are `{origin}/tags/{tag}` (desktop: `{serverBase}/tags/{tag}`).
+- With `WEB_DIST` set, `/tags/{tag}` falls back to `index.html` like every SPA route. Under the desktop hash router it is `#/tags/{tag}`.
+- Profiles show the pinned post first, labelled `Pinned`, in the Posts section and the Overview's Posts shelf.
+
+### Privacy
+- A pinned post is a public post; pinning reveals nothing new. Only the author can pin or unpin.
+- The tag collections list exposes only public collections with published games, and never reveals private collections, unpublished games, or tags used only on unpublished games.

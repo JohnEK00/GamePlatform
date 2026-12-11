@@ -1079,3 +1079,6 @@ None. The Search page, people/collection/tag search and the tags index are platf
 
 ## F043 additions
 None. Continue playing, play history and the posts sections on game and collection pages are platform-only: there are no engine, message, game.json, bundle or player page changes. History is recorded from the player's existing `POST /api/games/{id}/play` call, and games can't read it. A bundle replace of a published game (F004) is what makes the "New version" badge appear for players who played before it.
+
+## F036 additions
+None. Tag pages and pinned posts are platform-only: there are no engine, message, game.json, bundle or player page changes. Each tag a creator sets on a game (at most 8, each at most 24 characters, lowercased; unchanged) now has its own page at `/tags/{tag}`, so a specific tag is a shareable link to the game's genre.

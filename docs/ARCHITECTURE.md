@@ -2373,3 +2373,93 @@ Continue playing and play history, with F044 posts on game and collection pages 
   - backend-dev: `migrations/0029_f043.sql` (new), `routes/history.rs` (new), `routes/games.rs` (`record_play`), `routes/posts.rs`, `routes/mod.rs`, `tests/f043.rs` (new), `tests/common/mod.rs`, `tests/f033.rs` (helpers moved), `backend/README.md`.
   - frontend-dev: `api/types.ts`, `api/client.ts`, `history.ts` (new), `posts.ts`, `components/GameCard.tsx`, `components/PostCard.tsx`, `components/ContinuePlaying.tsx` (new), `components/AttachedPosts.tsx` (new), `pages/PlayHistoryPage.tsx` (new), `pages/HomePage.tsx`, `pages/GamePage.tsx`, `pages/CollectionPage.tsx`, `pages/HelpPage.tsx`, `nav.ts`, `WebGameApp.tsx`, `index.ts`, `styles.css`, `packages/ui/README.md` and tests.
   - desktop-dev: `src-tauri/src/menu.rs`, `src/nativeMenu.ts`, `src/__tests__/nativeMenu.test.ts`, `src/__tests__/f043.desktop.test.tsx` (new), `apps/desktop/README.md`.
+
+## F036 additions
+Tag pages, with F045 pinned posts folded in (spec: `docs/features/F036-tag-pages-and-pinned-posts.md`; contract: API § F036). There is one migration, `0030_f036.sql`, after which the next free number becomes `0031`. No new rate-limit bucket, no new dependencies, no engine changes and no Tauri capability changes.
+
+- **Migration `0030_f036.sql`** (verbatim):
+  ```sql
+  -- F036 (+ F045): tag pages and pinned posts (docs/ARCHITECTURE.md § F036 additions).
+
+  -- 1. F045: at most one pinned post per author. NULL = not pinned; otherwise RFC3339 millis Z.
+  ALTER TABLE posts ADD COLUMN pinned_at TEXT;
+  CREATE UNIQUE INDEX idx_posts_author_pinned ON posts(author_id) WHERE pinned_at IS NOT NULL;
+
+  -- 2. F036: the collections that contain a game, covering (game_id -> collection_id) for the tag
+  --    page's collections list. It replaces the F008 single-column index, which it covers (the
+  --    game page shelf, its count and the game-delete cascade).
+  CREATE INDEX idx_collection_games_game_coll ON collection_games(game_id, collection_id);
+  DROP INDEX idx_collection_games_game;
+  ```
+  The F008 notes above that name `idx_collection_games_game` (the game shelf and the game-delete cascade) now refer to `idx_collection_games_game_coll`.
+- **Pins** (`routes/posts.rs`). `POST_SELECT` gains `p.pinned_at`, and `Post.pinned` = `pinned_at IS NOT NULL`. The pinned post and the unpin-others update name the partial index with `INDEXED BY`. Its `WHERE` repeats `pinned_at IS NOT NULL`, which the partial index requires.
+  ```sql
+  -- pinned_post_sql()  (?1 = author id): POST_SELECT with the index named on posts
+  SELECT p.id, …, p.pinned_at, u.id AS a_id, …
+  FROM posts p INDEXED BY idx_posts_author_pinned CROSS JOIN users u ON u.id = p.author_id
+  WHERE p.author_id = ?1 AND p.pinned_at IS NOT NULL;
+
+  -- PUT /api/posts/{id}/pin, in one BEGIN IMMEDIATE transaction (?1 = author id, ?2 = post id, ?3 = now)
+  UPDATE posts INDEXED BY idx_posts_author_pinned SET pinned_at = NULL
+  WHERE author_id = ?1 AND pinned_at IS NOT NULL AND id <> ?2;        -- UNPIN_OTHERS_SQL
+  UPDATE posts SET pinned_at = COALESCE(pinned_at, ?3)
+  WHERE id = ?2 AND author_id = ?1;                                     -- PIN_SQL; 0 rows → 404, rollback
+
+  -- DELETE /api/posts/{id}/pin  (?1 = post id, ?2 = author id)
+  UPDATE posts SET pinned_at = NULL WHERE id = ?1 AND author_id = ?2;  -- UNPIN_SQL
+  ```
+  - `pinned_post_sql()` is built as `POST_SELECT.replacen("FROM posts p ", "FROM posts p INDEXED BY idx_posts_author_pinned ", 1)` plus the `WHERE`.
+  - Clearing comes before setting, so the unique index never sees two pinned rows for one author. `BEGIN IMMEDIATE` serialises concurrent pins.
+  - `load_pinned_post(state, author_id, viewer)` runs `pinned_post_sql()` through `posts_for`. `get_user` adds it to `UserProfile.pinned_post`, which costs one index probe, plus the `posts_for` batch when a post is pinned.
+  - The profile list (`user_posts_page_sql()`) and its count are unchanged. They can't use the partial index, because their `WHERE` lacks `pinned_at IS NOT NULL`.
+- **Tag collections** (`routes/tags.rs`; `TAG_COLLECTIONS_PER_PAGE_DEFAULT = 12`, `TAG_COLLECTIONS_PER_PAGE_MAX = 48`). The review-13 forms apply:
+  - `CROSS JOIN` fixes the order: the tag's games through `idx_game_tags_tag_game`, then `games` by key, then the new covering index, then `collections` by key.
+  - Both secondary indexes are named with `INDEXED BY`.
+  - `+g.published` and `+c.visibility` keep the planner off `idx_games_pub_*` and `idx_collections_public_updated`.
+  - The aggregate runs over `collection_games` rows before `collections` is probed, so each collection is probed once.
+  ```sql
+  -- tag_collections_page_sql()  (?1 = normalised tag, ?2 = limit, ?3 = offset)
+  SELECT m.collection_id, m.matches
+  FROM (SELECT cg.collection_id AS collection_id, COUNT(*) AS matches
+        FROM game_tags t INDEXED BY idx_game_tags_tag_game
+        CROSS JOIN games g ON g.id = t.game_id
+        CROSS JOIN collection_games cg INDEXED BY idx_collection_games_game_coll ON cg.game_id = t.game_id
+        WHERE t.tag = ?1 AND +g.published = 1
+        GROUP BY cg.collection_id) m
+  CROSS JOIN collections c ON c.id = m.collection_id
+  WHERE +c.visibility = 'public'
+  ORDER BY m.matches DESC, c.updated_at DESC, c.id DESC
+  LIMIT ?2 OFFSET ?3;
+
+  -- tag_collections_total_sql()  (?1 = normalised tag); skipped when page 1 returns fewer than perPage rows
+  SELECT COUNT(*)
+  FROM (…the same subquery…) m
+  CROSS JOIN collections c ON c.id = m.collection_id
+  WHERE +c.visibility = 'public';
+
+  -- the page's rows (?1 = JSON array of the page's ids), put back in page order in Rust, then summaries_for
+  {COLLECTION_SELECT} WHERE c.id IN (SELECT value FROM json_each(?1));
+  ```
+  - A blank tag, or one over `TAG_LEN_MAX` (24) characters, returns an empty page without a query.
+  - `matches` orders the list but isn't returned. `gameCount`/`coverUrls` come from `summaries_for` (the F008 viewer rule).
+  - **Cost:** one range scan of the tag's `game_tags` entries, a primary-key probe per tagged game, a covering range per game over `collection_games`, an in-memory `GROUP BY`, one primary-key probe per distinct collection, and a sort. The ignored cost test measures it at 30,000 games and 400,000 collection rows.
+- **Plan test.** `tests/f036.rs` `f036_query_plans_with_statistics` follows `f043`: it populates the tables, runs `ANALYZE` with STAT4 on, and explains each statement above with real binds, on connections opened both before and after `ANALYZE`.
+  - **Tag page and total:** `t` through `idx_game_tags_tag_game (tag=?)`, `g` by primary key, `cg` through `idx_collection_games_game_coll (game_id=?)`, and `c` by primary key. There is no `SCAN` of `t`, `g`, `cg` or `c`; `SCAN m` and temp B-trees for the `GROUP BY` and `ORDER BY` are allowed.
+  - **Rows load:** `c` and `u` by primary key.
+  - **Pins:** the pinned post and the unpin-others update use `idx_posts_author_pinned (author_id=?)`.
+  - **Regressions:** `user_posts_page_sql()` still uses `idx_posts_author_created` with no temp B-tree, and the game shelf uses `idx_collection_games_game_coll`.
+  - The ignored `f036_cost` test prints timings at a realistic scale and asserts each is under 1 s.
+- **UI** (`@webgame/ui`):
+  - `tags.ts` (new, pure): `TAG_PAGE_PER_PAGE`, `TAG_COLLECTIONS_PER_PAGE`, `normaliseTag`, `tagPath`, `tagGamesText`, `tagCollectionsTitle`, `isValidTagCollection`.
+  - `pages/TagPage.tsx` (new): route `tags/:tag`, public. It has a `PageHeader` with breadcrumbs, count and Copy link, `ToggleGroup` with the F032 `BROWSE_SORTS`, `GameGrid`, `Pagination` and `TagCollections`, and does a canonical-case redirect.
+  - `components/TagCollections.tsx` (new): the collections section, 6 at a time with `Show more collections`.
+  - Tag links on `GamePage`, the home `TagsSection` and `SearchPage` go to `tagPath(tag)`. Browse chips are unchanged.
+  - `components/PostCard.tsx`: `data-post-id`, the `pinned` label and the `pinControl` button and dialog.
+  - `components/ProfilePosts.tsx`: the `pinned`/`pinControls` props, pinned-first order and focus rules.
+  - `pages/ProfileSections.tsx` passes them.
+  - `pages/HelpPage.tsx`: two entries.
+- **Desktop.** No source changes. The hash route is `#/tags/{tag}`, and share links use the configured server (`appShareUrl`).
+- **Ownership:**
+  - backend-dev: `migrations/0030_f036.sql` (new), `routes/posts.rs`, `routes/users.rs`, `routes/tags.rs`, `routes/mod.rs`, `tests/f036.rs` (new), `tests/f008.rs` (index name), `backend/README.md`.
+  - frontend-dev: `api/types.ts`, `api/client.ts`, `tags.ts` (new), `pages/TagPage.tsx` (new), `components/TagCollections.tsx` (new), `components/PostCard.tsx`, `components/ProfilePosts.tsx`, `pages/ProfileSections.tsx`, `pages/GamePage.tsx`, `pages/SearchPage.tsx`, `components/HomeSections.tsx`, `pages/HelpPage.tsx`, `WebGameApp.tsx`, `index.ts`, `styles.css`, `packages/ui/README.md` and tests.
+  - desktop-dev: `src/__tests__/f036.desktop.test.tsx` (new).

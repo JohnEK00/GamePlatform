@@ -5,7 +5,22 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 
 **Direction (2026-11-17, set by the user):** new work should improve the **platform itself**: more pages, UI improvements, public profile pages, and letting people post. Platform items (profiles, posts, home and discovery, navigation and search, new pages) come first. Engine-only and notification-plumbing items (F025, F026) move to the bottom. Creation tools (F011, F014) and the desktop library (F010) sit in between.
 
-**Cycle plan (2026-12-11):** F033 shipped. This round ships **F043** (S) with **F044** (S) folded in, as one M round ([spec](features/F043-continue-playing-and-game-posts.md)).
+**Cycle plan (2026-12-11, second update):** F043 (with F044) shipped. This round ships **F036** (S) with **F045** (S) folded in, as one M round ([spec](features/F036-tag-pages-and-pinned-posts.md)).
+- **Why F036 now:** F033 made tags searchable, but every tag link still lands on the Browse grid with a filter chip. There's no page that belongs to a genre and could be shared, and collections never appear next to the genre they cover. It is the last open "more pages" item. It reuses the Browse grid and the F008 collection cards, so the cost is one endpoint and one page.
+- **Why F045 folds in:** pinning is the cheapest profile and posting improvement left: one column, two endpoints and a card action. It shares the migration with F036. Together they make one backend round (a migration, three endpoints, two response fields) and one frontend round (a page, a section, card and list props).
+- **Why not F048 as well:** it touches `Layout` and every page that manages focus, so it needs its own careful round. It pairs naturally with F041, which is backend-only.
+- **Decisions:**
+  - Tag pages live at `/tags/{tag}` (lowercased, `encodeURIComponent`), with canonical-case redirects. They use the F032 sorts and `GET /api/games?tag=` unchanged.
+  - The collections list is `GET /api/tags/{tag}/collections`: public collections with at least one published tagged game, ordered by how many such games they hold.
+  - Browse's tag chips stay in-page filters, and `/browse?tag=` keeps working.
+  - A pin is `posts.pinned_at` with a unique partial index per author (the F017 pattern), not a `users` column. Only the author can pin; admins can't.
+  - The profile post list keeps its order. `UserProfileResponse.pinnedPost` feeds a pinned-first slot, and the client drops that post from the list by id.
+  - Pin controls appear only in your own profile's Posts section. The `Pinned` label shows only on profiles.
+- **Query plans:** every new query uses the review-13 forms (`CROSS JOIN`, `+column`, `INDEXED BY`), there is a plan test with statistics present, and an ignored `f036_cost` test runs at 30,000 games and 400,000 collection rows. A covering `collection_games(game_id, collection_id)` index replaces the F008 one.
+- **Migration:** `0030_f036.sql`. The next free number becomes `0031`.
+- **Next after this cycle:** F041 (link previews, backend) with F048 (route-change focus, frontend) as one round, then F038 (images in posts), then F042 (block users).
+
+**Earlier cycle (2026-12-11):** F033 shipped. That round shipped **F043** (S) with **F044** (S) folded in, as one M round ([spec](features/F043-continue-playing-and-game-posts.md)).
 - **Why F043 now:** the home page is the same for a returning player as for a first-time visitor. The play log has had `user_id` since v2, but nothing gives it back to the player. A Continue playing shelf and a private Play history page turn every return visit into one click. The "New version" badge turns F004 bundle updates into a reason to replay.
 - **Why F044 folds in:** both items add a section to existing pages from data the platform already has. Each needs one list endpoint and one index. Today `✎ Post about this` is a dead end: the post never shows on the game page. Together the two make one backend round (a migration, five read/delete endpoints, a write hook) and one frontend round (a shelf, a page, a section component, two card props).
 - **Decisions:**
@@ -119,13 +134,13 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F033 | Search page: games, people, collections and tags, with the tags index (index half of F036) | M | shipped |
 | F043 | Continue playing and play history, with posts on game and collection pages (F044) | M | shipped |
 | F044 | Posts about this game, on game pages (folded into F043) | S | shipped (folded into F043) |
-| F036 | Tag pages (`/tags/{tag}`); the tags index ships in F033 | S | proposed |
-| F045 | Pin a post to your profile | S | proposed |
+| F036 | Tag pages (`/tags/{tag}`), with pinned posts (F045); the tags index ships in F033 | M | specced |
+| F045 | Pin a post to your profile (folded into F036) | S | specced (folded into F036) |
 | F041 | Link previews: Open Graph and Twitter cards for shared links | S | proposed |
-| F042 | Block users | M | proposed |
-| F047 | Curated home picks: admin-chosen Featured games on the home page | S | proposed |
 | F048 | Route-change focus and page announcements | S | proposed |
 | F038 | Images in posts | S | proposed |
+| F042 | Block users | M | proposed |
+| F047 | Curated home picks: admin-chosen Featured games on the home page | S | proposed |
 | F039 | Post composer 2: attachment picker and drafts | S | proposed |
 | F040 | Post threads 2: mute a post's notifications and hearts on replies | S | proposed |
 | F046 | @mentions in posts, replies and comments | M | proposed |
@@ -511,7 +526,11 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
   - No game thumbnails on the cards.
   - Search stays in F033 and the spotlight in F032.
 
-### F036: Tag pages (S, proposed; the index half ships in F033)
+### F036: Tag pages (M with F045, specced → [spec](features/F036-tag-pages-and-pinned-posts.md); the index half ships in F033)
+- **Specced 2026-12-11, with F045 folded in.** The final shape:
+  - `/tags/{tag}` has a `Tags › #tag` header with the count and Copy link, the six Browse sorts, a 24-per-page grid from `GET /api/games?tag=`, and **Collections with #tag games** (6 at a time).
+  - Game page chips, home tag chips and the Search tag tiles and chips link there. Browse chips stay filters.
+  - New endpoint `GET /api/tags/{tag}/collections`. Migration `0030_f036.sql` (with a covering `collection_games` index).
 - **Narrowed 2026-12-10:** the tags index (every tag with its count, by size or A–Z) is the Tags tab of the F033 search page, served by `GET /api/search/tags`, and `/tags` redirects there. What remains is below.
 - **Pitch**: `/tags/{tag}` is a tag page with its own header (`#puzzle · 12 games`), the sortable game grid for that tag, and the public collections that feature its games. Tag chips, F033 tag tiles and game page tags link there instead of `/browse?tag=`; `/browse?tag=` keeps working.
 - **User value**: browsable genres with shareable, clean URLs, and collections surface next to the genre they belong to.
@@ -548,7 +567,8 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
     - `/games/{id}`: title and description, with the thumbnail as the image;
     - `/u/{u}`: name and bio, with the banner or else the avatar as the image;
     - `/p/{id}`: the author and the first 200 characters of the body, with the attachment's image;
-    - `/c/{id}`: title and description, with the cover as the image.
+    - `/c/{id}`: title and description, with the cover as the image;
+    - `/tags/{tag}` (after F036): `#tag · N games`, with the top game's thumbnail as the image.
   - Unknown or private targets (unpublished games, private collections) get the default site tags, so nothing leaks.
   - Absolute URLs come from a new `PUBLIC_BASE_URL` setting (no tags when it is unset).
   - Values are HTML-escaped, there is a small in-memory cache, and the SPA itself is unchanged.
@@ -596,8 +616,13 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: "✎ Post about this" stops being a dead end. Players see the creator's updates and other players' takes where they decide to play, and creators get a news feed on their game page for free.
 - **Areas**: backend (two list endpoints and an index on `posts(game_id, created_at)` / `posts(collection_id, created_at)`), frontend (a section on two pages). No engine changes.
 
-### F045: Pin a post to your profile (S, proposed; added 2026-11-19; after F031)
-- **Pitch**:
+### F045: Pin a post to your profile (S, specced inside F036 → [spec](features/F036-tag-pages-and-pinned-posts.md) § 0.6–0.8)
+- **Folded into F036 (2026-12-11).** The final shape:
+  - `posts.pinned_at` with a unique partial index per author (not `users.pinned_post_id`), and `PUT`/`DELETE /api/posts/{id}/pin` (author only, shared `Limit::ThreadTools`).
+  - `Post.pinned` and `UserProfileResponse.pinnedPost`.
+  - The pinned card shows first, labelled `Pinned`, in the Posts section and the Overview shelf. `Pin to profile`/`Unpin` appear only in your own Posts section, and replacing a pin asks first.
+  - The post list order is unchanged.
+- **Original pitch** (kept for history):
   - Authors pin one of their posts. It shows first in their Posts section and the Overview shelf, with a "Pinned" badge.
   - Pinning another post replaces it after a confirmation (the F017 pin pattern).
   - `PUT`/`DELETE /api/posts/{id}/pin` (author only), `Post.pinned`, and `UserProfileResponse.pinnedPost`.
