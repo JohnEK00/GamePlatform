@@ -346,7 +346,7 @@ pub struct Score {
     pub rank: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TagCount {
     pub tag: String,
     pub count: i64,

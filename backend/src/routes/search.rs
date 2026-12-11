@@ -3,13 +3,15 @@
 //! `GET /api/search/collections` and `GET /api/search/tags` (the tags index when `q` is empty).
 //!
 //! Every handler checks, in order: `Limit::Search` (429) → `q` → `sort` (tags only) → `page` →
-//! `perPage`. All user input is bound; the tier and order SQL are Rust constants.
+//! `perPage` → the search gate (503, review 14 H1: [`gated`]). All user input is bound; the
+//! tier and order SQL are Rust constants.
 //!
 //! Query plans: joins whose order matters are written as `CROSS JOIN` (which SQLite never
 //! reorders), so the plans stay the same once `PRAGMA optimize`/`ANALYZE` statistics exist
 //! (review 13 M1). `tests/f033.rs` checks the plans with statistics present.
 
 use std::collections::HashMap;
+use std::future::Future;
 
 use axum::Json;
 use axum::extract::State;
@@ -148,16 +150,14 @@ pub const PERSON_GAMES_SQL: &str = "SELECT owner_id, COUNT(*) FROM games \
      WHERE published = 1 AND owner_id IN (SELECT value FROM json_each(?1)) GROUP BY owner_id";
 
 /// Collections match (alias `c`); `?3` = `like_contains(q)`. Public, with at least one published
-/// game. `CROSS JOIN` keeps the `EXISTS` on `collection_games` by collection, then `games` by
-/// id; a plain `JOIN` is planned from `idx_games_pub_new` on a connection whose statistics are
-/// out of date (walking every published game per collection: minutes at 40,000 collections,
-/// review 13 M1). `+c.visibility` keeps the scan on the table: the `LIKE` reads every public
-/// row anyway and the tier order needs a sort, so walking `idx_collections_public_updated`
-/// only adds a lookup per row.
-const COLLECTIONS_WHERE: &str = "+c.visibility = 'public' \
-     AND (c.title LIKE ?3 ESCAPE '\\' OR c.description LIKE ?3 ESCAPE '\\') \
-     AND EXISTS (SELECT 1 FROM collection_games cg CROSS JOIN games g ON g.id = cg.game_id \
-                 WHERE cg.collection_id = c.id AND g.published = 1)";
+/// game. Review 14 H1: "at least one published game" is the trigger-maintained
+/// `c.published_games` (migration 0030) instead of a correlated `EXISTS` over
+/// `collection_games` and `games` per public collection, so the statement is one pass over
+/// `collections` with no other table read. `+c.visibility` keeps the scan on the table: the
+/// `LIKE` reads every public row anyway and the tier order needs a sort, so walking
+/// `idx_collections_public_updated` only adds a lookup per row.
+const COLLECTIONS_WHERE: &str = "+c.visibility = 'public' AND c.published_games > 0 \
+     AND (c.title LIKE ?3 ESCAPE '\\' OR c.description LIKE ?3 ESCAPE '\\')";
 
 /// One page of collections. `?1` = `like_escape(q)`, `?2` = `like_prefix(q)`,
 /// `?3` = `like_contains(q)`, `?4` = limit, `?5` = offset. `COLLECTION_SELECT`'s owner join
@@ -254,6 +254,15 @@ pub fn tags_total_sql(filtered: bool) -> String {
     format!("SELECT COUNT(DISTINCT t.tag) {}", tags_from_where(filtered))
 }
 
+/// Review 14 M1: every tag of a published game with its count, unordered (the tags snapshot,
+/// [`crate::tags_snapshot`], sorts it both ways). No binds.
+pub fn tags_all_sql() -> String {
+    format!(
+        "SELECT t.tag, COUNT(*) AS cnt {} GROUP BY t.tag",
+        tags_from_where(false)
+    )
+}
+
 /// `GET /api/search` tags count (binds as [`tags_total_sql`]).
 pub fn tags_capped_sql(filtered: bool) -> String {
     capped(&format!(
@@ -307,10 +316,46 @@ fn json_ids<'a>(ids: impl Iterator<Item = &'a str>) -> AppResult<String> {
     serde_json::to_string(&ids).map_err(|e| AppError::Internal(format!("json: {e}")))
 }
 
-fn check_limit(state: &AppState, viewer: &MaybeAuthUser, ip: &ClientIp) -> AppResult<()> {
-    state
-        .limiter
-        .check(Limit::Search, &key_for(viewer.id(), ip))
+/// Take a `Limit::Search` token; returns the bucket key (for [`gated`]'s refund).
+pub fn check_limit(state: &AppState, viewer: &MaybeAuthUser, ip: &ClientIp) -> AppResult<String> {
+    let key = key_for(viewer.id(), ip);
+    state.limiter.check(Limit::Search, &key)?;
+    Ok(key)
+}
+
+/// The 503 of a saturated search gate.
+pub fn search_busy() -> AppError {
+    AppError::Unavailable {
+        message: "Search is busy; try again in a moment".into(),
+        retry_after: 1,
+    }
+}
+
+/// Review 14 H1: run `work` (the search statements of one request) under one of the
+/// `SEARCH_CONCURRENCY` permits (`AppState::search_slots`), so search never holds more than
+/// that many pool connections and ordinary pages keep the rest.
+///
+/// - No permit free: 503 `unavailable` with `Retry-After: 1`, without waiting. The
+///   `Limit::Search` token taken for `limit_key` is given back (busy is not the client's
+///   fault).
+/// - `work` runs in its own task, which keeps the permit until the statements finish even if
+///   the client disconnects (dropping the request does not stop a running SQLite statement, so
+///   releasing the permit then would let disconnecting clients exceed the cap).
+pub async fn gated<T, F>(state: &AppState, limit_key: &str, work: F) -> AppResult<T>
+where
+    T: Send + 'static,
+    F: Future<Output = AppResult<T>> + Send + 'static,
+{
+    let Ok(permit) = state.search_slots.clone().try_acquire_owned() else {
+        state.limiter.refund(Limit::Search, limit_key);
+        return Err(search_busy());
+    };
+    tokio::spawn(async move {
+        let _permit = permit;
+        work.await
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("search task: {e}")))?
 }
 
 // ---------------------------------------------------------------------------
@@ -324,9 +369,13 @@ pub async fn search_counts(
     ip: ClientIp,
     ApiQuery(query): ApiQuery<SearchQuery>,
 ) -> AppResult<Json<SearchCounts>> {
-    check_limit(&state, &viewer, &ip)?;
+    let key = check_limit(&state, &viewer, &ip)?;
     let q = parse_q(query.q.as_deref(), true)?;
+    let st = state.clone();
+    Ok(Json(gated(&state, &key, counts(st, q)).await?))
+}
 
+async fn counts(state: AppState, q: String) -> AppResult<SearchCounts> {
     // Games: the `GET /api/games?q=` filter (published only, no owner).
     let (games_sql, binds) = games_capped_sql(&q)?;
     let mut gq = sqlx::query_scalar::<_, i64>(&games_sql);
@@ -356,9 +405,12 @@ pub async fn search_counts(
 
     let tag = tags_term(&q);
     let tags = if tag.is_empty() {
-        sqlx::query_scalar::<_, i64>(&tags_capped_sql(false))
-            .fetch_one(&state.db)
-            .await?
+        // Review 14 M1: the unfiltered count comes from the tags snapshot.
+        let snap = state
+            .tags
+            .read(&state.db, state.config.creators_ttl)
+            .await?;
+        i64::try_from(snap.len()).unwrap_or(i64::MAX)
     } else {
         sqlx::query_scalar::<_, i64>(&tags_capped_sql(true))
             .bind(&tag)
@@ -367,13 +419,13 @@ pub async fn search_counts(
             .await?
     };
 
-    Ok(Json(SearchCounts {
+    Ok(SearchCounts {
         q,
         games: cap(games),
         people: cap(people),
         collections: cap(collections),
         tags: cap(tags),
-    }))
+    })
 }
 
 /// `GET /api/search/people?q=&page=&perPage=` (🔓).
@@ -383,7 +435,7 @@ pub async fn search_people(
     ip: ClientIp,
     ApiQuery(query): ApiQuery<SearchQuery>,
 ) -> AppResult<Json<Page<PersonResult>>> {
-    check_limit(&state, &viewer, &ip)?;
+    let key = check_limit(&state, &viewer, &ip)?;
     let q = parse_q(query.q.as_deref(), true)?;
     let (page, per_page) = parse_paging(
         query.page.as_deref(),
@@ -391,8 +443,7 @@ pub async fn search_people(
         PEOPLE_PER_PAGE_DEFAULT,
     )?;
     let per_page = per_page.clamp(1, PEOPLE_PER_PAGE_MAX);
-    let person = people_term(&q);
-    if person.is_empty() {
+    if people_term(&q).is_empty() {
         return Ok(Json(Page {
             items: Vec::new(),
             total: 0,
@@ -400,6 +451,24 @@ pub async fn search_people(
             per_page,
         }));
     }
+    let work = people(
+        state.clone(),
+        q,
+        viewer.id().map(str::to_string),
+        page,
+        per_page,
+    );
+    Ok(Json(gated(&state, &key, work).await?))
+}
+
+async fn people(
+    state: AppState,
+    q: String,
+    viewer_id: Option<String>,
+    page: i64,
+    per_page: i64,
+) -> AppResult<Page<PersonResult>> {
+    let person = people_term(&q);
     let (exact, prefix, contains) = (
         like_escape(person),
         like_prefix(person),
@@ -449,7 +518,7 @@ pub async fn search_people(
         for p in &mut items {
             p.games = games.get(&p.user.id).copied().unwrap_or(0);
         }
-        if let Some(viewer_id) = viewer.id() {
+        if let Some(viewer_id) = viewer_id.as_deref() {
             let followed: Vec<String> = sqlx::query_scalar(IS_FOLLOWING_SQL)
                 .bind(viewer_id)
                 .bind(&ids)
@@ -461,12 +530,12 @@ pub async fn search_people(
         }
     }
 
-    Ok(Json(Page {
+    Ok(Page {
         items,
         total,
         page,
         per_page,
-    }))
+    })
 }
 
 /// `GET /api/search/collections?q=&page=&perPage=` (🔓).
@@ -476,7 +545,7 @@ pub async fn search_collections(
     ip: ClientIp,
     ApiQuery(query): ApiQuery<SearchQuery>,
 ) -> AppResult<Json<Page<CollectionSummary>>> {
-    check_limit(&state, &viewer, &ip)?;
+    let key = check_limit(&state, &viewer, &ip)?;
     let q = parse_q(query.q.as_deref(), true)?;
     let (page, per_page) = parse_paging(
         query.page.as_deref(),
@@ -484,6 +553,23 @@ pub async fn search_collections(
         COLLECTIONS_PER_PAGE_DEFAULT,
     )?;
     let per_page = per_page.clamp(1, COLLECTIONS_PER_PAGE_MAX);
+    let work = collections(
+        state.clone(),
+        q,
+        viewer.id().map(str::to_string),
+        page,
+        per_page,
+    );
+    Ok(Json(gated(&state, &key, work).await?))
+}
+
+async fn collections(
+    state: AppState,
+    q: String,
+    viewer_id: Option<String>,
+    page: i64,
+    per_page: i64,
+) -> AppResult<Page<CollectionSummary>> {
     let (exact, prefix, contains) = (like_escape(&q), like_prefix(&q), like_contains(&q));
     let offset = page_offset(page, per_page);
     let rows = sqlx::query(&collections_page_sql())
@@ -506,12 +592,12 @@ pub async fn search_collections(
         }
     };
     let rows = collections_from_rows(&rows)?;
-    Ok(Json(Page {
-        items: summaries_for(&state, &rows, viewer.id()).await?,
+    Ok(Page {
+        items: summaries_for(&state, &rows, viewer_id.as_deref()).await?,
         total,
         page,
         per_page,
-    }))
+    })
 }
 
 /// `GET /api/search/tags?q=&sort=&page=&perPage=` (🔓). An empty `q'` is the tags index.
@@ -521,7 +607,7 @@ pub async fn search_tags(
     ip: ClientIp,
     ApiQuery(query): ApiQuery<SearchQuery>,
 ) -> AppResult<Json<Page<TagCount>>> {
-    check_limit(&state, &viewer, &ip)?;
+    let key = check_limit(&state, &viewer, &ip)?;
     let q = parse_q(query.q.as_deref(), false)?;
     let sort = TagSort::parse(query.sort.as_deref())?;
     // `parse_paging` clamps `perPage` to 100, so only `page` comes from it.
@@ -530,41 +616,55 @@ pub async fn search_tags(
         .clamp(1, TAGS_PER_PAGE_MAX);
     let offset = page_offset(page, per_page);
     let tag = tags_term(&q);
-    let filtered = !tag.is_empty();
-    let pattern = like_contains(&tag);
 
-    let rows: Vec<(String, i64)> = if filtered {
-        sqlx::query_as(&tags_page_sql(true, sort))
-            .bind(&tag)
-            .bind(&pattern)
-            .bind(per_page)
-            .bind(offset)
-            .fetch_all(&state.db)
-            .await?
-    } else {
-        sqlx::query_as(&tags_page_sql(false, sort))
-            .bind(per_page)
-            .bind(offset)
-            .fetch_all(&state.db)
-            .await?
-    };
+    if tag.is_empty() {
+        // Review 14 M1: the tags index is a slice of the tags snapshot. It runs no search
+        // statement, so it takes no search permit (a snapshot that has to be built inline is
+        // single flight in `SnapshotCache`).
+        let snap = state
+            .tags
+            .read(&state.db, state.config.creators_ttl)
+            .await?;
+        return Ok(Json(Page {
+            items: snap.page(sort, offset, per_page),
+            total: i64::try_from(snap.len()).unwrap_or(i64::MAX),
+            page,
+            per_page,
+        }));
+    }
+
+    let work = filtered_tags(state.clone(), tag, sort, page, per_page);
+    Ok(Json(gated(&state, &key, work).await?))
+}
+
+async fn filtered_tags(
+    state: AppState,
+    tag: String,
+    sort: TagSort,
+    page: i64,
+    per_page: i64,
+) -> AppResult<Page<TagCount>> {
+    let offset = page_offset(page, per_page);
+    let pattern = like_contains(&tag);
+    let rows: Vec<(String, i64)> = sqlx::query_as(&tags_page_sql(true, sort))
+        .bind(&tag)
+        .bind(&pattern)
+        .bind(per_page)
+        .bind(offset)
+        .fetch_all(&state.db)
+        .await?;
     let total = match total_from_page(page, per_page, offset, rows.len()) {
         Some(n) => n,
-        None if filtered => {
+        None => {
             sqlx::query_scalar(&tags_total_sql(true))
                 .bind(&tag)
                 .bind(&pattern)
                 .fetch_one(&state.db)
                 .await?
         }
-        None => {
-            sqlx::query_scalar(&tags_total_sql(false))
-                .fetch_one(&state.db)
-                .await?
-        }
     };
 
-    Ok(Json(Page {
+    Ok(Page {
         items: rows
             .into_iter()
             .map(|(tag, count)| TagCount { tag, count })
@@ -572,7 +672,7 @@ pub async fn search_tags(
         total,
         page,
         per_page,
-    }))
+    })
 }
 
 #[cfg(test)]

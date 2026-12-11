@@ -3,7 +3,7 @@
 Status: **specced**. Size: **M** (two S items folded into one round). Areas: backend, frontend, desktop (verification only). Engine: none.
 
 Size breakdown:
-- **backend:** migration `0030_f036.sql` (`posts.pinned_at` with a unique partial index per author, and a covering `collection_games(game_id, collection_id)` index that replaces the F008 one). One public list, `GET /api/tags/{tag}/collections`, in `routes/tags.rs`. Two pin endpoints, `PUT`/`DELETE /api/posts/{id}/pin`, in `routes/posts.rs`. `Post.pinned` and `UserProfileResponse.pinnedPost`. A plan test with statistics present, and an ignored cost test.
+- **backend:** migration `0031_f036.sql` (`posts.pinned_at` with a unique partial index per author, and a covering `collection_games(game_id, collection_id)` index that replaces the F008 one). One public list, `GET /api/tags/{tag}/collections`, in `routes/tags.rs`. Two pin endpoints, `PUT`/`DELETE /api/posts/{id}/pin`, in `routes/posts.rs`. `Post.pinned` and `UserProfileResponse.pinnedPost`. A plan test with statistics present, and an ignored cost test.
 - **frontend:** a new **tag page** at `/tags/{tag}` (header with breadcrumbs, count and Copy link, sort toggles, the game grid, a **Collections with #tag games** section), tag links moved from `/browse?tag=` to the tag page in four places, **Pin to profile** / **Unpin** on your own posts in your profile's Posts section, a **Pinned** card first in the Posts section and the Overview shelf, and one Help entry.
 - **desktop:** one verification test. No source changes.
 
@@ -13,7 +13,7 @@ Depends on: F003/F032 (`GET /api/games?tag=&sort=`, `BROWSE_SORTS`), F008 (`COLL
 
 **Folded in: F045 (Pin a post).** F036 adds a page and F045 adds a profile control. Each needs one small schema change and at most two endpoints, and they share one migration. Together they fill one backend round (a migration, three endpoints, two response fields) and one frontend round (a page, a section, card and list props).
 
-**Migration: `0030_f036.sql`.** The next free number becomes `0031`.
+**Migration: `0031_f036.sql`.** The next free number becomes `0032` (renumbered: review 14 took `0030_review14.sql`).
 
 ## 0. Decisions on ambiguities (read first)
 Tests assert the texts, orders, ids and attributes below verbatim. `→` is U+2192, `›` is U+203A, `🏷` is U+1F3F7 and `📌` is U+1F4CC. "Narrow" means `HEADER_COLLAPSE_QUERY` = `(max-width: 860px)` matches; where `window.matchMedia` is missing (jsdom) the layout is wide.
@@ -195,13 +195,13 @@ Goal: tags become browsable places with clean, shareable URLs, and authors choos
 
 ## 3. Contract changes (summary; normative text lives in docs/)
 - **API.md § F036 additions:** `Post.pinned`, `UserProfileResponse.pinnedPost`; endpoints `PUT`/`DELETE /api/posts/{id}/pin` and `GET /api/tags/{tag}/collections`; the changed `GET /api/users/{username}`; web route `/tags/{tag}`; rate limits; privacy.
-- **ARCHITECTURE.md § F036 additions:** migration `0030_f036.sql` verbatim, the pin transaction, the tag collections SQL with its join forms, the plan and cost tests, the UI modules and ownership.
+- **ARCHITECTURE.md § F036 additions:** migration `0031_f036.sql` verbatim, the pin transaction, the tag collections SQL with its join forms, the plan and cost tests, the UI modules and ownership.
 - **GAME_FORMAT.md § F036 additions:** none.
 
 ## 4. Per-area tasks
 
 ### backend-dev (`backend/**`)
-1. **Migration `migrations/0030_f036.sql`**, verbatim from ARCHITECTURE § F036 additions. No other schema change.
+1. **Migration `migrations/0031_f036.sql`**, verbatim from ARCHITECTURE § F036 additions. No other schema change.
 2. **`src/routes/posts.rs`:**
    - `POST_SELECT` gains `p.pinned_at` (after `p.locked_at`). `Post` gains `pub pinned: bool` (`/// F045: …`), set in `posts_for` from `pinned_at.is_some()`.
    - `pub fn pinned_post_sql() -> String` and `pub const UNPIN_OTHERS_SQL`, `PIN_SQL`, `UNPIN_SQL` per ARCHITECTURE.
@@ -223,7 +223,7 @@ Goal: tags become browsable places with clean, shareable URLs, and authors choos
 7. **Tests `tests/f036.rs`** (§ 6). Use the plan helpers in `tests/common/mod.rs`.
 8. **README** (`backend/README.md`): add the three endpoints to the endpoint list, and note that `GET /api/users/{u}` has `pinnedPost`.
 
-**Acceptance:** from `backend/`: `CARGO_INCREMENTAL=0 cargo test -j 2` (all suites), `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`. One migration (`0030`), no new crates, no new rate-limit bucket. Report the `f036_cost` timings (release) in the hand-off.
+**Acceptance:** from `backend/`: `CARGO_INCREMENTAL=0 cargo test -j 2` (all suites), `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`. One migration (`0031`), no new crates, no new rate-limit bucket. Report the `f036_cost` timings (release) in the hand-off.
 
 ### frontend-dev (`packages/ui/**`, `apps/web/**`)
 1. **`src/api/types.ts`:** `Post.pinned?: boolean` (`/** F045. Older servers omit it. */`); `UserProfileResponse.pinnedPost?: Post | null`.

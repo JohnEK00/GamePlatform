@@ -253,8 +253,8 @@ pub async fn snapshot(state: &AppState) -> AppResult<Arc<CreatorsSnapshot>> {
 }
 
 /// Background refresh of the discover snapshots every `CREATORS_TTL_SECS`: the creators
-/// snapshot (then the spotlight memo for the current UTC day) and the review 13 M1 explore
-/// collections snapshot. Retries after `min(TTL, FAILURE_BACKOFF)` when either fails; `None`
+/// snapshot (then the spotlight memo for the current UTC day), the review 13 M1 explore
+/// collections snapshot and the review 14 M1 tags snapshot. Retries after `min(TTL, FAILURE_BACKOFF)` when either fails; `None`
 /// when the TTL is 0. Startup already built both in `AppState::new`.
 pub fn spawn_refresh(state: &AppState) -> Option<tokio::task::JoinHandle<()>> {
     let ttl = state.config.creators_ttl;
@@ -262,6 +262,7 @@ pub fn spawn_refresh(state: &AppState) -> Option<tokio::task::JoinHandle<()>> {
         let db = state.db.clone();
         let creators = state.creators.clone();
         let explore = state.explore.clone();
+        let tags = state.tags.clone();
         tokio::spawn(async move {
             let mut wait = ttl;
             loop {
@@ -272,6 +273,7 @@ pub fn spawn_refresh(state: &AppState) -> Option<tokio::task::JoinHandle<()>> {
                     creators.spotlight_pick(&snap, day);
                 }
                 let ok = explore.refresh_now(&db).await && ok;
+                let ok = tags.refresh_now(&db).await && ok;
                 wait = next_wait(ok, ttl);
             }
         })

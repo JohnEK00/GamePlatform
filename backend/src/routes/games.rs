@@ -22,7 +22,7 @@ use crate::models::{
 use crate::ratelimit::{ClientIp, Limit, key_for};
 use crate::routes::GAME_VERSION_HEADER;
 use crate::routes::history;
-use crate::routes::search::{like_contains, like_escape, like_prefix};
+use crate::routes::search::{self, like_contains, like_escape, like_prefix};
 use crate::storage::validate_image;
 use crate::trending;
 use crate::versions;
@@ -602,14 +602,67 @@ pub fn list_order_with_binds(query: &ListQuery) -> AppResult<(&'static str, Vec<
     }
 }
 
+/// `GET /api/games`. Review 14 H1: with a non-empty `q` this is a search, so it takes a
+/// `Limit::Search` token (the bucket shared with `/api/search*`) before anything else and
+/// runs its statements under a search permit ([`search::gated`]: 503 when busy).
 pub async fn list_games(
     State(state): State<AppState>,
     viewer: MaybeAuthUser,
+    ip: ClientIp,
     ApiQuery(query): ApiQuery<ListQuery>,
 ) -> AppResult<Json<Page<GameSummary>>> {
+    let searching = query
+        .q
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|q| !q.is_empty());
+    let limit_key = if searching {
+        let key = key_for(viewer.id(), &ip);
+        state.limiter.check(Limit::Search, &key)?;
+        Some(key)
+    } else {
+        None
+    };
     let (page, per_page) = parse_paging(query.page.as_deref(), query.per_page.as_deref(), 24)?;
     let (where_sql, binds) = list_filter(&query, viewer.id())?;
     let (order, order_binds) = list_order_with_binds(&query)?;
+    let work = list_page(
+        state.clone(),
+        ListPlan {
+            page,
+            per_page,
+            where_sql,
+            binds,
+            order,
+            order_binds,
+        },
+    );
+    let page = match limit_key {
+        Some(key) => search::gated(&state, &key, work).await?,
+        None => work.await?,
+    };
+    Ok(Json(page))
+}
+
+/// The validated statements of one `GET /api/games` page.
+struct ListPlan {
+    page: i64,
+    per_page: i64,
+    where_sql: String,
+    binds: Vec<String>,
+    order: &'static str,
+    order_binds: Vec<String>,
+}
+
+async fn list_page(state: AppState, plan: ListPlan) -> AppResult<Page<GameSummary>> {
+    let ListPlan {
+        page,
+        per_page,
+        where_sql,
+        binds,
+        order,
+        order_binds,
+    } = plan;
     if order == TRENDING_ORDER {
         trending::ensure_fresh(&state).await;
     }
@@ -641,12 +694,12 @@ pub async fn list_games(
         cq.fetch_one(&state.db).await?
     };
 
-    Ok(Json(Page {
+    Ok(Page {
         items,
         total,
         page,
         per_page,
-    }))
+    })
 }
 
 pub async fn get_game(

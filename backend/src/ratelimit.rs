@@ -1,12 +1,12 @@
 //! In-memory token-bucket rate limiting (docs/API.md "Rate limits").
 //!
 //! Buckets are keyed by `(limit, key)` where `key` is the user id for authenticated requests
-//! and the client IP otherwise. The client IP comes from the socket address
+//! and the client IP otherwise (an IPv6 client by its /64, see [`ip_bucket`]). The client IP comes from the socket address
 //! (`ConnectInfo<SocketAddr>`), or from `X-Forwarded-For` / `X-Real-IP` only when
 //! `TRUST_PROXY` (a trusted-hop count) is set; see [`client_ip`].
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -364,11 +364,31 @@ impl FromRequestParts<AppState> for ClientIp {
     }
 }
 
-/// Key for a limit: `user:{id}` when authenticated, else `ip:{addr}`.
+/// The per-IP bucket of a client address (review 14 H1). An IPv6 client is keyed by its /64
+/// (`2001:db8:1:2::/64`): one subscriber normally holds a whole /64, so keying the full address
+/// would give a single client 2^64 buckets. An IPv4-mapped IPv6 address (`::ffff:a.b.c.d`, as a
+/// dual-stack socket reports IPv4 peers) is keyed as its IPv4 address. IPv4 addresses and
+/// anything that does not parse as an IP (`unknown`, an odd proxy header) are kept as they are.
+pub fn ip_bucket(ip: &str) -> String {
+    match ip.parse::<IpAddr>() {
+        Ok(IpAddr::V6(v6)) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => {
+                let prefix = u128::from(v6) & !((1u128 << 64) - 1);
+                format!("{}/64", Ipv6Addr::from(prefix))
+            }
+        },
+        Ok(IpAddr::V4(v4)) => v4.to_string(),
+        Err(_) => ip.to_string(),
+    }
+}
+
+/// Key for a limit: `user:{id}` when authenticated, else `ip:{bucket}` ([`ip_bucket`]: the
+/// IPv4 address, or the IPv6 /64).
 pub fn key_for(user_id: Option<&str>, ip: &ClientIp) -> String {
     match user_id {
         Some(id) => format!("user:{id}"),
-        None => format!("ip:{}", ip.0),
+        None => format!("ip:{}", ip_bucket(&ip.0)),
     }
 }
 
@@ -436,6 +456,59 @@ mod tests {
             client_ip(&parts(&[("x-forwarded-for", "1.1.1.1, ")]), 1),
             "192.0.2.1"
         );
+    }
+
+    #[test]
+    fn ipv6_clients_are_keyed_by_64() {
+        let key = |ip: &str| key_for(None, &ClientIp(ip.to_string()));
+        // IPv4 unchanged.
+        assert_eq!(key("192.0.2.1"), "ip:192.0.2.1");
+        assert_ne!(key("192.0.2.1"), key("192.0.2.2"));
+        // One /64, whatever the interface id, and however the address is written.
+        assert_eq!(key("2001:db8:1:2::1"), "ip:2001:db8:1:2::/64");
+        assert_eq!(
+            key("2001:db8:1:2:ffff:ffff:ffff:ffff"),
+            "ip:2001:db8:1:2::/64"
+        );
+        assert_eq!(
+            key("2001:0DB8:0001:0002:0:0:0:abcd"),
+            "ip:2001:db8:1:2::/64"
+        );
+        // A neighbouring /64 is another client.
+        assert_eq!(key("2001:db8:1:3::1"), "ip:2001:db8:1:3::/64");
+        assert_eq!(key("::1"), "ip:::/64");
+        assert_eq!(key("fe80::1:2:3:4"), "ip:fe80::/64");
+        // IPv4-mapped IPv6 (dual-stack sockets) is the IPv4 client, not one shared /64.
+        assert_eq!(key("::ffff:192.0.2.1"), "ip:192.0.2.1");
+        assert_ne!(key("::ffff:192.0.2.1"), key("::ffff:198.51.100.7"));
+        // Not an IP: kept as is.
+        assert_eq!(key("unknown"), "ip:unknown");
+        assert_eq!(key("[2001:db8::1]:443"), "ip:[2001:db8::1]:443");
+        // Users are keyed by id.
+        assert_eq!(
+            key_for(Some("u1"), &ClientIp("2001:db8::1".into())),
+            "user:u1"
+        );
+    }
+
+    #[test]
+    fn ipv6_64_shares_one_bucket() {
+        let rl = RateLimiter::new(true);
+        let t0 = Instant::now();
+        for i in 0..10 {
+            let ip = ClientIp(format!("2001:db8:aa:bb::{i:x}"));
+            rl.check_at(Limit::Auth, &key_for(None, &ip), t0).unwrap();
+        }
+        let other_host = ClientIp("2001:db8:aa:bb:dead:beef:0:1".into());
+        assert!(
+            rl.check_at(Limit::Auth, &key_for(None, &other_host), t0)
+                .is_err()
+        );
+        let other_net = ClientIp("2001:db8:aa:bc::1".into());
+        rl.check_at(Limit::Auth, &key_for(None, &other_net), t0)
+            .unwrap();
+        let v4 = ClientIp("203.0.113.9".into());
+        rl.check_at(Limit::Auth, &key_for(None, &v4), t0).unwrap();
     }
 
     #[test]

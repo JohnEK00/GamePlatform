@@ -2375,9 +2375,9 @@ Continue playing and play history, with F044 posts on game and collection pages 
   - desktop-dev: `src-tauri/src/menu.rs`, `src/nativeMenu.ts`, `src/__tests__/nativeMenu.test.ts`, `src/__tests__/f043.desktop.test.tsx` (new), `apps/desktop/README.md`.
 
 ## F036 additions
-Tag pages, with F045 pinned posts folded in (spec: `docs/features/F036-tag-pages-and-pinned-posts.md`; contract: API § F036). There is one migration, `0030_f036.sql`, after which the next free number becomes `0031`. No new rate-limit bucket, no new dependencies, no engine changes and no Tauri capability changes.
+Tag pages, with F045 pinned posts folded in (spec: `docs/features/F036-tag-pages-and-pinned-posts.md`; contract: API § F036). There is one migration, `0031_f036.sql`, after which the next free number becomes `0032`. No new rate-limit bucket, no new dependencies, no engine changes and no Tauri capability changes.
 
-- **Migration `0030_f036.sql`** (verbatim):
+- **Migration `0031_f036.sql`** (verbatim):
   ```sql
   -- F036 (+ F045): tag pages and pinned posts (docs/ARCHITECTURE.md § F036 additions).
 
@@ -2460,6 +2460,31 @@ Tag pages, with F045 pinned posts folded in (spec: `docs/features/F036-tag-pages
   - `pages/HelpPage.tsx`: two entries.
 - **Desktop.** No source changes. The hash route is `#/tags/{tag}`, and share links use the configured server (`appShareUrl`).
 - **Ownership:**
-  - backend-dev: `migrations/0030_f036.sql` (new), `routes/posts.rs`, `routes/users.rs`, `routes/tags.rs`, `routes/mod.rs`, `tests/f036.rs` (new), `tests/f008.rs` (index name), `backend/README.md`.
+  - backend-dev: `migrations/0031_f036.sql` (new), `routes/posts.rs`, `routes/users.rs`, `routes/tags.rs`, `routes/mod.rs`, `tests/f036.rs` (new), `tests/f008.rs` (index name), `backend/README.md`.
   - frontend-dev: `api/types.ts`, `api/client.ts`, `tags.ts` (new), `pages/TagPage.tsx` (new), `components/TagCollections.tsx` (new), `components/PostCard.tsx`, `components/ProfilePosts.tsx`, `pages/ProfileSections.tsx`, `pages/GamePage.tsx`, `pages/SearchPage.tsx`, `components/HomeSections.tsx`, `pages/HelpPage.tsx`, `WebGameApp.tsx`, `index.ts`, `styles.css`, `packages/ui/README.md` and tests.
   - desktop-dev: `src/__tests__/f036.desktop.test.tsx` (new).
+
+### Review-fix additions (REVIEW-2026-12-11-14), correcting the F033 cost notes above (L3)
+- **Search gate.** `AppState::search_slots` is a `Semaphore` sized by `SEARCH_CONCURRENCY`: default 2, allowed range 1–7, against `db::POOL_SIZE = 8`.
+  - `routes::search::gated` uses `try_acquire_owned`.
+  - The search work runs in a spawned task that holds the permit until its statements finish, so a client disconnecting can't get past the cap.
+  - Search load is bounded by this gate together with `Limit::Search`, which now also covers `GET /api/games?q=`. It is not bounded by `Limit::Search` alone, as the F033 notes said.
+- **Collections counter.** Migration `0030_review14.sql` adds `collections.published_games`. It is backfilled, and four triggers keep it current:
+  - insert and delete on `collection_games`;
+  - `games` UPDATE OF `published`;
+  - a `BEFORE DELETE ON games` trigger, so deleting a game doesn't count it twice through the cascade.
+
+  Collections search now filters `+c.visibility = 'public' AND c.published_games > 0` and is planned as a single scan with no correlated EXISTS.
+- **Tags snapshot.** `TagsSnapshot` (`src/tags_snapshot.rs`) holds every `(tag, count)` for published games, sorted `count DESC, tag ASC`, with a `tag ASC` index. It is refreshed alongside the creators snapshot.
+- **IPv6.** `ratelimit::ip_bucket` keys IPv6 addresses by /64.
+- **Cost, corrected.** Release build, `search_cost`, with 5,000 users, 30,000 games and 40,000 collections:
+
+  | Request | Before | After |
+  |---|---|---|
+  | Broad collections search | 849 ms | 42 ms |
+  | `/api/tags` | 28 ms | 0.05 ms |
+  | Tags index | about 80 ms | 0.06 ms |
+  | `GET /api/search`, no match | about 216 ms | about 191 ms |
+
+  The no-match `GET /api/search` is still dominated by the games count of about 330 ms, which the gate bounds. `search_cost` now asserts a 1 s release budget for every request.
+- **Next step.** The bundled SQLite (3.46) has `SQLITE_ENABLE_FTS5` and supports the trigram tokenizer, so FTS5 trigram tables on games and collections can remove the remaining full scans. Roadmap F049.

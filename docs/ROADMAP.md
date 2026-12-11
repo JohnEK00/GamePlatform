@@ -138,6 +138,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F045 | Pin a post to your profile (folded into F036) | S | specced (folded into F036) |
 | F041 | Link previews: Open Graph and Twitter cards for shared links | S | proposed |
 | F048 | Route-change focus and page announcements | S | proposed |
+| F049 | Full-text search: FTS5 trigram indexes for games and collections (removes the remaining full scans in search; review 14) | S | proposed |
 | F038 | Images in posts | S | proposed |
 | F042 | Block users | M | proposed |
 | F047 | Curated home picks: admin-chosen Featured games on the home page | S | proposed |

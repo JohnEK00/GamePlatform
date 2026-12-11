@@ -45,6 +45,27 @@ pub struct Config {
     /// F007: `pollAfterSecs` of `GET /api/notifications/unread-count`
     /// (`NOTIFICATION_POLL_SECS`, default 60, 15-600).
     pub notification_poll_secs: u64,
+    /// Review 14 H1: search statements running at once (`SEARCH_CONCURRENCY`, default 2,
+    /// 1 to `db::POOL_SIZE - 1`), so search never holds every pool connection.
+    pub search_concurrency: usize,
+}
+
+pub const DEFAULT_SEARCH_CONCURRENCY: usize = 2;
+
+/// `SEARCH_CONCURRENCY`: unset → 2, otherwise an integer from 1 to `POOL_SIZE - 1` (it must
+/// stay below the pool size, so ordinary pages always keep connections).
+pub fn parse_search_concurrency(value: Option<&str>) -> Result<usize, String> {
+    let max = crate::db::POOL_SIZE as usize - 1;
+    match value.map(str::trim).filter(|v| !v.is_empty()) {
+        None => Ok(DEFAULT_SEARCH_CONCURRENCY),
+        Some(v) => v
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=max).contains(n))
+            .ok_or_else(|| {
+                format!("SEARCH_CONCURRENCY must be an integer from 1 to {max}, got {v:?}")
+            }),
+    }
 }
 
 pub const DEFAULT_TRENDING_TTL_SECS: u64 = 600;
@@ -255,6 +276,9 @@ impl Config {
             notification_poll_secs: parse_notification_poll_secs(
                 env_nonempty("NOTIFICATION_POLL_SECS").as_deref(),
             )?,
+            search_concurrency: parse_search_concurrency(
+                env_nonempty("SEARCH_CONCURRENCY").as_deref(),
+            )?,
         })
     }
 
@@ -284,6 +308,7 @@ impl Config {
             // of the periodic behaviour set a TTL and call `state.creators.refresh_now`.
             creators_ttl: std::time::Duration::ZERO,
             notification_poll_secs: DEFAULT_NOTIFICATION_POLL_SECS,
+            search_concurrency: DEFAULT_SEARCH_CONCURRENCY,
         }
     }
 }
@@ -292,8 +317,20 @@ impl Config {
 mod tests {
     use super::{
         Config, parse_creators_ttl, parse_notification_poll_secs, parse_public_origin,
-        parse_trending_ttl, parse_trust_proxy, random_secret,
+        parse_search_concurrency, parse_trending_ttl, parse_trust_proxy, random_secret,
     };
+
+    #[test]
+    fn search_concurrency_values() {
+        assert_eq!(parse_search_concurrency(None), Ok(2));
+        assert_eq!(parse_search_concurrency(Some(" 1 ")), Ok(1));
+        assert_eq!(parse_search_concurrency(Some("7")), Ok(7));
+        for bad in ["0", "8", "100", "-1", "1.5", "two"] {
+            let e = parse_search_concurrency(Some(bad)).expect_err(bad);
+            assert!(e.contains("SEARCH_CONCURRENCY"), "{e}");
+            assert!(e.contains("1 to 7"), "{e}");
+        }
+    }
 
     #[test]
     fn creators_ttl_values() {

@@ -1,8 +1,9 @@
 //! Shared machinery for the periodic in-memory snapshots behind the discover endpoints:
 //! - review 12 M1: [`crate::creators_snapshot`] (`GET /api/creators`, `/api/creators/spotlight`);
-//! - review 13 M1: [`crate::collections_snapshot`] (`GET /api/collections`).
+//! - review 13 M1: [`crate::collections_snapshot`] (`GET /api/collections`);
+//! - review 14 M1: [`crate::tags_snapshot`] (`GET /api/tags`, the unfiltered tags index).
 //!
-//! Both refresh every `CREATORS_TTL_SECS` (the same pattern as F003 [`crate::trending`]):
+//! All refresh every `CREATORS_TTL_SECS` (the same pattern as F003 [`crate::trending`]):
 //! - TTL > 0: built once at startup ([`crate::AppState::new`]), then by one background task
 //!   every TTL ([`crate::creators_snapshot::spawn_refresh`]). Requests only clone the `Arc`.
 //! - TTL = 0: no background task; every read rebuilds inline first (tests, development).

@@ -6,6 +6,10 @@ use std::time::Duration;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 
+/// Connections in a file database's pool (an in-memory database uses one). Review 14 H1:
+/// `SEARCH_CONCURRENCY` must stay below it.
+pub const POOL_SIZE: u32 = 8;
+
 pub async fn connect(database_url: &str) -> anyhow::Result<SqlitePool> {
     let in_memory = database_url.contains(":memory:");
     let mut opts = SqliteConnectOptions::from_str(database_url)?
@@ -22,7 +26,7 @@ pub async fn connect(database_url: &str) -> anyhow::Result<SqlitePool> {
             std::fs::create_dir_all(parent)?;
         }
     }
-    let max = if in_memory { 1 } else { 8 };
+    let max = if in_memory { 1 } else { POOL_SIZE };
     let pool = SqlitePoolOptions::new()
         .max_connections(max)
         .connect_with(opts)

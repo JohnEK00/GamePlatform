@@ -2474,7 +2474,7 @@ type PlayHistoryItem = {
 - The game and collection post lists expose only posts that are already public (F030), and never reveal a draft game or a private collection to others (404).
 
 ## F036 additions
-Tag pages, with F045 pinned posts folded in (spec: `docs/features/F036-tag-pages-and-pinned-posts.md`; § 0 there settles every ambiguity). All earlier rules apply, including F003 (tags), F008 (collection visibility), F017 (the pin pattern), F030 and F031. This round adds three endpoints, changes one endpoint and adds one migration (`0030_f036.sql`). There is no new rate-limit bucket.
+Tag pages, with F045 pinned posts folded in (spec: `docs/features/F036-tag-pages-and-pinned-posts.md`; § 0 there settles every ambiguity). All earlier rules apply, including F003 (tags), F008 (collection visibility), F017 (the pin pattern), F030 and F031. This round adds three endpoints, changes one endpoint and adds one migration (`0031_f036.sql`). There is no new rate-limit bucket.
 
 ### Types
 ```ts
@@ -2547,3 +2547,21 @@ Pins write no notifications and no feed events. Deleting a post (by its author, 
 ### Privacy
 - A pinned post is a public post; pinning reveals nothing new. Only the author can pin or unpin.
 - The tag collections list exposes only public collections with published games, and never reveals private collections, unpublished games, or tags used only on unpublished games.
+
+## Review-fix additions (REVIEW-2026-12-11-14)
+- **Search is gated (H1).** These endpoints share a concurrency gate of `SEARCH_CONCURRENCY` permits (default 2, out of 8 database connections):
+  - `GET /api/search`
+  - `/api/search/people`
+  - `/api/search/collections`
+  - `/api/search/tags` with a `q`
+  - `GET /api/games` with a non-empty `q`
+
+  When no permit is free, they return 503 `unavailable` with `Retry-After: 1` and `Search is busy; try again in a moment`. Checks run in this order: rate limit, then validation, then the permit. A 503 refunds the rate-limit token.
+- **`GET /api/games` with a non-empty `q`** now uses the shared `Limit::Search` bucket (120 per minute). Its 429 comes before validation. Without `q`, the endpoint is unlimited as before.
+- **IPv6 rate-limit keys.** Per-IP rate limits key IPv6 clients by their /64. IPv4-mapped IPv6 addresses count as plain IPv4.
+- **Tags snapshot (M1).** These are served from a snapshot that is up to `CREATORS_TTL_SECS` (default 60 s) stale:
+  - `GET /api/tags`
+  - the unfiltered tags index (`/api/search/tags` with no `q`)
+  - the bare-`#` tags count of `GET /api/search`
+
+  They can return the snapshot 503 if the snapshot was never built. Filtered tag search reads live data.

@@ -12,8 +12,8 @@ use serde_json::Value;
 use webgame_server::routes::collections::USER_COLLECTIONS_FILTER;
 use webgame_server::routes::search::{
     PERSON_GAMES_SQL, TagSort, collections_capped_sql, collections_page_sql, collections_total_sql,
-    games_capped_sql, people_capped_sql, people_page_sql, people_total_sql, tags_capped_sql,
-    tags_page_sql, tags_total_sql,
+    games_capped_sql, people_capped_sql, people_page_sql, people_total_sql, tags_all_sql,
+    tags_capped_sql, tags_page_sql, tags_total_sql,
 };
 
 // ---------------------------------------------------------------------------
@@ -464,9 +464,12 @@ async fn search_rate_limit_is_shared_by_the_four_endpoints() {
     // The limit is checked before `q`.
     let r = t.get("/api/search?q=", None).await;
     assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
-    // `GET /api/games` and `GET /api/tags` are not limited.
+    // Review 14 H1: `GET /api/games?q=` shares the bucket; `GET /api/games` without `q` and
+    // `GET /api/tags` are not limited.
+    let r = t.get("/api/games?q=a&sort=relevance", None).await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
     for _ in 0..5 {
-        get_ok(&t, "/api/games?q=a&sort=relevance", None).await;
+        get_ok(&t, "/api/games?sort=relevance", None).await;
         get_ok(&t, "/api/tags", None).await;
     }
     // 120/min refills one token every 0.5 s.
@@ -1099,6 +1102,19 @@ fn assert_items_by_collection(plan: &[String], label: &str) {
     );
 }
 
+/// Review 14 H1: the collections search reads `collections.published_games` and no
+/// `collection_games` / `games` row (no correlated subquery).
+fn assert_collections_only(plan: &[String], label: &str) {
+    assert!(has(plan, |d| d == "SCAN c"), "{label}: {plan:?}");
+    assert!(
+        !has(plan, |d| d.contains("SUBQUERY 1")
+            || d.contains(" cg ")
+            || d.starts_with("SEARCH g")
+            || d.starts_with("SCAN g")),
+        "{label}: {plan:?}"
+    );
+}
+
 /// The tags statements read `game_tags` once through a covering index and the published ids
 /// once (`idx_games_pub_new`, covering) as an `IN` list; no per-row `games` seek, no table scan.
 fn assert_tags_plan(plan: &[String], label: &str) {
@@ -1199,9 +1215,11 @@ async fn search_query_plans_with_statistics() {
             "{plan:?}"
         );
         assert!(!has(&plan, |d| d.starts_with("SCAN u")), "{plan:?}");
-        assert_items_by_collection(&plan, "collections page");
+        assert_collections_only(&plan, "collections page");
         let plan = plan_of(conn, &collections_total_sql(), &cols[..3]).await;
-        assert_items_by_collection(&plan, "collections total");
+        assert_eq!(plan, ["SCAN c"], "collections total");
+        let plan = plan_of(conn, &collections_capped_sql(), &cols[..3]).await;
+        assert_collections_only(&plan, "collections count");
 
         // Tags, filtered and the index.
         for sort in [TagSort::Count, TagSort::Name] {
@@ -1261,12 +1279,30 @@ async fn time_get(router: &axum::Router, uri: &str, runs: u32) -> (Duration, Val
     (start.elapsed() / runs, last)
 }
 
+/// Review 14 H1: the `search_cost` budget for one request or one statement (mean of the runs).
+/// Release is the number that matters; a debug build gets more room.
+const COST_BUDGET: Duration = if cfg!(debug_assertions) {
+    Duration::from_secs(3)
+} else {
+    Duration::from_secs(1)
+};
+
+/// Records `label` when `took` is over [`COST_BUDGET`].
+fn over_budget(over: &mut Vec<String>, label: &str, took: Duration) {
+    if took > COST_BUDGET {
+        over.push(format!("{label}: {took:?}"));
+    }
+}
+
 /// Search cost at a realistic scale (5,000 users, 30,000 games with 90,000 tags, 40,000
-/// collections), with statistics present. Run on demand:
-/// `cargo test --test f033 -- --ignored --nocapture search_cost`.
+/// collections), with statistics present. Prints every timing, then fails if any search
+/// request or shipped statement averages over [`COST_BUDGET`] (1 s in release; the
+/// plain-`JOIN` comparison statements are exempt). Run on demand:
+/// `cargo test --release --test f033 -- --ignored --nocapture search_cost`.
 #[tokio::test]
 #[ignore]
 async fn search_cost() {
+    let mut over: Vec<String> = Vec::new();
     let t = setup().await;
     let db = &t.state.db;
     // Opened (schema loaded) before the data and `ANALYZE`, like a long-lived pool connection.
@@ -1284,10 +1320,12 @@ async fn search_cost() {
         .await
         .unwrap();
     println!("SQLITE_ENABLE_STAT4: {stat4}");
-    // A server start after the statistics exist (every pool connection loads them).
-    let state = webgame_server::AppState::new((*t.state.config).clone())
-        .await
-        .unwrap();
+    // A server start after the statistics exist (every pool connection loads them), with a
+    // production snapshot TTL (review 14 M1: the tags snapshot is built at startup, not per
+    // read as with the tests' TTL 0).
+    let mut config = (*t.state.config).clone();
+    config.creators_ttl = Duration::from_secs(3600);
+    let state = webgame_server::AppState::new(config).await.unwrap();
     let router = webgame_server::app(state.clone());
 
     let runs = 10;
@@ -1302,7 +1340,9 @@ async fn search_cost() {
         "/api/search/collections?q=collection",
         "/api/search/collections?q=Collection%20123",
         "/api/search/collections?q=zzzz",
+        "/api/tags",
         "/api/search/tags",
+        "/api/search/tags?page=2",
         "/api/search/tags?sort=name&page=3",
         "/api/search/tags?q=tag1",
         "/api/search/tags?q=zzzz",
@@ -1318,6 +1358,7 @@ async fn search_cost() {
             ))
         });
         println!("{uri}: {mean:?} per request (total {total})");
+        over_budget(&mut over, uri, mean);
     }
 
     // The statements one by one (connection opened after ANALYZE), with their plans.
@@ -1368,6 +1409,7 @@ async fn search_cost() {
             [&tag[..], &[B::I(100), B::I(0)]].concat(),
         ),
         ("tags index total", tags_total_sql(false), vec![]),
+        ("tags snapshot load", tags_all_sql(), vec![]),
         (
             "tags index page",
             tags_page_sql(false, TagSort::Count),
@@ -1380,6 +1422,7 @@ async fn search_cost() {
         }
         let (mean, rows) = time_sql(&mut conn, sql, binds, runs).await;
         println!("{label}: {mean:?} ({rows} rows)");
+        over_budget(&mut over, label, mean);
     }
 
     // The same collections statements on the restarted server's pool connections.
@@ -1397,6 +1440,7 @@ async fn search_cost() {
             }
             let (mean, rows) = time_sql(c, sql, binds, runs).await;
             println!("pool conn {i}: {label}: {mean:?} ({rows} rows)");
+            over_budget(&mut over, &format!("pool conn {i}: {label}"), mean);
         }
     }
     drop(pooled);
@@ -1482,7 +1526,19 @@ async fn search_cost() {
                 println!(
                     "{label}, {who}, opened {when} ANALYZE: count {ct:?}, page {pt:?} ({n} rows)"
                 );
+                if label == "USER_COLLECTIONS_FILTER" {
+                    let l = format!("{label}, {who}, opened {when} ANALYZE");
+                    over_budget(&mut over, &format!("{l}: count"), ct);
+                    over_budget(&mut over, &format!("{l}: page"), pt);
+                }
             }
         }
     }
+
+    println!("budget: {COST_BUDGET:?} per request or statement");
+    assert!(
+        over.is_empty(),
+        "over the {COST_BUDGET:?} budget:\n{}",
+        over.join("\n")
+    );
 }
