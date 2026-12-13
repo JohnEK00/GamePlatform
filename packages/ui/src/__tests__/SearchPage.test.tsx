@@ -141,7 +141,7 @@ describe("SearchPage (F033): start state", () => {
     const chips = Array.from(pop.querySelectorAll<HTMLAnchorElement>("a.pf-chip"));
     expect(chips).toHaveLength(12);
     expect(chips[0].textContent).toBe("#tag0");
-    expect(chips[0].getAttribute("href")).toBe("/browse?tag=tag0");
+    expect(chips[0].getAttribute("href")).toBe("/tags/tag0");
     expect(within(pop).getByRole("link", { name: `All tags ${ARROW}` }).getAttribute("href")).toBe("/search?type=tags");
 
     expect(s.counts).not.toHaveBeenCalled();
@@ -403,7 +403,7 @@ describe("SearchPage (F033): tags", () => {
     expect(within(group).getByRole("button", { name: `A${NDASH}Z` }).getAttribute("aria-pressed")).toBe("false");
     const tile = screen.getByRole("link", { name: "#puzzle 12 games" });
     expect(tile.className).toBe("pf-tag-tile");
-    expect(tile.getAttribute("href")).toBe("/browse?tag=puzzle");
+    expect(tile.getAttribute("href")).toBe("/tags/puzzle");
     expect(tile.querySelector(".pf-tag-tile__name")!.textContent).toBe("#puzzle");
     expect(tile.querySelector(".pf-tag-tile__count")!.className).toBe("pf-tag-tile__count pf-muted pf-small");
     expect(screen.getByRole("link", { name: "#arcade 1 game" })).toBeTruthy();
@@ -456,7 +456,7 @@ describe("SearchPage (F033): empty and edge states", () => {
     await waitFor(() => expect(s.listTags).toHaveBeenCalled());
     const chips = Array.from(document.querySelectorAll<HTMLAnchorElement>(".pf-search__popular a.pf-chip"));
     expect(chips).toHaveLength(8);
-    expect(chips[0].getAttribute("href")).toBe("/browse?tag=tag0");
+    expect(chips[0].getAttribute("href")).toBe("/tags/tag0");
     expect(status().textContent).toBe(`No games match ${LQ}zzz${RQ}`);
     expect(summary()).toBeNull();
     expect(screen.queryByText(/Sort and filter these games/)).toBeNull();

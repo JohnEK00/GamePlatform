@@ -261,13 +261,13 @@ describe("HomePage F032: creator spotlight", () => {
 });
 
 describe("HomePage F032: tags", () => {
-  it("up to 12 chips linking to /browse?tag=, then Browse all games", async () => {
+  it("up to 12 chips linking to the tag pages (F036), then Browse all games", async () => {
     await setup();
     const sec = sectionOf("Browse by tag");
     const chips = Array.from(sec.querySelectorAll<HTMLAnchorElement>("a.pf-chip"));
     expect(chips).toHaveLength(12);
     expect(chips[0].textContent).toBe("#tag0");
-    expect(chips[0].getAttribute("href")).toBe("/browse?tag=tag0");
+    expect(chips[0].getAttribute("href")).toBe("/tags/tag0");
     const all = within(sec).getByRole("link", { name: "Browse all games" });
     expect(all.getAttribute("href")).toBe("/browse");
     expect(all.className).toBe("pf-btn pf-btn--primary");

@@ -1,11 +1,26 @@
-//! GET /api/tags
+//! GET /api/tags, and (F036) GET /api/tags/{tag}/collections.
+
+use std::collections::HashMap;
 
 use axum::Json;
 use axum::extract::State;
+use sqlx::Row;
 
 use crate::AppState;
-use crate::error::AppResult;
-use crate::models::TagCount;
+use crate::auth::MaybeAuthUser;
+use crate::error::{AppError, AppResult};
+use crate::extract::{ApiPath, ApiQuery};
+use crate::models::{CollectionSummary, Page, TagCount};
+use crate::ratelimit::ClientIp;
+use crate::routes::collections::{
+    COLLECTION_SELECT, CollectionRow, collections_from_rows, summaries_for,
+};
+use crate::routes::games::{TAG_LEN_MAX, page_offset, parse_paging};
+use crate::routes::posts::PostsQuery;
+use crate::routes::search;
+
+pub const TAG_COLLECTIONS_PER_PAGE_DEFAULT: i64 = 12;
+pub const TAG_COLLECTIONS_PER_PAGE_MAX: i64 = 48;
 
 /// The 50 most used tags of published games (`count DESC, tag ASC`). Review 14 M1: served from
 /// the tags snapshot ([`crate::tags_snapshot`]), so it is up to `CREATORS_TTL_SECS` stale.
@@ -15,4 +30,132 @@ pub async fn list_tags(State(state): State<AppState>) -> AppResult<Json<Vec<TagC
         .read(&state.db, state.config.creators_ttl)
         .await?;
     Ok(Json(snap.top()))
+}
+
+/// F036: the public collections holding at least one published game with the tag (`?1`),
+/// with how many such games each holds. `CROSS JOIN` fixes the order (the tag's `game_tags`
+/// range, `games` by key, the covering `collection_games` index, then `collections` by key),
+/// both secondary indexes are named, and `+g.published` / `+c.visibility` keep the planner off
+/// `idx_games_pub_*` and `idx_collections_public_updated` (ARCHITECTURE § F036 additions).
+const TAG_COLLECTIONS_FROM: &str = "FROM (SELECT cg.collection_id AS collection_id, \
+       COUNT(*) AS matches \
+       FROM game_tags t INDEXED BY idx_game_tags_tag_game \
+       CROSS JOIN games g ON g.id = t.game_id \
+       CROSS JOIN collection_games cg INDEXED BY idx_collection_games_game_coll \
+         ON cg.game_id = t.game_id \
+       WHERE t.tag = ?1 AND +g.published = 1 \
+       GROUP BY cg.collection_id) m \
+     CROSS JOIN collections c ON c.id = m.collection_id \
+     WHERE +c.visibility = 'public'";
+
+/// F036 page (`?1` normalised tag, `?2` limit, `?3` offset): `(collection_id, matches)` in
+/// list order (matches desc, `updated_at` desc, `id` desc).
+pub fn tag_collections_page_sql() -> String {
+    format!(
+        "SELECT m.collection_id, m.matches {TAG_COLLECTIONS_FROM} \
+         ORDER BY m.matches DESC, c.updated_at DESC, c.id DESC LIMIT ?2 OFFSET ?3"
+    )
+}
+
+/// F036 total (`?1` normalised tag); skipped when page 1 returns fewer than `perPage` rows.
+pub fn tag_collections_total_sql() -> String {
+    format!("SELECT COUNT(*) {TAG_COLLECTIONS_FROM}")
+}
+
+/// F036 the page's rows (`?1` JSON array of collection ids).
+pub fn tag_collections_rows_sql() -> String {
+    format!("{COLLECTION_SELECT} WHERE c.id IN (SELECT value FROM json_each(?1))")
+}
+
+/// `GET /api/tags/{tag}/collections?page=&perPage=` (🔓): public collections featuring the
+/// tag's published games. `gameCount`/`coverUrls` follow the F008 viewer rule.
+///
+/// Check order: `page` → `perPage` (400); a blank or over-long tag is an empty page at once
+/// (no query, no token); then a `Limit::Search` token from the shared bucket (429); then the
+/// statements run under a search permit ([`search::gated`]: 503 when busy, token refunded).
+/// The top tag's list sorts every matching collection, so it is bounded like search (review 14
+/// H1) instead of being able to hold every pool connection.
+pub async fn list_tag_collections(
+    State(state): State<AppState>,
+    viewer: MaybeAuthUser,
+    ip: ClientIp,
+    ApiPath(tag): ApiPath<String>,
+    ApiQuery(query): ApiQuery<PostsQuery>,
+) -> AppResult<Json<Page<CollectionSummary>>> {
+    let (page, per_page) = parse_paging(
+        query.page.as_deref(),
+        query.per_page.as_deref(),
+        TAG_COLLECTIONS_PER_PAGE_DEFAULT,
+    )?;
+    let per_page = per_page.clamp(1, TAG_COLLECTIONS_PER_PAGE_MAX);
+    let tag = tag.trim().to_lowercase();
+    if tag.is_empty() || tag.chars().count() > TAG_LEN_MAX {
+        return Ok(Json(Page {
+            items: Vec::new(),
+            total: 0,
+            page,
+            per_page,
+        }));
+    }
+    let key = search::check_limit(&state, &viewer, &ip)?;
+    let work = tag_collections_page(
+        state.clone(),
+        viewer.id().map(str::to_string),
+        tag,
+        page,
+        per_page,
+    );
+    Ok(Json(search::gated(&state, &key, work).await?))
+}
+
+/// The statements of one tag collections page (run under a search permit).
+async fn tag_collections_page(
+    state: AppState,
+    viewer: Option<String>,
+    tag: String,
+    page: i64,
+    per_page: i64,
+) -> AppResult<Page<CollectionSummary>> {
+    let respond = |total: i64, items: Vec<CollectionSummary>| Page {
+        items,
+        total,
+        page,
+        per_page,
+    };
+    let ids: Vec<String> = sqlx::query(&tag_collections_page_sql())
+        .bind(&tag)
+        .bind(per_page)
+        .bind(page_offset(page, per_page))
+        .fetch_all(&state.db)
+        .await?
+        .iter()
+        .map(|r| r.try_get::<String, _>(0))
+        .collect::<Result<_, _>>()?;
+    let total: i64 = if page == 1 && (ids.len() as i64) < per_page {
+        ids.len() as i64
+    } else {
+        sqlx::query_scalar(&tag_collections_total_sql())
+            .bind(&tag)
+            .fetch_one(&state.db)
+            .await?
+    };
+    if ids.is_empty() {
+        return Ok(respond(total, Vec::new()));
+    }
+
+    let ids_json =
+        serde_json::to_string(&ids).map_err(|e| AppError::Internal(format!("json: {e}")))?;
+    let rows = sqlx::query(&tag_collections_rows_sql())
+        .bind(ids_json)
+        .fetch_all(&state.db)
+        .await?;
+    let mut by_id: HashMap<String, CollectionRow> = collections_from_rows(&rows)?
+        .into_iter()
+        .filter(|c| c.visibility == "public")
+        .map(|c| (c.id.clone(), c))
+        .collect();
+    // Page order; ids that vanished (or went private) between the two statements are skipped.
+    let ordered: Vec<CollectionRow> = ids.iter().filter_map(|id| by_id.remove(id)).collect();
+    let items = summaries_for(&state, &ordered, viewer.as_deref()).await?;
+    Ok(respond(total, items))
 }

@@ -12,6 +12,7 @@ import { FollowProvider } from "./components/Follow";
 import { HomePage } from "./pages/HomePage";
 import { BrowsePage } from "./pages/BrowsePage";
 import { SearchPage } from "./pages/SearchPage";
+import { TagPage } from "./pages/TagPage";
 import { TAGS_INDEX_PATH } from "./search";
 import { GamePage } from "./pages/GamePage";
 import { UploadPage } from "./pages/UploadPage";
@@ -78,6 +79,8 @@ export function WebGameRoutes({ extraRoutes }: { extraRoutes?: ReactNode }) {
         {/* F033: search everything; /tags is the Tags tab of /search (the tags index). */}
         <Route path="search" element={<SearchPage />} />
         <Route path="tags" element={<Navigate replace to={TAGS_INDEX_PATH} />} />
+        {/* F036: one public page per tag. */}
+        <Route path="tags/:tag" element={<TagPage />} />
         <Route path="games/:id" element={<GamePage />} />
         <Route
           path="games/:id/edit"

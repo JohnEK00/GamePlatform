@@ -150,8 +150,12 @@ describe("BrowsePage (F032)", () => {
 
   it("tag chips filter in place; the active-filter chip removes the filter", async () => {
     await setup("/browse?q=dodge");
+    // F036: Browse chips stay in-page filter buttons (not tag page links).
+    expect(screen.queryByRole("link", { name: "#arcade" })).toBeNull();
+    expect(screen.getByRole("button", { name: "#arcade" }).getAttribute("aria-pressed")).toBe("false");
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "#arcade" })));
     expect(loc()).toBe("/browse?q=dodge&tag=arcade");
+    expect(screen.getByRole("button", { name: "#arcade" }).getAttribute("aria-pressed")).toBe("true");
     await act(async () => fireEvent.click(screen.getByRole("button", { name: `${LQ}dodge${RQ} ${String.fromCodePoint(0xd7)}` })));
     expect(loc()).toBe("/browse?tag=arcade");
   });

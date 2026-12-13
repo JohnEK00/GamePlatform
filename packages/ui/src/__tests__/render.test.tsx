@@ -46,8 +46,8 @@ describe("render", () => {
     render(<WebGameApp config={{ apiBaseUrl: "", routerMode: "hash" }} client={client} />);
     expect(screen.getAllByText(/Pixelforge/).length).toBeGreaterThan(0);
     await waitFor(() => expect(screen.getAllByText("Space Dodge").length).toBeGreaterThan(0));
-    // F032: the home page's Browse by tag chips are links to /browse?tag=.
-    expect((await screen.findByRole("link", { name: "#arcade" })).getAttribute("href")).toBe("#/browse?tag=arcade");
+    // F032/F036: the home page's Browse by tag chips are links to the tag pages.
+    expect((await screen.findByRole("link", { name: "#arcade" })).getAttribute("href")).toBe("#/tags/arcade");
     expect(screen.getByRole("link", { name: "Log in" })).toBeTruthy();
   });
 

@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { Post } from "../api/types";
 import { useApi } from "../context/config";
@@ -44,19 +44,28 @@ export type PostCardProps = {
   hideAttachment?: boolean;
   /** F043/F044: a badge after the author's name, e.g. "Creator" on the game page. */
   authorBadge?: string;
+  /** F045: the card is the profile's pinned post (the "Pinned" label and class). */
+  pinned?: boolean;
+  /** F045: author-only Pin/Unpin. `replaces`: another post is pinned now (pinning asks first). */
+  pinControl?: { replaces: boolean; onChange: (post: Post, pinned: boolean) => void };
 };
+
+const PIN = String.fromCodePoint(0x1f4cc);
 
 /**
  * F030 § 0.13: one post (head, body, attachment, Delete or Report). F031 § 0.11: with the server's F031 fields the
  * actions row always shows the heart and (outside the thread) a replies link before Delete / Report.
  */
-export function PostCard({ post, onDeleted, feedId, inThread = false, hideAttachment = false, authorBadge }: PostCardProps) {
+export function PostCard({ post, onDeleted, feedId, inThread = false, hideAttachment = false, authorBadge, pinned = false, pinControl }: PostCardProps) {
   const api = useApi();
   const toast = useToast();
   const { user } = useAuth();
   const whoId = useId();
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [pinConfirm, setPinConfirm] = useState(false);
+  const [pinBusy, setPinBusy] = useState(false);
+  const pinBusyRef = useRef(false);
 
   const author = post.author;
   const name = author.displayName || author.username;
@@ -86,10 +95,44 @@ export function PostCard({ post, onDeleted, feedId, inThread = false, hideAttach
     }
   };
 
+  const showPin = !!pinControl && isAuthor;
+
+  /** F045 section 0.8: pin (`on`) or unpin; the dialog (if open) closes either way. */
+  const doPin = async (on: boolean) => {
+    if (pinBusyRef.current || !pinControl) return;
+    pinBusyRef.current = true;
+    setPinBusy(true);
+    try {
+      const updated = on ? await api.pinPost(post.id) : await api.unpinPost(post.id);
+      pinBusyRef.current = false;
+      setPinBusy(false);
+      setPinConfirm(false);
+      toast.success(on ? "Post pinned to your profile" : "Post unpinned");
+      pinControl.onChange(updated && typeof updated === "object" && updated.id === post.id ? updated : { ...post, pinned: on }, on);
+    } catch (err) {
+      pinBusyRef.current = false;
+      setPinBusy(false);
+      setPinConfirm(false);
+      toast.error(on ? "Couldn't pin the post" : "Couldn't unpin the post", errorMessage(err));
+    }
+  };
+
+  const onPinClick = () => {
+    if (pinBusyRef.current || !pinControl) return;
+    if (pinned) void doPin(false);
+    else if (pinControl.replaces) setPinConfirm(true);
+    else void doPin(true);
+  };
+
   const feedAttrs = feedId !== undefined ? { "data-kind": "postCreated", "data-feed-id": feedId } : {};
 
   return (
-    <article className="pf-post" tabIndex={-1} aria-labelledby={whoId} {...feedAttrs}>
+    <article className={`pf-post${pinned ? " pf-post--pinned" : ""}`} tabIndex={-1} aria-labelledby={whoId} data-post-id={post.id} {...feedAttrs}>
+      {pinned && (
+        <p className="pf-post__pinned pf-muted pf-small">
+          <span aria-hidden="true">{PIN}</span> Pinned
+        </p>
+      )}
       <div className="pf-post__head">
         <Link to={authorPath} className="pf-post__avatar" tabIndex={-1} aria-hidden="true">
           <Avatar user={author} size={40} />
@@ -110,7 +153,7 @@ export function PostCard({ post, onDeleted, feedId, inThread = false, hideAttach
       </div>
       <PostBody body={post.body} />
       {post.attachment && !hideAttachment ? <PostAttachmentCard attachment={post.attachment} /> : null}
-      {(social || canDelete || showReport) && (
+      {(social || canDelete || showReport || showPin) && (
         <div className={`pf-post__actions${social ? " pf-post__actions--social" : ""}`}>
           {social && (
             <HeartButton
@@ -124,6 +167,17 @@ export function PostCard({ post, onDeleted, feedId, inThread = false, hideAttach
             <Link className="pf-linkbtn pf-post__replies" to={postPath(post.id)} aria-label={repliesLinkLabel(replyCount, name)}>
               <span aria-hidden="true">💬</span> {repliesLinkText(replyCount)}
             </Link>
+          )}
+          {showPin && (
+            <button
+              type="button"
+              className="pf-btn pf-btn--ghost pf-btn--sm pf-post__pin"
+              aria-haspopup={!pinned && pinControl.replaces ? "dialog" : undefined}
+              aria-disabled={pinBusy || undefined}
+              onClick={onPinClick}
+            >
+              {pinned ? "Unpin" : "Pin to profile"}
+            </button>
           )}
           {canDelete ? (
             <button
@@ -153,6 +207,18 @@ export function PostCard({ post, onDeleted, feedId, inThread = false, hideAttach
       >
         It's removed from the profile and from followers' feeds. This can't be undone.
       </ConfirmDialog>
+      {showPin && (
+        <ConfirmDialog
+          open={pinConfirm}
+          title="Replace your pinned post?"
+          confirmLabel="Pin this post"
+          busy={pinBusy}
+          onConfirm={() => void doPin(true)}
+          onCancel={() => !pinBusyRef.current && setPinConfirm(false)}
+        >
+          Your profile shows one pinned post. This post will take its place, and the other one goes back to its spot in your posts.
+        </ConfirmDialog>
+      )}
     </article>
   );
 }

@@ -1,6 +1,6 @@
 # F036: Tag pages (with F045 pinned posts)
 
-Status: **specced**. Size: **M** (two S items folded into one round). Areas: backend, frontend, desktop (verification only). Engine: none.
+Status: **shipped**. Size: **M** (two S items folded into one round). Areas: backend, frontend, desktop (verification only). Engine: none.
 
 Size breakdown:
 - **backend:** migration `0031_f036.sql` (`posts.pinned_at` with a unique partial index per author, and a covering `collection_games(game_id, collection_id)` index that replaces the F008 one). One public list, `GET /api/tags/{tag}/collections`, in `routes/tags.rs`. Two pin endpoints, `PUT`/`DELETE /api/posts/{id}/pin`, in `routes/posts.rs`. `Post.pinned` and `UserProfileResponse.pinnedPost`. A plan test with statistics present, and an ignored cost test.

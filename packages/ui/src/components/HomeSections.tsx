@@ -7,7 +7,8 @@ import type { GameSummary, ListGamesQuery, Page } from "../api/types";
 import { useApi } from "../context/config";
 import { useAuth } from "../context/auth";
 import { isValidCreator } from "../creators";
-import { BROWSE_PATH, browsePath, HOME_COLLECTIONS_SIZE, HOME_TAGS_MAX, isValidSpotlight } from "../home";
+import { BROWSE_PATH, HOME_COLLECTIONS_SIZE, HOME_TAGS_MAX, isValidSpotlight } from "../home";
+import { tagPath } from "../tags";
 import { TAGS_INDEX_PATH } from "../search";
 import { useAsync } from "../util";
 import { CollectionGrid } from "./CollectionCard";
@@ -139,7 +140,7 @@ export function CollectionsShelf() {
 }
 
 /**
- * F032 Browse by tag: the first 12 tags as links to `/browse?tag=`, then `Browse all games`. The chips hide on
+ * F032 Browse by tag: the first 12 tags as links to their tag pages (`/tags/{tag}`, F036), then `Browse all games`. The chips hide on
  * errors, but the button always shows, so a visitor is never stuck.
  */
 export function TagsSection() {
@@ -162,7 +163,7 @@ export function TagsSection() {
       ) : tags.length > 0 ? (
         <div className="pf-chips">
           {tags.map((t) => (
-            <TagChip key={t.tag} tag={t.tag} to={browsePath({ tag: t.tag })} />
+            <TagChip key={t.tag} tag={t.tag} to={tagPath(t.tag)} />
           ))}
         </div>
       ) : null}

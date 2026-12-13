@@ -2488,3 +2488,16 @@ Tag pages, with F045 pinned posts folded in (spec: `docs/features/F036-tag-pages
 
   The no-match `GET /api/search` is still dominated by the games count of about 330 ms, which the gate bounds. `search_cost` now asserts a 1 s release budget for every request.
 - **Next step.** The bundled SQLite (3.46) has `SQLITE_ENABLE_FTS5` and supports the trigram tokenizer, so FTS5 trigram tables on games and collections can remove the remaining full scans. Roadmap F049.
+
+### F036 implementation notes (as shipped)
+- **Tag collections cost:** release build, with 400,000 `collection_games` rows and a top tag in 30,000 public collections.
+  - The page and total statements take about 54 ms and 50 ms. A rare tag takes about 2 ms per request.
+  - The top-tag request takes about 265 ms end to end. The total statement runs repeatedly on server pool connections at about 180–215 ms per run, against about 50 ms on a fresh connection. The plans are identical, and the cause is still unexplained.
+  - Both the rate limit and the search gate bound this cost. The roadmap has F050 to investigate it or move it to a snapshot.
+- **Published counter not used:** `c.published_games` is not part of the tag query. The `game_tags → games(+published) → collection_games` subquery already enforces the rule.
+- **Join order pinned for F031 replies and hearts** (review-13 pattern). With statistics present on small tables, the planner had driven these queries from the wrong table.
+  - `REPLY_SELECT` is `post_replies r CROSS JOIN posts p INDEXED BY sqlite_autoindex_posts_1 … CROSS JOIN users u`.
+  - `post_replies_page_sql()` adds `INDEXED BY idx_post_replies_post_created`, so `ORDER BY` needs no temp B-tree.
+  - `MY_HEARTS_SQL` is `json_each(?2) j CROSS JOIN post_hearts h INDEXED BY sqlite_autoindex_post_hearts_1`. Before, `myHeart` was a full scan for signed-in viewers.
+  - The `sqlite_autoindex_*` names are SQLite's names for the primary-key indexes. A migration that rebuilds these tables with a different key would make the statements and the plan test fail loudly.
+  - `tests/f031.rs` `reply_page_plan_uses_the_post_index` checks the plans on connections opened both before and after `ANALYZE`.

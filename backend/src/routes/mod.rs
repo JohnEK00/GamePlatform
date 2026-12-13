@@ -133,6 +133,11 @@ pub fn api_router() -> Router<AppState> {
             "/posts/{id}/lock",
             put(posts::lock_post).delete(posts::unlock_post),
         )
+        // F045: pin a post to the author's profile (author only, `Limit::ThreadTools`).
+        .route(
+            "/posts/{id}/pin",
+            put(posts::pin_post).delete(posts::unpin_post),
+        )
         // F002 follows + feed
         .route(
             "/users/{username}/follow",
@@ -298,6 +303,9 @@ pub fn api_router() -> Router<AppState> {
             post(reports::admin_resolve_report),
         )
         .route("/tags", get(tags::list_tags))
+        // F036 tag pages: public collections featuring a tag's games (public; the shared
+        // `Limit::Search` bucket and the search gate, like search).
+        .route("/tags/{tag}/collections", get(tags::list_tag_collections))
         // F033 search (public; `Limit::Search`, shared by the four)
         .route("/search", get(search::search_counts))
         .route("/search/people", get(search::search_people))

@@ -93,9 +93,23 @@ describe("HelpPage (F037)", () => {
     expect(qs("uploading")).toEqual(["How do I make a game?", "What can I upload?", "How do I update a game?"]);
     expect(qs("screenshots")).toEqual(["How do I take a screenshot?"]);
     expect(qs("collections")).toEqual(["What are collections?"]);
-    expect(qs("posts")).toEqual(["Who sees my posts?", "How do I control notifications?"]);
+    expect(qs("posts")).toEqual(["Who sees my posts?", "Can I keep a post at the top of my profile?", "How do I control notifications?"]);
     expect(qs("reporting")).toEqual(["How do I report something?", "Is it safe to play games here?"]);
     expect(qs("desktop")).toEqual(["What does the desktop app add?", "How do I connect to a different server?"]);
+  });
+
+  it("F036/F045: the pinned post answer and the tag page sentence", async () => {
+    await setup();
+    const answer = (topic: string, q: string) => {
+      const h = Array.from(document.querySelectorAll(`section[aria-labelledby="help-${topic}"] h3`)).find((x) => x.textContent === q)!;
+      return h.nextElementSibling!.textContent!.replace(/\s+/g, " ").trim();
+    };
+    expect(answer("posts", "Can I keep a post at the top of my profile?")).toBe(
+      "Yes. In the Posts section of your profile, choose Pin to profile on one of your posts. It shows first on your profile with a Pinned label until you unpin it. You can pin one post at a time.",
+    );
+    expect(answer("playing", "How do I find games?").endsWith(
+      "lists the people who make them. Select a tag on a game page or in Search to see every game with that tag and the collections that feature them.",
+    )).toBe(true);
   });
 
   it("TOC links point at /help?topic={id}", async () => {

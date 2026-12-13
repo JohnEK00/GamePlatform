@@ -73,7 +73,7 @@ describe("Open in Studio (F013)", () => {
 });
 
 describe("Tag chips (F032)", () => {
-  it("the game's tags point at the /browse grid", async () => {
+  it("the game's tags point at their tag pages (F036)", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ error: { code: "not_found", message: "nope" } }), { status: 404 }));
     const client = new ApiClient({ baseUrl: "http://api.test", fetch: fetchMock as unknown as typeof fetch });
     vi.spyOn(client, "getGame").mockResolvedValue(makeGame({ tags: ["arcade", "two words"] }));
@@ -86,8 +86,9 @@ describe("Tag chips (F032)", () => {
         </MemoryRouter>
       </WebGameProviders>,
     );
-    expect((await screen.findByRole("link", { name: "#arcade" })).getAttribute("href")).toBe("/browse?tag=arcade");
-    expect(screen.getByRole("link", { name: "#two words" }).getAttribute("href")).toBe("/browse?tag=two+words");
+    // F036: game page tag chips open the tag page.
+    expect((await screen.findByRole("link", { name: "#arcade" })).getAttribute("href")).toBe("/tags/arcade");
+    expect(screen.getByRole("link", { name: "#two words" }).getAttribute("href")).toBe("/tags/two%20words");
   });
 });
 

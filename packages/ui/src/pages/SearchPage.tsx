@@ -13,6 +13,7 @@ import { PageHeader } from "../components/PageHeader";
 import { PersonRow, PersonRowSkeleton } from "../components/PersonRow";
 import { ToggleGroup, type TabItem } from "../components/Tabs";
 import { browsePath, HOME_TAGS_MAX } from "../home";
+import { tagPath } from "../tags";
 import {
   addRecentSearch,
   clearRecentSearches,
@@ -401,7 +402,7 @@ function ResultList({ data, q }: { data: ListData; q: string }) {
         <ul className="pf-tag-grid">
           {data.items.map((t) => (
             <li key={t.tag}>
-              <Link className="pf-tag-tile" to={browsePath({ tag: t.tag })}>
+              <Link className="pf-tag-tile" to={tagPath(t.tag)}>
                 <span className="pf-tag-tile__name">#{t.tag}</span>{" "}
                 <span className="pf-tag-tile__count pf-muted pf-small">{tagCountText(t.count)}</span>
               </Link>
@@ -478,7 +479,7 @@ function NoResults({ type, q, counts, tags }: { type: SearchType; q: string; cou
           <p className="pf-muted">Try a popular tag</p>
           <div className="pf-chips">
             {chips.map((t) => (
-              <TagChip key={t.tag} tag={t.tag} to={browsePath({ tag: t.tag })} />
+              <TagChip key={t.tag} tag={t.tag} to={tagPath(t.tag)} />
             ))}
           </div>
         </div>
@@ -541,7 +542,7 @@ function StartState({
           <h2 className="pf-section-title">Popular tags</h2>
           <div className="pf-chips">
             {popular.map((t) => (
-              <TagChip key={t.tag} tag={t.tag} to={browsePath({ tag: t.tag })} />
+              <TagChip key={t.tag} tag={t.tag} to={tagPath(t.tag)} />
             ))}
           </div>
           <p className="pf-search__more">

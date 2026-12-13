@@ -723,36 +723,185 @@ async fn list_replies() {
     );
 }
 
+/// The first `SEARCH`/`SCAN` line of a plan (the outer loop).
+fn outer_loop(plan: &[String]) -> String {
+    plan.iter()
+        .find(|d| d.starts_with("SEARCH") || d.starts_with("SCAN"))
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn scans(plan: &[String], table: &str) -> bool {
+    let bare = format!("SCAN {table}");
+    let spaced = format!("SCAN {table} ");
+    has(plan, |d| d == bare || d.starts_with(&spaced))
+}
+
+fn by_key(plan: &[String], alias: &str) -> bool {
+    let prefix = format!("SEARCH {alias} USING");
+    has(plan, |d| d.starts_with(&prefix) && d.ends_with("(id=?)"))
+}
+
+/// The thread, the reply lookups, the cap count and `myHeart` keep their plans with `ANALYZE`
+/// statistics present, on a connection opened (and used) before `ANALYZE` and on one opened
+/// after. With a plain `JOIN` the small-table statistics drove the thread from
+/// `SCAN p USING COVERING INDEX idx_posts_author_created` with a temp B-tree sort.
 #[tokio::test]
 async fn reply_page_plan_uses_the_post_index() {
+    use webgame_server::routes::post_replies::{
+        GUARDED_INSERT_SQL, POST_REPLY_CAP, REPLY_OWNERS_SQL, post_replies_page_sql,
+        reply_by_id_sql,
+    };
+    use webgame_server::routes::posts::MY_HEARTS_SQL;
+
     let t = setup().await;
-    let (mia, _) = t.register("mia").await;
-    let (leo, _) = t.register("leo").await;
+    let (mia, mia_id) = t.register("mia").await;
+    let (leo, leo_id) = t.register("leo").await;
+    let (ana, ana_id) = t.register("ana").await;
+    let mut stale = stats_conn(&t).await;
+    let _: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM post_replies")
+        .fetch_one(&mut stale)
+        .await
+        .unwrap();
+
     let a = text_post(&t, &mia, "a").await;
     let b = text_post(&t, &mia, "b").await;
+    let mut last = String::new();
     for i in 0..5 {
         reply_id(&t, &leo, &a, &format!("a{i}")).await;
         reply_id(&t, &leo, &b, &format!("b{i}")).await;
+        last = s(&reply_ok(&t, &ana, &a, &format!("ana{i}"), None).await["id"]);
     }
+    for pid in [&a, &b] {
+        assert_eq!(
+            heart(&t, Some(&leo), pid, true).await.status,
+            StatusCode::OK
+        );
+    }
+    assert_eq!(heart(&t, Some(&ana), &a, true).await.status, StatusCode::OK);
     webgame_server::db::optimize(&t.state.db, true).await;
     sqlx::query("ANALYZE").execute(&t.state.db).await.unwrap();
-    let sql = format!(
-        "EXPLAIN QUERY PLAN {}",
-        webgame_server::routes::post_replies::post_replies_page_sql()
-    );
-    let plan: Vec<String> = sqlx::query(&sql)
-        .bind(&a)
-        .bind(50)
-        .bind(0)
-        .fetch_all(&t.state.db)
+    let mut fresh = stats_conn(&t).await;
+    let stat1: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_stat1")
+        .fetch_one(&mut fresh)
         .await
+        .unwrap();
+    assert!(stat1 > 0, "statistics present");
+
+    let ids = format!(r#"["{a}","{b}"]"#);
+    for (when, conn) in [("after", &mut fresh), ("before", &mut stale)] {
+        for pid in [&a, &b] {
+            let label = format!("thread page, opened {when}");
+            let plan = plan_of(
+                conn,
+                &post_replies_page_sql(),
+                &[B::S(pid), B::I(50), B::I(0)],
+            )
+            .await;
+            assert_eq!(
+                outer_loop(&plan),
+                "SEARCH r USING INDEX idx_post_replies_post_created (post_id=?)",
+                "{label}: {plan:?}"
+            );
+            assert!(
+                by_key(&plan, "p") && by_key(&plan, "u"),
+                "{label}: {plan:?}"
+            );
+            assert!(
+                !has(&plan, |d| d.contains("USE TEMP B-TREE")),
+                "{label}: {plan:?}"
+            );
+            assert!(
+                !scans(&plan, "p") && !scans(&plan, "u"),
+                "{label}: {plan:?}"
+            );
+        }
+
+        let label = format!("reply by id, opened {when}");
+        let plan = plan_of(conn, &reply_by_id_sql(), &[B::S(&last)]).await;
+        let outer = outer_loop(&plan);
+        assert!(
+            outer.starts_with("SEARCH r USING") && outer.ends_with("(id=?)"),
+            "{label}: {plan:?}"
+        );
+        assert!(
+            by_key(&plan, "p") && by_key(&plan, "u"),
+            "{label}: {plan:?}"
+        );
+
+        let label = format!("reply owners, opened {when}");
+        let plan = plan_of(conn, REPLY_OWNERS_SQL, &[B::S(&last)]).await;
+        let outer = outer_loop(&plan);
+        assert!(
+            outer.starts_with("SEARCH r USING") && outer.ends_with("(id=?)"),
+            "{label}: {plan:?}"
+        );
+        assert!(by_key(&plan, "p"), "{label}: {plan:?}");
+
+        let label = format!("guarded insert, opened {when}");
+        let plan = plan_of(
+            conn,
+            GUARDED_INSERT_SQL,
+            &[
+                B::S("new-id"),
+                B::S(&a),
+                B::S(&leo_id),
+                B::Null,
+                B::S("x"),
+                B::S("2026-01-01T00:00:00.000Z"),
+                B::I(POST_REPLY_CAP),
+                B::I(0),
+            ],
+        )
+        .await;
+        assert!(
+            has(&plan, |d| d.starts_with("SEARCH post_replies USING")
+                && d.contains("idx_post_replies_post_created (post_id=?)")),
+            "{label}: {plan:?}"
+        );
+        assert!(
+            !scans(&plan, "post_replies") && !scans(&plan, "posts"),
+            "{label}: {plan:?}"
+        );
+
+        for viewer in [&leo_id, &ana_id, &mia_id] {
+            let label = format!("myHeart, opened {when}");
+            let plan = plan_of(conn, MY_HEARTS_SQL, &[B::S(viewer), B::S(&ids)]).await;
+            assert!(
+                has(&plan, |d| d.starts_with("SEARCH h USING")
+                    && d.ends_with("(post_id=? AND user_id=?)")),
+                "{label}: {plan:?}"
+            );
+            assert!(!scans(&plan, "h"), "{label}: {plan:?}");
+        }
+    }
+
+    // Results are unchanged: the thread is in (created_at, rowid) order.
+    let want: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM post_replies WHERE post_id = ? ORDER BY created_at, rowid",
+    )
+    .bind(&a)
+    .fetch_all(&t.state.db)
+    .await
+    .unwrap();
+    let v = list_ok(&t, None, &a, "").await;
+    let got: Vec<String> = v["items"]
+        .as_array()
         .unwrap()
         .iter()
-        .map(|r| r.try_get::<String, _>("detail").unwrap())
+        .map(|r| s(&r["id"]))
         .collect();
-    let text = plan.join("\n");
-    assert!(text.contains("idx_post_replies_post_created"), "{text}");
-    assert!(!text.contains("USE TEMP B-TREE"), "{text}");
+    assert_eq!(got, want);
+    assert_eq!(v["total"], 10);
+    let rows = sqlx::query(&post_replies_page_sql())
+        .bind(&a)
+        .bind(3)
+        .bind(2)
+        .fetch_all(&t.state.db)
+        .await
+        .unwrap();
+    let page: Vec<String> = rows.iter().map(|r| r.get::<String, _>("id")).collect();
+    assert_eq!(page, want[2..5]);
 }
 
 #[tokio::test]

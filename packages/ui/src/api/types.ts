@@ -349,6 +349,11 @@ export type UserProfileResponse = {
   stats?: ProfileStats;
   /** F029/F032: 0-4 published games, in the user's order (the read rule). Older servers omit it. */
   featured?: GameSummary[];
+  /**
+   * F045: the user's pinned post as this viewer sees it; null when none. Older servers omit it (no pinned slot, no
+   * Pin buttons).
+   */
+  pinnedPost?: Post | null;
 };
 export type UpdateMeRequest = {
   displayName?: string;
@@ -1055,6 +1060,8 @@ export type Post = {
   replyCount?: number;
   /** F031. Replies turned off by the author or an admin (only they can still reply). */
   locked?: boolean;
+  /** F045. Older servers omit it. The author pinned this post to their profile (at most one per author). */
+  pinned?: boolean;
 };
 
 /** F031: one reply on a post (a flat thread, oldest first). */

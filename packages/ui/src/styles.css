@@ -7744,3 +7744,67 @@ a.pf-tag-tile:focus-visible {
     min-height: 44px;
   }
 }
+
+/* ---------- F036: tag pages; F045: pinned posts ---------- */
+/* The h1 takes focus after a page change (the F043 rule): no ring for a pointer user. */
+.pf-tag-page .pf-pagehead h1:focus:not(:focus-visible) {
+  outline: none;
+}
+.pf-tag-page .pf-pagehead h1 {
+  overflow-wrap: anywhere;
+}
+/* Six sorts scroll sideways on phones instead of wrapping (the F035 creators rule). */
+.pf-tag-page__sorts {
+  margin: 8px 0 16px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.pf-tag-page__sorts::-webkit-scrollbar {
+  display: none;
+}
+.pf-tag-page__sorts .pf-tab {
+  white-space: nowrap;
+}
+.pf-tag-collections {
+  margin-top: 32px;
+}
+.pf-tag-collections .pf-section-title:focus:not(:focus-visible) {
+  outline: none;
+}
+.pf-tag-collections .pf-section-title__count {
+  font-weight: 500;
+}
+.pf-tag-collections__more {
+  display: flex;
+  justify-content: center;
+  margin-top: 16px;
+}
+.pf-tag-collections__more .pf-btn[aria-disabled="true"] {
+  opacity: 0.7;
+  cursor: progress;
+}
+/* Muted text with a pin, above the author line: it never competes with the Creator / Curator badges. */
+.pf-post--pinned {
+  border-color: var(--pf-border-strong);
+}
+.pf-post__pinned {
+  margin: 0 0 6px;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-weight: 600;
+}
+.pf-post__pin[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: progress;
+}
+@media (max-width: 480px) {
+  .pf-post__actions {
+    flex-wrap: wrap;
+  }
+  .pf-post__actions .pf-btn,
+  .pf-post__pin {
+    min-height: 44px;
+  }
+}

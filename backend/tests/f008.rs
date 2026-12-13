@@ -1609,11 +1609,12 @@ async fn migration_upgrade_from_0015() {
         .await
         .unwrap();
     assert_eq!(integrity, "ok");
-    // The new tables exist with their indices.
+    // The new tables exist with their indices (0031 replaced `idx_collection_games_game` with
+    // the covering `idx_collection_games_game_coll`).
     let new_idx: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN \
          ('idx_collections_owner_updated', 'idx_collection_games_order', \
-          'idx_collection_games_game')",
+          'idx_collection_games_game_coll')",
     )
     .fetch_one(&db)
     .await

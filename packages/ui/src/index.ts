@@ -577,6 +577,19 @@ export { PlayHistoryPage } from "./pages/PlayHistoryPage";
 export { ContinuePlaying } from "./components/ContinuePlaying";
 export { AttachedPosts } from "./components/AttachedPosts";
 export type { AttachedPostsProps } from "./components/AttachedPosts";
+// F036: tag pages; F045: pinned posts (PostCard `pinned`/`pinControl`, ProfilePosts `pinned`/`pinControls`)
+export {
+  TAG_PAGE_PER_PAGE,
+  TAG_COLLECTIONS_PER_PAGE,
+  normaliseTag,
+  tagPath,
+  tagGamesText,
+  tagCollectionsTitle,
+  isValidTagCollection,
+} from "./tags";
+export type { TagPathOptions } from "./tags";
+export { TagPage } from "./pages/TagPage";
+export { TagCollections } from "./components/TagCollections";
 export { NotificationsPage, NOTIFICATIONS_PER_PAGE } from "./pages/NotificationsPage";
 export { CollectionPage, LINK_COPIED_MS, COLLECTION_CONFLICT_MESSAGE } from "./pages/CollectionPage";
 export { UserCollectionsPage, MyCollectionsRedirect, USER_COLLECTIONS_PER_PAGE } from "./pages/UserCollectionsPage";

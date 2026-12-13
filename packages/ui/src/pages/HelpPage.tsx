@@ -41,6 +41,7 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
           <>
             Use <Link to="/search">Search</Link> to find games, people, collections and tags, or <Link to="/browse">Browse</Link> to filter by tag
             and sort, or check the shelves on the home page. <Link to="/creators">Creators</Link> lists the people who make them.
+            Select a tag on a game page or in Search to see every game with that tag and the collections that feature them.
           </>
         ),
       },
@@ -142,6 +143,10 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
       {
         q: "Who sees my posts?",
         a: "Posts are public on your profile and appear in your followers' feeds. A post about a game or a collection also appears on that game's or collection's page.",
+      },
+      {
+        q: "Can I keep a post at the top of my profile?",
+        a: "Yes. In the Posts section of your profile, choose Pin to profile on one of your posts. It shows first on your profile with a Pinned label until you unpin it. You can pin one post at a time.",
       },
       {
         q: "How do I control notifications?",

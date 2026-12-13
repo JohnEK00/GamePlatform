@@ -2565,3 +2565,14 @@ Pins write no notifications and no feed events. Deleting a post (by its author, 
   - the bare-`#` tags count of `GET /api/search`
 
   They can return the snapshot 503 if the snapshot was never built. Filtered tag search reads live data.
+
+### F036 implementation notes (as shipped)
+- **`GET /api/tags/{tag}/collections` is rate-limited and gated**, which replaces "No rate limit" above. Checks run in this order:
+  1. `page`, then `perPage`, each giving 400 if invalid.
+  2. A blank tag, or one over 24 characters, returns an empty page straight away, with no query and no token.
+  3. The shared `Limit::Search` bucket (120 per minute) gives 429 when empty.
+  4. The search gate gives 503 `unavailable` with `Search is busy; try again in a moment` and `Retry-After: 1` when no permit is free. The token is refunded.
+
+  An unknown tag still goes through the rate limit and the gate.
+- **Pin and unpin:** a 404 or 403 comes before the 429. Pinning a post that is already pinned still spends a `ThreadTools` token, the same as lock.
+- **Collections that turn private:** collections that are no longer public by the time the rows load are dropped from the page.

@@ -9,6 +9,9 @@
 //! F031 (docs/API.md § F031 additions): every `Post` carries `hearts`, `myHeart`, `replyCount`
 //! and `locked`; this module also has the heart (`PUT`/`DELETE /api/posts/{id}/heart`) and
 //! lock (`PUT`/`DELETE /api/posts/{id}/lock`) handlers. Replies live in `post_replies.rs`.
+//!
+//! F045 (docs/API.md § F036 additions): every `Post` carries `pinned`; the author-only pin
+//! handlers (`PUT`/`DELETE /api/posts/{id}/pin`) and [`load_pinned_post`] live here.
 
 use std::collections::HashMap;
 
@@ -108,6 +111,8 @@ pub struct Post {
     pub reply_count: i64,
     /// F031: replies turned off by the author or an admin (only they can still reply).
     pub locked: bool,
+    /// F045: the author pinned this post to their profile (at most one per author).
+    pub pinned: bool,
 }
 
 /// `PostHeartResponse` (API § F031).
@@ -135,7 +140,7 @@ pub struct CreatePostBody {
 /// columns the planner otherwise may scan `users` first and sort the profile page in a temp
 /// B-tree instead of walking `idx_posts_author_created`.
 pub const POST_SELECT: &str = "SELECT p.id, p.author_id, p.body, p.attachment_type, p.game_id, \
-     p.collection_id, p.created_at, p.hearts, p.reply_count, p.locked_at, \
+     p.collection_id, p.created_at, p.hearts, p.reply_count, p.locked_at, p.pinned_at, \
      u.id AS a_id, u.username AS a_username, u.display_name AS a_display_name, \
      u.avatar_ext AS a_avatar_ext, u.avatar_version AS a_avatar_version \
      FROM posts p CROSS JOIN users u ON u.id = p.author_id";
@@ -168,6 +173,41 @@ pub fn collection_posts_page_sql() -> String {
 /// F043/F044 totals (`?1` target id), answered from the per-target indexes.
 pub const GAME_POSTS_COUNT_SQL: &str = "SELECT COUNT(*) FROM posts WHERE game_id = ?1";
 pub const COLLECTION_POSTS_COUNT_SQL: &str = "SELECT COUNT(*) FROM posts WHERE collection_id = ?1";
+
+/// F031 `myHeart` for a page of posts (`?1` viewer id, `?2` JSON array of distinct post ids):
+/// the ids that the viewer hearted. Driven from the id list, one primary-key probe
+/// `(post_id, user_id)` each; with `ANALYZE` statistics the earlier
+/// `WHERE user_id = ?1 AND post_id IN (…)` form was planned as `SCAN post_hearts`. A test
+/// checks the plan.
+pub const MY_HEARTS_SQL: &str = "SELECT j.value FROM json_each(?2) j \
+     CROSS JOIN post_hearts h INDEXED BY sqlite_autoindex_post_hearts_1 \
+     ON h.post_id = j.value AND h.user_id = ?1";
+
+/// F045 the author's pinned post (`?1` author id): [`POST_SELECT`] with the partial index
+/// named on `posts`. The `WHERE` repeats `pinned_at IS NOT NULL`, which the partial index needs.
+pub fn pinned_post_sql() -> String {
+    format!(
+        "{} WHERE p.author_id = ?1 AND p.pinned_at IS NOT NULL",
+        POST_SELECT.replacen(
+            "FROM posts p ",
+            "FROM posts p INDEXED BY idx_posts_author_pinned ",
+            1
+        )
+    )
+}
+
+/// F045 pin, step 1 (`?1` author id, `?2` post id): clear the author's other pin first, so the
+/// unique partial index never sees two pinned rows for one author.
+pub const UNPIN_OTHERS_SQL: &str = "UPDATE posts INDEXED BY idx_posts_author_pinned \
+     SET pinned_at = NULL WHERE author_id = ?1 AND pinned_at IS NOT NULL AND id <> ?2";
+
+/// F045 pin, step 2 (`?1` author id, `?2` post id, `?3` now): keeps the first `pinned_at`.
+/// 0 rows (the post was deleted meanwhile) → 404 and the transaction rolls back.
+pub const PIN_SQL: &str = "UPDATE posts SET pinned_at = COALESCE(pinned_at, ?3) \
+     WHERE id = ?2 AND author_id = ?1";
+
+/// F045 unpin (`?1` post id, `?2` author id).
+pub const UNPIN_SQL: &str = "UPDATE posts SET pinned_at = NULL WHERE id = ?1 AND author_id = ?2";
 
 /// F030 guarded insert: the post is written only while the author has fewer than
 /// [`POSTS_PER_DAY_MAX`] posts created after `?8` (now − 24 h).
@@ -249,16 +289,13 @@ pub(crate) async fn posts_for(
             .iter()
             .map(|r| r.try_get::<String, _>("id"))
             .collect::<Result<_, _>>()?;
-        hearted = sqlx::query_scalar::<_, String>(
-            "SELECT post_id FROM post_hearts WHERE user_id = ?1 \
-             AND post_id IN (SELECT value FROM json_each(?2))",
-        )
-        .bind(v)
-        .bind(json_list(&ids)?)
-        .fetch_all(&state.db)
-        .await?
-        .into_iter()
-        .collect();
+        hearted = sqlx::query_scalar::<_, String>(MY_HEARTS_SQL)
+            .bind(v)
+            .bind(json_list(&ids)?)
+            .fetch_all(&state.db)
+            .await?
+            .into_iter()
+            .collect();
     }
 
     let mut out = Vec::with_capacity(rows.len());
@@ -302,6 +339,7 @@ pub(crate) async fn posts_for(
             my_heart: hearted.contains(&id),
             reply_count: r.try_get("reply_count")?,
             locked: r.try_get::<Option<String>, _>("locked_at")?.is_some(),
+            pinned: r.try_get::<Option<String>, _>("pinned_at")?.is_some(),
             id,
         });
     }
@@ -318,6 +356,25 @@ pub(crate) async fn load_post(state: &AppState, id: &str, viewer: Option<&str>) 
         .await?
         .pop()
         .ok_or_else(|| AppError::not_found(NOT_FOUND))
+}
+
+/// F045: the author's pinned post as `viewer` sees it, or `None`. One index probe, plus the
+/// [`posts_for`] batch when a post is pinned.
+pub(crate) async fn load_pinned_post(
+    state: &AppState,
+    author_id: &str,
+    viewer: Option<&str>,
+) -> AppResult<Option<Post>> {
+    let row = sqlx::query(&pinned_post_sql())
+        .bind(author_id)
+        .fetch_optional(&state.db)
+        .await?;
+    match row {
+        None => Ok(None),
+        Some(row) => Ok(posts_for(state, std::slice::from_ref(&row), viewer)
+            .await?
+            .pop()),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -715,6 +772,66 @@ pub async fn unlock_post(
     check_lock_rights(&state, &user, &id).await?;
     sqlx::query("UPDATE posts SET locked_at = NULL WHERE id = ?1")
         .bind(&id)
+        .execute(&state.db)
+        .await?;
+    Ok(Json(load_post(&state, &id, Some(&user.id)).await?))
+}
+
+// ---------------------------------------------------------------------------
+// F045 pins
+// ---------------------------------------------------------------------------
+
+/// Shared by pin / unpin: auth → 404 → author only, admins included (403) →
+/// `Limit::ThreadTools` (429).
+async fn check_pin_rights(state: &AppState, user: &AuthUser, id: &str) -> AppResult<()> {
+    let meta = post_meta(state, id).await?;
+    if meta.author_id != user.id {
+        return Err(AppError::forbidden());
+    }
+    limit_user(state, Limit::ThreadTools, &user.id)?;
+    Ok(())
+}
+
+/// `PUT /api/posts/{id}/pin` (🔒 author, idempotent): pin the post to the author's profile.
+/// One `BEGIN IMMEDIATE` transaction clears the author's other pin, then sets this one (keeping
+/// the first `pinned_at`). A post deleted meanwhile → 404, and dropping `tx` rolls back, so the
+/// earlier pin is kept. No notifications, no feed events.
+pub async fn pin_post(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiPath(id): ApiPath<String>,
+) -> AppResult<Json<Post>> {
+    check_pin_rights(&state, &user, &id).await?;
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query(UNPIN_OTHERS_SQL)
+        .bind(&user.id)
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+    let pinned = sqlx::query(PIN_SQL)
+        .bind(&user.id)
+        .bind(&id)
+        .bind(now_rfc3339())
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    if pinned == 0 {
+        return Err(AppError::not_found(NOT_FOUND));
+    }
+    tx.commit().await?;
+    Ok(Json(load_post(&state, &id, Some(&user.id)).await?))
+}
+
+/// `DELETE /api/posts/{id}/pin` (🔒 author, idempotent): unpin; an unpinned post is unchanged.
+pub async fn unpin_post(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiPath(id): ApiPath<String>,
+) -> AppResult<Json<Post>> {
+    check_pin_rights(&state, &user, &id).await?;
+    sqlx::query(UNPIN_SQL)
+        .bind(&id)
+        .bind(&user.id)
         .execute(&state.db)
         .await?;
     Ok(Json(load_post(&state, &id, Some(&user.id)).await?))

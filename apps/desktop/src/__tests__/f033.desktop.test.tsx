@@ -207,7 +207,8 @@ describe.skipIf(!HAS_F033_UI)("F033 desktop: #/search (needs the F033 @webgame/u
     await waitFor(() => document.querySelector(".pf-tag-tile"), "tag tiles");
     expect(searchRequests("/api/search/tags")).toContain(`${SERVER}/api/search/tags?page=1&perPage=100`);
     const tile = document.querySelector<HTMLAnchorElement>("a.pf-tag-tile")!;
-    expect(tile.getAttribute("href")).toBe("#/browse?tag=puzzle");
+    // F036 moved the tag tiles from /browse?tag= to the tag page.
+    expect(tile.getAttribute("href")).toBe("TagPage" in ui ? "#/tags/puzzle" : "#/browse?tag=puzzle");
     expect(text(tile.querySelector(".pf-tag-tile__count"))).toBe("12 games");
   });
 

@@ -134,11 +134,12 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F033 | Search page: games, people, collections and tags, with the tags index (index half of F036) | M | shipped |
 | F043 | Continue playing and play history, with posts on game and collection pages (F044) | M | shipped |
 | F044 | Posts about this game, on game pages (folded into F043) | S | shipped (folded into F043) |
-| F036 | Tag pages (`/tags/{tag}`), with pinned posts (F045); the tags index ships in F033 | M | specced |
-| F045 | Pin a post to your profile (folded into F036) | S | specced (folded into F036) |
+| F036 | Tag pages (`/tags/{tag}`), with pinned posts (F045); the tags index ships in F033 | M | shipped |
+| F045 | Pin a post to your profile (folded into F036) | S | shipped (folded into F036) |
 | F041 | Link previews: Open Graph and Twitter cards for shared links | S | proposed |
 | F048 | Route-change focus and page announcements | S | proposed |
 | F049 | Full-text search: FTS5 trigram indexes for games and collections (removes the remaining full scans in search; review 14) | S | proposed |
+| F050 | Tag collections cost: explain the pool-connection slowdown of the top-tag total (about 265 ms per request) or serve it from a snapshot (F036 follow-up) | S | proposed |
 | F038 | Images in posts | S | proposed |
 | F042 | Block users | M | proposed |
 | F047 | Curated home picks: admin-chosen Featured games on the home page | S | proposed |
@@ -527,7 +528,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
   - No game thumbnails on the cards.
   - Search stays in F033 and the spotlight in F032.
 
-### F036: Tag pages (M with F045, specced → [spec](features/F036-tag-pages-and-pinned-posts.md); the index half ships in F033)
+### F036: Tag pages (M with F045, shipped → [spec](features/F036-tag-pages-and-pinned-posts.md); the index half ships in F033)
 - **Specced 2026-12-11, with F045 folded in.** The final shape:
   - `/tags/{tag}` has a `Tags › #tag` header with the count and Copy link, the six Browse sorts, a 24-per-page grid from `GET /api/games?tag=`, and **Collections with #tag games** (6 at a time).
   - Game page chips, home tag chips and the Search tag tiles and chips link there. Browse chips stay filters.
@@ -617,7 +618,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: "✎ Post about this" stops being a dead end. Players see the creator's updates and other players' takes where they decide to play, and creators get a news feed on their game page for free.
 - **Areas**: backend (two list endpoints and an index on `posts(game_id, created_at)` / `posts(collection_id, created_at)`), frontend (a section on two pages). No engine changes.
 
-### F045: Pin a post to your profile (S, specced inside F036 → [spec](features/F036-tag-pages-and-pinned-posts.md) § 0.6–0.8)
+### F045: Pin a post to your profile (S, shipped inside F036 → [spec](features/F036-tag-pages-and-pinned-posts.md) § 0.6–0.8)
 - **Folded into F036 (2026-12-11).** The final shape:
   - `posts.pinned_at` with a unique partial index per author (not `users.pinned_post_id`), and `PUT`/`DELETE /api/posts/{id}/pin` (author only, shared `Limit::ThreadTools`).
   - `Post.pinned` and `UserProfileResponse.pinnedPost`.

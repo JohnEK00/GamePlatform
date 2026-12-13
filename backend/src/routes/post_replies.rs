@@ -65,7 +65,16 @@ pub struct CreatePostReplyBody {
 }
 
 /// Reply columns, the post's author, the reply's author (`a_`) and the `replyTo` user (`t_`).
-/// Append `WHERE …`.
+/// Append `WHERE …` (always a filter on `r`).
+///
+/// `CROSS JOIN` pins `post_replies` as the outer loop (SQLite never reorders it; the `LEFT
+/// JOIN` already stays last), so every filter on `r` drives the query from an `r` index. With
+/// `ANALYZE` statistics on small tables, a plain `JOIN` was planned from `posts`
+/// (`SCAN p USING COVERING INDEX idx_posts_author_created`) with a temp B-tree for the thread
+/// order. `posts` is probed by its primary key (`sqlite_autoindex_posts_1`, named because
+/// `idx_posts_author_created` also covers `id` and `author_id`, and on a small table the
+/// planner preferred scanning it for every reply). The inner joins match exactly one row each
+/// (foreign keys), so results are unchanged.
 pub const REPLY_SELECT: &str = "SELECT r.id, r.post_id, r.author_id, r.body, r.created_at, \
      p.author_id AS post_author_id, \
      u.id AS a_id, u.username AS a_username, u.display_name AS a_display_name, \
@@ -73,19 +82,41 @@ pub const REPLY_SELECT: &str = "SELECT r.id, r.post_id, r.author_id, r.body, r.c
      t.id AS t_id, t.username AS t_username, t.display_name AS t_display_name, \
      t.avatar_ext AS t_avatar_ext, t.avatar_version AS t_avatar_version \
      FROM post_replies r \
-     JOIN posts p ON p.id = r.post_id \
-     JOIN users u ON u.id = r.author_id \
+     CROSS JOIN posts p INDEXED BY sqlite_autoindex_posts_1 ON p.id = r.post_id \
+     CROSS JOIN users u ON u.id = r.author_id \
      LEFT JOIN users t ON t.id = r.reply_to_user_id";
 
-/// The thread page (`?1` post id, `?2` limit, `?3` offset). A test asserts the plan walks
-/// `idx_post_replies_post_created` without a temp B-tree sort.
+/// The thread page (`?1` post id, `?2` limit, `?3` offset). `INDEXED BY` names the thread
+/// index, whose `(post_id, created_at)` order plus the implicit rowid gives `ORDER BY`
+/// without a temp B-tree. A test asserts the plan with statistics present.
 pub fn post_replies_page_sql() -> String {
-    format!("{REPLY_SELECT} WHERE r.post_id = ?1 ORDER BY r.created_at, r.rowid LIMIT ?2 OFFSET ?3")
+    format!(
+        "{} WHERE r.post_id = ?1 ORDER BY r.created_at, r.rowid LIMIT ?2 OFFSET ?3",
+        REPLY_SELECT.replacen(
+            "FROM post_replies r ",
+            "FROM post_replies r INDEXED BY idx_post_replies_post_created ",
+            1
+        )
+    )
 }
 
+/// One reply by id (`?1`), as returned after a create.
+pub fn reply_by_id_sql() -> String {
+    format!("{REPLY_SELECT} WHERE r.id = ?1")
+}
+
+/// The reply's author and its post's author (`?1` reply id), for the delete check. `CROSS
+/// JOIN` keeps the reply's primary key as the outer loop; `posts` by its primary key (see
+/// [`REPLY_SELECT`]).
+pub const REPLY_OWNERS_SQL: &str = "SELECT r.author_id, p.author_id \
+     FROM post_replies r CROSS JOIN posts p INDEXED BY sqlite_autoindex_posts_1 \
+     ON p.id = r.post_id WHERE r.id = ?1";
+
 /// F031 guarded insert (inside `BEGIN IMMEDIATE`): `?7` = the cap, `?8` = 1 when the caller is
-/// the post's author or an admin (they may reply while the post is locked).
-const GUARDED_INSERT_SQL: &str = "\
+/// the post's author or an admin (they may reply while the post is locked). Each subquery
+/// reads one table by key (`posts` by id, the cap count through
+/// `idx_post_replies_post_created`); a test checks the plan with statistics present.
+pub const GUARDED_INSERT_SQL: &str = "\
     INSERT INTO post_replies (id, post_id, author_id, reply_to_user_id, body, created_at) \
     SELECT ?1, ?2, ?3, ?4, ?5, ?6 \
     WHERE EXISTS (SELECT 1 FROM posts WHERE id = ?2) \
@@ -277,7 +308,7 @@ pub async fn create_post_reply(
         .await;
     }
 
-    let row = sqlx::query(&format!("{REPLY_SELECT} WHERE r.id = ?"))
+    let row = sqlx::query(&reply_by_id_sql())
         .bind(&id)
         .fetch_optional(&state.db)
         .await?
@@ -318,13 +349,10 @@ pub async fn delete_post_reply(
     user: AuthUser,
     ApiPath(id): ApiPath<String>,
 ) -> AppResult<StatusCode> {
-    let row: Option<(String, String)> = sqlx::query_as(
-        "SELECT r.author_id, p.author_id FROM post_replies r JOIN posts p ON p.id = r.post_id \
-         WHERE r.id = ?",
-    )
-    .bind(&id)
-    .fetch_optional(&state.db)
-    .await?;
+    let row: Option<(String, String)> = sqlx::query_as(REPLY_OWNERS_SQL)
+        .bind(&id)
+        .fetch_optional(&state.db)
+        .await?;
     let (reply_author, post_author) = row.ok_or_else(|| AppError::not_found(REPLY))?;
     if reply_author != user.id
         && post_author != user.id

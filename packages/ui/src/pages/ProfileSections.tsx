@@ -131,7 +131,15 @@ export function ProfileOverview() {
       {/* F030: hidden on servers without posts (no stats.posts). */}
       {typeof stats?.posts === "number" && (
         // Review 11 L3: a delete here reloads the shell so "Posts N" and the empty-overview rule stay current.
-        <ProfilePosts key={`posts:${username}`} username={username} isMe={isMe} preview={PROFILE_POSTS_PREVIEW} onChanged={ctx.reload} />
+        // F045: the pinned post leads the shelf (no Pin buttons here; pin from the Posts section).
+        <ProfilePosts
+          key={`posts:${username}`}
+          username={username}
+          isMe={isMe}
+          preview={PROFILE_POSTS_PREVIEW}
+          onChanged={ctx.reload}
+          pinned={profile.pinnedPost}
+        />
       )}
 
       {games.length > 0 ? (
@@ -271,6 +279,8 @@ export function ProfilePostsTab() {
           isMe={isMe}
           onChanged={reload}
           focusFallback={focusFallback}
+          pinned={profile.pinnedPost}
+          pinControls={isMe}
         />
       )}
     </section>

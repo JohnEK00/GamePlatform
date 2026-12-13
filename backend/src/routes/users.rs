@@ -18,6 +18,7 @@ use crate::routes::collections::USER_COLLECTIONS_FILTER;
 use crate::routes::follows::{follow_counts, is_following};
 use crate::routes::games::limit_user;
 use crate::routes::games::{page_offset, parse_paging};
+use crate::routes::posts::{self, Post};
 use crate::routes::screenshots::{busy, user_screenshots_count_sql};
 use crate::screenshots::process_banner;
 use crate::storage::validate_image;
@@ -56,6 +57,8 @@ pub struct UserProfile {
     pub stats: ProfileStats,
     /// F029/F032: the user's featured games that are published now, in their order.
     pub featured: Vec<GameSummary>,
+    /// F045: the user's pinned post as this viewer sees it; `null` when none.
+    pub pinned_post: Option<Post>,
 }
 
 /// F029/F032: most games a user can feature on their profile.
@@ -214,6 +217,7 @@ pub async fn get_user(
     };
     let stats = profile_stats(&state, &id, viewer.id(), filter).await?;
     let featured = load_featured(&state, &id).await?;
+    let pinned_post = posts::load_pinned_post(&state, &id, viewer.id()).await?;
     Ok(Json(UserProfile {
         user,
         games,
@@ -223,6 +227,7 @@ pub async fn get_user(
         is_following,
         stats,
         featured,
+        pinned_post,
     }))
 }
 

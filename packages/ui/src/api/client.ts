@@ -892,6 +892,26 @@ export class ApiClient {
       signal,
     });
   }
+
+  // ---------- F036: tag pages; F045: pinned posts ----------
+  /** Author only (admins too get 403): pin the post to the author's profile, replacing any other pin (idempotent). */
+  pinPost(id: string): Promise<Post> {
+    return this.request(`/api/posts/${encodeURIComponent(id)}/pin`, { method: "PUT" });
+  }
+  /** Author only: unpin the post (idempotent). */
+  unpinPost(id: string): Promise<Post> {
+    return this.request(`/api/posts/${encodeURIComponent(id)}/pin`, { method: "DELETE" });
+  }
+  /**
+   * Public collections with at least one published game carrying `tag` (trimmed and lowercased server-side). Most
+   * tagged games first. perPage: default 12, 1-48. A blank, over-long or unknown tag is an empty page.
+   */
+  listTagCollections(tag: string, query: PageQuery = {}, signal?: AbortSignal): Promise<Page<CollectionSummary>> {
+    return this.request(`/api/tags/${encodeURIComponent(tag)}/collections`, {
+      query: { page: query.page, perPage: query.perPage },
+      signal,
+    });
+  }
 }
 
 /** `filename="…"` (or a bare `filename=…`) from a Content-Disposition header, reduced to a safe base name. */
