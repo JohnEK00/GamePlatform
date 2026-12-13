@@ -385,3 +385,11 @@ As listed in § 4 desktop-dev.
 6. As another user, the pinned post shows first with no Pin buttons. Delete the pinned post as an admin: the author's profile has no pinned post.
 7. At 375 px: the sort toggles scroll sideways, Copy link wraps under the title, and the pin button is at least 44 px tall.
 8. Desktop: `#/tags/puzzle` works and Copy link uses the server address.
+
+## Review-fix additions (REVIEW-2026-12-13-15)
+- **L2: collections section on a tag page.**
+  - **404 (older server):** the section is hidden.
+  - **503 with `Retry-After`:** retried once automatically after `min(retryAfter, 5 s)`.
+  - **Error line:** shown with the h2 (no count), "Couldn't load collections: {message}" and a Retry button. It appears after the retry fails, and straight away for any other error (a 500, a network failure, or a 503 without `Retry-After`).
+  - **While Retry runs:** the button is `aria-disabled` and the line reads "Loading collections".
+  - **After Retry succeeds:** focus moves to the first card. If there are no collections, the section is hidden and focus goes to the page h1.

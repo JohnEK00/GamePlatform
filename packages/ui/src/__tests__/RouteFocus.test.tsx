@@ -104,17 +104,27 @@ function Browse() {
   );
 }
 
-/** A tiny profile shell: a non-canonical username loads for 200 ms, then replaces the URL with the lowercase one. */
+/**
+ * A tiny profile shell, like ProfilePage: a non-canonical username loads for 200 ms, the profile (with its h1) renders
+ * under that URL, and then the URL is replaced with the lowercase one. The replace runs one task later, as React runs
+ * the passive effects of a non-discrete update in a browser (after the MutationObserver microtask).
+ */
 function Shell() {
   const { username = "" } = useParams();
   const navigate = useNavigate();
   const canonical = username === username.toLowerCase();
+  const [loaded, setLoaded] = useState(canonical);
   useEffect(() => {
-    if (canonical) return;
-    const t = setTimeout(() => navigate(`/u/${username.toLowerCase()}`, { replace: true }), 200);
+    if (loaded) return;
+    const t = setTimeout(() => setLoaded(true), 200);
     return () => clearTimeout(t);
-  }, [canonical, username, navigate]);
-  if (!canonical) return <p>Loading profile</p>;
+  }, [loaded]);
+  useEffect(() => {
+    if (!loaded || canonical) return;
+    const t = setTimeout(() => navigate(`/u/${username.toLowerCase()}`, { replace: true }), 0);
+    return () => clearTimeout(t);
+  }, [loaded, canonical, username, navigate]);
+  if (!loaded) return <p>Loading profile</p>;
   return (
     <div>
       <h1>Mia</h1>
@@ -369,18 +379,22 @@ describe("Route focus (F048)", () => {
     expect(announcer().textContent).toBe(`Posts ${DOT} Mia`);
   });
 
-  it("/browse -> /u/Mia -> (replace) /u/mia is a page change: the h1 is focused", async () => {
+  it("/browse -> /u/Mia -> (replace) /u/mia is a page change: the h1 is focused, with no announcement", async () => {
     await renderWith(makeClient(null), tree, "/browse");
     await follow("Mia");
     expect(currentLocation()).toBe("/u/Mia");
     await advance(200);
-    expect(currentLocation()).toBe("/u/mia");
+    // The h1 renders under /u/Mia and is focused before the replace runs.
+    expect(currentLocation()).toBe("/u/Mia");
     expect(h1()!.textContent).toBe("Mia");
     expect(document.activeElement).toBe(h1());
-    await advance(200);
+    await advance(1);
+    expect(currentLocation()).toBe("/u/mia");
+    expect(document.activeElement).toBe(h1());
+    await advance(6000);
+    expect(document.activeElement).toBe(h1());
     expect(announcer().textContent).toBe("");
   });
-
   it("a same-component navigation remounts the page and focuses the new h1", async () => {
     await renderWith(makeClient(null), tree, "/games/a");
     expect(gameMounts).toBe(1);

@@ -82,7 +82,7 @@ describe("TagCollections: first page", () => {
     expect(cardTitles()).toEqual(["Collection 1", "Collection 2"]);
   });
 
-  it("hidden on an error or a 404 (older server), with a console warning", async () => {
+  it("hidden on a 404 (older server), with a console warning", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     await setup(async () => {
       throw new ApiError("not_found", "nope", 404);

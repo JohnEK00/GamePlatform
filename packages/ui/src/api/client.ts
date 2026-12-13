@@ -125,7 +125,7 @@ export class ApiError extends Error {
   readonly code: ApiErrorCode | (string & {});
   /** HTTP status; 0 for network errors. */
   readonly status: number;
-  /** Seconds to wait before retrying (429 `rate_limited` responses with a Retry-After header). */
+  /** Seconds to wait before retrying (429 and 503 responses with a Retry-After header). */
   readonly retryAfter?: number;
 
   constructor(code: ApiErrorCode | (string & {}), message: string, status: number, retryAfter?: number) {
@@ -160,7 +160,8 @@ export class ApiError extends Error {
       err && typeof err.message === "string" && err.message
         ? err.message
         : statusText || `Request failed with status ${status}`;
-    return new ApiError(code, message, status);
+    // A 503 `unavailable` with Retry-After (a busy gate or slot) is transient: keep the wait so callers can retry.
+    return new ApiError(code, message, status, status === 503 ? parseRetryAfter(retryAfterHeader) : undefined);
   }
 }
 

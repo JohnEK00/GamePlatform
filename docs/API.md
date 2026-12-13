@@ -2766,3 +2766,7 @@ The stored and returned alt is the result of step 1.
 - Uploaded images lose all metadata, including GPS location.
 - A pending image is reachable only by its URL (a random UUID) and expires after 24 hours. Nothing lists pending images.
 - Images are as public as their post. Report previews show the first image to admins only while the post exists.
+
+## Review-fix additions (REVIEW-2026-12-13-15)
+- **Client error handling:** `ApiError.fromResponse` reads `Retry-After` into `retryAfter` on 503 responses as well as 429s.
+- **Route focus (F048, L1):** a REPLACE that doesn't change the outlet key (for example the canonical-case redirect `/u/Mia` to `/u/mia`) counts as `"none"`: no announcement and no new focus routine.

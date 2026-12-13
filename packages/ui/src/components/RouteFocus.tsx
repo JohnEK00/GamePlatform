@@ -1,6 +1,13 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigationType } from "react-router-dom";
-import { isEditableElement, pageAnnouncement, ROUTE_ANNOUNCE_DELAY_MS, ROUTE_FOCUS_WAIT_MS, routeChangeKind } from "../routeFocus";
+import {
+  isEditableElement,
+  pageAnnouncement,
+  ROUTE_ANNOUNCE_DELAY_MS,
+  ROUTE_FOCUS_WAIT_MS,
+  routeChangeKind,
+  routeOutletKey,
+} from "../routeFocus";
 
 /**
  * F048: true inside Layout's route-focus manager. Pages read it through `useRouteFocusOptOut`, which does nothing
@@ -69,7 +76,7 @@ function focusQuietly(el: HTMLElement, addTabIndex: boolean) {
  * focus it, or announce when focus may not move there. Returns the cancel function. `done` runs once when the routine
  * ends by itself (settled, deadline or user input).
  */
-function runPageRoutine(nav: NavId, announce: () => void, done: () => void): () => void {
+function runPageRoutine(currentNav: () => NavId, announce: () => void, done: () => void): () => void {
   let finished = false;
   let timer: number | undefined;
   let observer: MutationObserver | undefined;
@@ -89,7 +96,7 @@ function runPageRoutine(nav: NavId, announce: () => void, done: () => void): () 
 
   const settle = (target: HTMLElement, heading: boolean, blocked: boolean) => {
     end();
-    const allowed = !blocked && !isOptedOut(nav) && !editableFocusInMain();
+    const allowed = !blocked && !isOptedOut(currentNav()) && !editableFocusInMain();
     if (allowed) {
       focusQuietly(target, heading);
       // The screen reader reads the focused heading, so there is nothing to announce.
@@ -195,6 +202,10 @@ export function useRouteFocusManager(): string {
     }
     const kind = routeChangeKind(prev, location.pathname);
     if (kind === "none") return;
+    // A REPLACE that keeps the outlet key is the profile's canonical-case redirect (/u/Mia -> /u/mia): the page is the
+    // same, so it neither announces nor starts a routine. A page routine still pending carries on and reads the
+    // opt-out registry through `currentNav`, so it sees the replaced location.
+    if (navigationType === "REPLACE" && routeOutletKey(prev) === routeOutletKey(location.pathname)) return;
 
     // A counting navigation cancels the pending routine and any pending announcement.
     const pagePending = s.routine?.kind === "page";
@@ -211,8 +222,8 @@ export function useRouteFocusManager(): string {
     };
     const nav: NavId = location;
 
-    // A section change while a page routine is pending (e.g. the canonical-case replace after /browse -> /u/Mia)
-    // restarts it as a page routine.
+    // A section change while a page routine is pending (e.g. a section link followed before the profile's h1
+    // rendered) restarts it as a page routine.
     if (kind === "section" && !pagePending) {
       runSectionRoutine(nav);
       announce();
@@ -220,7 +231,9 @@ export function useRouteFocusManager(): string {
     }
     const routine: Routine = { kind: "page", cancel: () => {} };
     s.routine = routine;
-    routine.cancel = runPageRoutine(nav, announce, () => {
+    // Any later counting navigation cancels this routine, so the last handled location is this navigation or a
+    // canonical-case replace of it.
+    routine.cancel = runPageRoutine(() => s.last ?? nav, announce, () => {
       if (s.routine === routine) s.routine = null;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps

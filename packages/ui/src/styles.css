@@ -7783,7 +7783,8 @@ a.pf-tag-tile:focus-visible {
   justify-content: center;
   margin-top: 16px;
 }
-.pf-tag-collections__more .pf-btn[aria-disabled="true"] {
+.pf-tag-collections__more .pf-btn[aria-disabled="true"],
+.pf-tag-collections .pf-load-error .pf-linkbtn[aria-disabled="true"] {
   opacity: 0.7;
   cursor: progress;
 }
