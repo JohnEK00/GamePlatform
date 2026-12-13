@@ -174,8 +174,8 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F045 | Pin a post to your profile (folded into F036) | S | shipped (folded into F036) |
 | F041 | Link previews: Open Graph and Twitter cards for shared links, with route-change focus (F048) | M | shipped |
 | F048 | Route-change focus and page announcements (folded into F041) | S | shipped (folded into F041) |
-| F038 | Images in posts (up to 4, with alt text), with composer 2 (F039): attachment picker and drafts | M | specced |
-| F039 | Post composer 2: attachment picker and drafts (folded into F038) | S | specced (folded into F038) |
+| F038 | Images in posts (up to 4, with alt text), with composer 2 (F039): attachment picker and drafts | M | shipped |
+| F039 | Post composer 2: attachment picker and drafts (folded into F038) | S | shipped (folded into F038) |
 | F042 | Block users | M | proposed |
 | F046 | @mentions in posts, replies and comments | M | proposed |
 | F049 | Full-text search: FTS5 trigram indexes for games and collections (removes the remaining full scans in search; review 14) | S | proposed |
@@ -587,7 +587,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: new visitors understand the site, and common questions stop being dead ends.
 - **Areas**: frontend (two pages, footer links), desktop (menu wiring).
 
-### F038: Images in posts (M with F039, specced → [spec](features/F038-images-in-posts-and-composer-2.md); after F030)
+### F038: Images in posts (M with F039, shipped → [spec](features/F038-images-in-posts-and-composer-2.md); after F030)
 - **Specced 2026-12-13, with F039 folded in.** The final shape:
   - Up to **4** images per post (not one), uploaded first through `POST /api/post-images` (PNG/JPEG/WebP ≤ 2 MB, 64–4,096 px, `Limit::PostImage` 30/hour, F005 slots and refunds). `POST /api/posts` then takes `images: [{ id, alt }]`. Unposted uploads expire after 24 h, with at most 8 per user, and `DELETE /api/post-images/{id}` discards one.
   - Re-encoded with the EXIF orientation applied, the longer side scaled to ≤ 2,048, a 960 px thumbnail, and no metadata. Stored in `data/post-images/` and served at `/media/post-images` with the screenshot headers.
@@ -599,7 +599,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: dev-log posts with work-in-progress art, and sharing a favourite moment with followers.
 - **Areas**: backend (post image column + storage), frontend (composer attach, card image). No engine changes.
 
-### F039: Post composer 2: attachment picker and drafts (S, specced inside F038 → [spec](features/F038-images-in-posts-and-composer-2.md) § 0.11, § 0.13–0.14)
+### F039: Post composer 2: attachment picker and drafts (S, shipped inside F038 → [spec](features/F038-images-in-posts-and-composer-2.md) § 0.11, § 0.13–0.14)
 - **Folded into F038 (2026-12-13).** The final shape:
   - `📎 Attach` opens a dialog with **Games** (your published games and favorites, or a search through `GET /api/games?q=&sort=relevance`) and **Collections** (your public collections, or a search through `GET /api/search/collections`) tabs.
   - Drafts live in `localStorage["webgame.posts.draft.{userId}"]` (in try/catch), holding the text and attachment but never images. They are restored with `Draft restored. Discard draft`, `?attach=` wins over them, they're dropped after 30 days, and they're removed on post, discard and logout.

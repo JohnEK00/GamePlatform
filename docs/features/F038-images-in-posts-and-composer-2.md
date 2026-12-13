@@ -1,6 +1,6 @@
 # F038: Images in posts (with F039 composer 2: attachment picker and drafts)
 
-Status: **specced**. Size: **M** (two S items folded into one round). Areas: backend, frontend, desktop (verification only). Engine: none.
+Status: **shipped**. Size: **M** (two S items folded into one round). Areas: backend, frontend, desktop (verification only). Engine: none.
 
 Size breakdown:
 - **backend (F038):**
@@ -562,3 +562,26 @@ As listed in § 4 desktop-dev.
 6. Report the image post as Leo. The admin queue shows the image. Delete the post: the image URLs return 404.
 7. At 375 px: tiles are 72 px, the tools row wraps, the picker is full width, and a single tall image is capped at 420 px.
 8. On desktop, repeat steps 1 and 3 against a LAN server.
+
+## Implementation notes (as shipped)
+- **Backend:**
+  - **Pending-count plan.** It reports `USING INDEX idx_post_images_pending`, not `COVERING INDEX`, because `post_id` is only in the partial index's WHERE clause. It is still a bounded index range, never a scan.
+  - **Busy 503 on upload.** It refunds the `Limit::PostImage` token with the plain refund (the F005 screenshot and banner behaviour), not the review-15 once-per-second `refund_busy`.
+  - **`posts_for`** dedupes post ids before loading images.
+  - **Image-only previews.** The "{N} shared …" description applies when the cleaned body is empty and the post has at least one image.
+  - **Cost.** Release build, 300,000 posts, 60,000 images:
+
+    | Request | Time |
+    |---|---|
+    | Profile posts page | 0.74 ms |
+    | Feed of 50 image posts | 4.3 ms |
+    | Permalink | 0.25 ms |
+    | Cold preview | 0.42 ms |
+    | Admin reports list | 2.8 ms |
+- **Frontend:**
+  - **Drafts:**
+    - They are keyed by user id: `webgame.posts.draft.{userId}`.
+    - Saves are skipped once the session token is gone, so a composer that unmounts after logout never writes the draft back.
+    - A draft is restored once per user, after `/auth/me` answers.
+  - **Attach dialog:** the current attachment's button reads "Attached" and has the accessible name `Attached: {title}`.
+  - **Image requests:** `images` sends `alt: ""` for an image with no description.

@@ -22,7 +22,7 @@ use crate::routes::post_replies::remove_post_reply;
 use crate::routes::posts::remove_post;
 use crate::routes::screenshots::{is_admin, remove_screenshot};
 use crate::routes::users::clear_profile;
-use crate::screenshots::{image_url, thumb_url};
+use crate::screenshots::{image_url, post_image_url, post_thumb_url, thumb_url};
 
 pub const REPORT_DETAILS_MAX: usize = 1000;
 pub const PREVIEW_MAX: usize = 140;
@@ -57,9 +57,11 @@ pub struct Report {
     pub resolution: Option<String>,
     pub created_at: String,
     pub resolved_at: Option<String>,
-    /// F005: the screenshot's `thumbUrl` while it exists; null for other target types.
+    /// F005: the screenshot's `thumbUrl` while it exists; (F038) for a post, its first image's
+    /// `thumbUrl` while it exists; null otherwise.
     pub target_image_url: Option<String>,
-    /// L7: the screenshot's full-size `imageUrl` while it exists; null for other target types.
+    /// L7: the screenshot's full-size `imageUrl` while it exists; (F038) for a post, its first
+    /// image's `imageUrl` while it exists; null otherwise.
     pub target_image_full_url: Option<String>,
     /// F031: the post of a `post` or `postReply` report; null otherwise and for older rows of
     /// other types.
@@ -70,13 +72,43 @@ const REPORT_SELECT: &str = "SELECT r.id, r.target_type, r.target_id, r.target_p
      r.target_game_id, r.reason, r.details, r.status, r.resolution, r.created_at, \
      r.resolved_at, r.target_post_id, u.id AS u_id, u.username AS u_username, u.display_name AS u_display_name, \
      u.avatar_ext AS u_avatar_ext, u.avatar_version AS u_avatar_version, s.id AS s_id, \
-     s.ext AS s_ext \
+     s.ext AS s_ext, pi.id AS pi_id, pi.ext AS pi_ext \
      FROM reports r JOIN users u ON u.id = r.reporter_id \
-     LEFT JOIN screenshots s ON r.target_type = 'screenshot' AND s.id = r.target_id";
+     LEFT JOIN screenshots s ON r.target_type = 'screenshot' AND s.id = r.target_id \
+     LEFT JOIN post_images pi INDEXED BY idx_post_images_post_pos \
+       ON r.target_type = 'post' AND pi.post_id = r.target_id AND pi.position = 0";
+
+/// The report statement for one id (`?1`), for the F038 plan test.
+pub fn report_by_id_sql() -> String {
+    format!("{REPORT_SELECT} WHERE r.id = ?1")
+}
+
+/// The admin list page (`?1` status or NULL, `?2` limit, `?3` offset), for the F038 plan and
+/// cost tests.
+pub fn admin_reports_page_sql() -> String {
+    format!(
+        "{REPORT_SELECT} WHERE (?1 IS NULL OR r.status = ?1) \
+         ORDER BY r.created_at DESC, r.rowid DESC LIMIT ?2 OFFSET ?3"
+    )
+}
 
 fn report_from_row(row: &SqliteRow) -> Result<Report, sqlx::Error> {
     let shot: Option<String> = row.try_get("s_id")?;
     let ext: Option<String> = row.try_get("s_ext")?;
+    // F038: a post report's first image, while it exists.
+    let post_image: Option<String> = row.try_get("pi_id")?;
+    let post_image_ext: Option<String> = row.try_get("pi_ext")?;
+    let (target_image_url, target_image_full_url) = match (shot, post_image) {
+        (Some(id), _) => {
+            let full = ext.as_deref().map(|e| image_url(&id, e));
+            (Some(thumb_url(&id)), full)
+        }
+        (None, Some(id)) => {
+            let full = post_image_ext.as_deref().map(|e| post_image_url(&id, e));
+            (Some(post_thumb_url(&id)), full)
+        }
+        (None, None) => (None, None),
+    };
     Ok(Report {
         id: row.try_get("id")?,
         target_type: row.try_get("target_type")?,
@@ -90,17 +122,14 @@ fn report_from_row(row: &SqliteRow) -> Result<Report, sqlx::Error> {
         resolution: row.try_get("resolution")?,
         created_at: row.try_get("created_at")?,
         resolved_at: row.try_get("resolved_at")?,
-        target_image_url: shot.as_deref().map(thumb_url),
-        target_image_full_url: shot
-            .as_deref()
-            .zip(ext.as_deref())
-            .map(|(id, ext)| image_url(id, ext)),
+        target_image_url,
+        target_image_full_url,
         target_post_id: row.try_get("target_post_id")?,
     })
 }
 
 async fn load_report(state: &AppState, id: &str) -> AppResult<Report> {
-    let row = sqlx::query(&format!("{REPORT_SELECT} WHERE r.id = ?"))
+    let row = sqlx::query(&report_by_id_sql())
         .bind(id)
         .fetch_optional(&state.db)
         .await?
@@ -225,11 +254,13 @@ pub async fn create_report(
                 if author_id == user.id {
                     return Err(AppError::validation("You can't report your own post"));
                 }
-                (
-                    None,
-                    text.chars().take(PREVIEW_MAX).collect(),
-                    Some(body.target_id.clone()),
-                )
+                // F038: an image-only post has an empty body.
+                let preview = if text.is_empty() {
+                    "Image post".to_string()
+                } else {
+                    text.chars().take(PREVIEW_MAX).collect()
+                };
+                (None, preview, Some(body.target_id.clone()))
             }
             // F031: replies are public like posts; the preview is the body's first 140 code points.
             "postReply" => {
@@ -321,15 +352,12 @@ pub async fn admin_list_reports(
         .bind(&status)
         .fetch_one(&state.db)
         .await?;
-    let rows = sqlx::query(&format!(
-        "{REPORT_SELECT} WHERE {filter} ORDER BY r.created_at DESC, r.rowid DESC \
-         LIMIT ?2 OFFSET ?3"
-    ))
-    .bind(&status)
-    .bind(per_page)
-    .bind(page_offset(page, per_page))
-    .fetch_all(&state.db)
-    .await?;
+    let rows = sqlx::query(&admin_reports_page_sql())
+        .bind(&status)
+        .bind(per_page)
+        .bind(page_offset(page, per_page))
+        .fetch_all(&state.db)
+        .await?;
     let items = rows
         .iter()
         .map(report_from_row)

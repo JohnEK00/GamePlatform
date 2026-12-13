@@ -1062,6 +1062,43 @@ export type Post = {
   locked?: boolean;
   /** F045. Older servers omit it. The author pinned this post to their profile (at most one per author). */
   pinned?: boolean;
+  /** F038. Older servers omit it: no images. 0–4, in the order they were posted; the same for every viewer. */
+  images?: PostImage[];
+};
+
+/** F038: one image of a post. */
+export type PostImage = {
+  /** UUID v4 */
+  id: string;
+  /** "/media/post-images/{id}.png" or ".jpg" (full size, longer side ≤ 2048). */
+  imageUrl: string;
+  /** "/media/post-images/{id}_t.jpg" (fits 960×960, never upscaled). */
+  thumbUrl: string;
+  /** Of the stored full image (after scaling and EXIF orientation). */
+  width: number;
+  height: number;
+  /** "" = no description; plain text, one line, ≤ 400 code points. */
+  alt: string;
+};
+
+/** F038: `POST /api/post-images` (201). A pending image until a post uses it. */
+export type PostImageUpload = {
+  /** UUID v4; pass it in `CreatePostRequest.images`. */
+  id: string;
+  imageUrl: string;
+  thumbUrl: string;
+  width: number;
+  height: number;
+  /** RFC3339 millis Z: upload time + 24 h; after it, the id can't be posted. */
+  expiresAt: string;
+};
+
+/** F038: an image of `CreatePostRequest.images`. */
+export type CreatePostImageRef = {
+  /** A `PostImageUpload` id of the caller's, not yet posted, not expired. */
+  id: string;
+  /** null / absent = ""; plain text, one line, ≤ 400 code points. */
+  alt?: string | null;
 };
 
 /** F031: one reply on a post (a flat thread, oldest first). */
@@ -1101,6 +1138,8 @@ export type CreatePostRequest = {
   body: string;
   gameId?: string | null;
   collectionId?: string | null;
+  /** F038: 0–4; null, absent and [] mean none. With at least one image the body may be empty. */
+  images?: CreatePostImageRef[] | null;
 };
 
 // ---------- F033: Search ----------

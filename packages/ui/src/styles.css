@@ -7812,3 +7812,399 @@ a.pf-tag-tile:focus-visible {
     min-height: 44px;
   }
 }
+
+/* ---------- F038: images in posts (grid, lightbox) and F039 composer 2 ---------- */
+
+/* Card grid: between the body and the attachment card, full card width. */
+.pf-post-images {
+  display: grid;
+  gap: 4px;
+  margin-top: 12px;
+  width: 100%;
+  border-radius: var(--pf-radius);
+  overflow: hidden;
+}
+.pf-post-images[data-count="2"] {
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: minmax(0, 1fr);
+  aspect-ratio: 2 / 1;
+}
+.pf-post-images[data-count="3"],
+.pf-post-images[data-count="4"] {
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  aspect-ratio: 16 / 9;
+}
+.pf-post-images[data-count="3"] > .pf-post-images__cell:first-child {
+  grid-row: span 2;
+}
+.pf-post-images__cell {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  color: inherit;
+  font: inherit;
+  background: var(--pf-surface-2);
+  cursor: zoom-in;
+}
+.pf-post-images__cell img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: opacity 0.15s;
+}
+.pf-post-images__cell:hover img {
+  opacity: 0.92;
+}
+.pf-post-images__cell:focus-visible {
+  outline: 2px solid var(--pf-focus);
+  outline-offset: -2px;
+}
+/* One image: its own ratio (inline aspect-ratio, clamped 0.8-2), letterboxed, never taller than 560 px. */
+.pf-post-images[data-count="1"] > .pf-post-images__cell {
+  height: auto;
+  max-height: 560px;
+}
+.pf-post-images[data-count="1"] .pf-post-images__cell img {
+  object-fit: contain;
+}
+.pf-post-images__cell.is-broken {
+  display: grid;
+  place-items: center;
+  padding: 8px;
+  text-align: center;
+  cursor: default;
+  background: var(--pf-bg-2);
+}
+.pf-post-images[data-count="1"] > .pf-post-images__cell.is-broken {
+  min-height: 120px;
+}
+.pf-lightbox__broken {
+  width: min(480px, 100%);
+  aspect-ratio: 16 / 9;
+  border-radius: var(--pf-radius-sm);
+}
+/* The ALT badge: small, on the image's bottom-left. */
+.pf-post-images__alt,
+.pf-post-composer__alt {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--pf-text);
+  background: rgba(20, 23, 41, 0.85);
+  pointer-events: none;
+}
+
+/* Composer: draft line, tools, image tiles. */
+.pf-post-composer__draft {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+}
+.pf-post-composer__draft .pf-linkbtn {
+  font-size: inherit;
+}
+.pf-post-composer__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+}
+.pf-post-composer__tools .pf-btn[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+.pf-post-composer__images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pf-post-composer__image {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  width: 96px;
+  min-width: 0;
+}
+.pf-post-composer__media {
+  position: relative;
+  display: block;
+  width: 96px;
+  height: 96px;
+  overflow: hidden;
+  border-radius: var(--pf-radius-sm);
+  border: 1px solid var(--pf-border);
+  background: var(--pf-surface-2);
+}
+.pf-post-composer__media img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.pf-post-composer__image[data-state="queued"] .pf-post-composer__media img,
+.pf-post-composer__image[data-state="uploading"] .pf-post-composer__media img {
+  opacity: 0.55;
+}
+.pf-post-composer__image[data-state="failed"] .pf-post-composer__media {
+  border-color: var(--pf-danger);
+}
+.pf-post-composer__image[data-state="failed"] .pf-post-composer__media img {
+  opacity: 0.4;
+}
+.pf-post-composer__state {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 4px 6px 6px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  color: var(--pf-text);
+  background: rgba(10, 11, 19, 0.72);
+}
+.pf-post-composer__progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--pf-accent);
+}
+.pf-post-composer__remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--pf-border-strong);
+  border-radius: 999px;
+  font: inherit;
+  font-size: 0.75rem;
+  line-height: 1;
+  color: var(--pf-text);
+  background: rgba(20, 23, 41, 0.85);
+  cursor: pointer;
+}
+.pf-post-composer__remove:hover {
+  background: var(--pf-surface-3);
+}
+.pf-post-composer__remove:focus-visible {
+  outline: 2px solid var(--pf-focus);
+  outline-offset: 1px;
+}
+.pf-post-composer__error {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--pf-danger);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.pf-post-composer__error .pf-linkbtn,
+.pf-post-composer__describe {
+  font-size: 0.78rem;
+  text-align: left;
+}
+.pf-post-composer__describe {
+  justify-self: start;
+  color: var(--pf-text-2);
+}
+.pf-post-composer__describe:hover,
+.pf-post-composer__error .pf-linkbtn:hover {
+  color: var(--pf-text);
+}
+
+/* Description dialog. */
+.pf-alt-dialog__form {
+  display: grid;
+  gap: 8px;
+}
+.pf-alt-dialog__preview {
+  display: block;
+  justify-self: center;
+  max-width: 100%;
+  max-height: 240px;
+  object-fit: contain;
+  border-radius: var(--pf-radius-sm);
+  border: 1px solid var(--pf-border);
+  background: var(--pf-bg-2);
+}
+.pf-alt-dialog .pf-field__hint {
+  margin: 0;
+}
+.pf-alt-dialog .pf-post-composer__count {
+  justify-self: end;
+}
+.pf-alt-dialog .pf-modal__actions {
+  margin-top: 6px;
+}
+
+/* Attach dialog. */
+.pf-attach-dialog {
+  width: min(560px, 100%);
+  max-height: calc(100dvh - 32px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pf-attach-dialog h2 {
+  margin: 0;
+}
+.pf-attach-dialog .pf-tabs {
+  align-self: flex-start;
+}
+.pf-attach-dialog__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+.pf-attach-dialog__panel:focus:not(:focus-visible) {
+  outline: none;
+}
+.pf-attach-dialog__results {
+  min-height: 120px;
+  max-height: min(52vh, 440px);
+  overflow: auto;
+  padding-right: 2px;
+}
+.pf-attach-dialog__results > p {
+  margin: 8px 0;
+}
+.pf-attach-dialog__subtitle {
+  margin: 10px 0 6px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--pf-muted);
+}
+.pf-attach-dialog__subtitle:first-child {
+  margin-top: 2px;
+}
+.pf-attach-loading {
+  display: flex;
+  justify-content: center;
+  padding: 18px 0;
+  margin: 0;
+}
+.pf-attach-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pf-attach-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: var(--pf-radius-sm);
+  background: var(--pf-surface-2);
+  border: 1px solid transparent;
+}
+.pf-attach-row:hover {
+  border-color: var(--pf-border);
+}
+.pf-attach-row__media {
+  flex: none;
+  width: 64px;
+  border-radius: 6px;
+  overflow: hidden;
+  line-height: 0;
+}
+.pf-attach-row__media .pf-thumb,
+.pf-attach-row__media .pf-collection-cover {
+  aspect-ratio: 16 / 9;
+}
+.pf-attach-row__info {
+  display: grid;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+  line-height: 1.35;
+}
+.pf-attach-row__info strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pf-attach-row .pf-btn {
+  flex: none;
+}
+.pf-attach-row .pf-btn[aria-disabled="true"] {
+  cursor: default;
+}
+
+@media (max-width: 640px) {
+  .pf-post-images[data-count="1"] > .pf-post-images__cell {
+    max-height: 420px;
+  }
+  .pf-post-composer__image {
+    width: 72px;
+  }
+  .pf-post-composer__media {
+    width: 72px;
+    height: 72px;
+  }
+  /* The tools take their own full-width row above the counter; Post stays full width (F030). */
+  .pf-post-composer__tools {
+    width: 100%;
+    margin-right: 0;
+  }
+  .pf-post-composer__foot .pf-post-composer__tools .pf-btn {
+    width: auto;
+    flex: 1 1 auto;
+  }
+  .pf-attach-dialog {
+    width: 100%;
+    max-height: calc(100dvh - 24px);
+    padding: 16px;
+    overflow: auto;
+  }
+  .pf-attach-dialog__results {
+    max-height: none;
+  }
+}
+@media (max-width: 400px) {
+  .pf-attach-row {
+    flex-wrap: wrap;
+  }
+  .pf-attach-row__info {
+    flex: 1 1 calc(100% - 74px);
+  }
+  .pf-attach-row .pf-btn {
+    margin-left: 74px;
+  }
+}

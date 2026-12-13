@@ -96,6 +96,8 @@ describe("HelpPage (F037)", () => {
     expect(qs("posts")).toEqual([
       "Who sees my posts?",
       "Can I keep a post at the top of my profile?",
+      "Can I add images to a post?",
+      "Is an unfinished post kept?",
       "What shows when I share a link?",
       "How do I control notifications?",
     ]);
@@ -112,13 +114,28 @@ describe("HelpPage (F037)", () => {
     expect(answer("posts", "Can I keep a post at the top of my profile?")).toBe(
       "Yes. In the Posts section of your profile, choose Pin to profile on one of your posts. It shows first on your profile with a Pinned label until you unpin it. You can pin one post at a time.",
     );
-    // F041: the link preview entry, directly after the pinned post one.
+    // F041: the link preview entry (directly after the pinned post one until F038 put its two entries between them).
     expect(answer("posts", "What shows when I share a link?")).toBe(
       "Links to games, profiles, posts, public collections and tags show a preview card in chat apps and social sites, with a title, a short description and an image. Links to unpublished games and private collections show only the site name, like any other Pixelforge Arcade link.",
     );
     expect(answer("playing", "How do I find games?").endsWith(
       "lists the people who make them. Select a tag on a game page or in Search to see every game with that tag and the collections that feature them.",
     )).toBe(true);
+  });
+
+  it("F038: the images and drafts entries, in order, directly after the pinned post one", async () => {
+    await setup();
+    const hs = Array.from(document.querySelectorAll(`section[aria-labelledby="help-posts"] h3`));
+    const qs = hs.map((h) => h.textContent);
+    const at = qs.indexOf("Can I keep a post at the top of my profile?");
+    expect(qs.slice(at + 1, at + 3)).toEqual(["Can I add images to a post?", "Is an unfinished post kept?"]);
+    const answer = (q: string) => hs.find((h) => h.textContent === q)!.nextElementSibling!.textContent!.replace(/\s+/g, " ").trim();
+    expect(answer("Can I add images to a post?")).toBe(
+      "Yes, up to 4 PNG, JPEG or WebP images per post, each up to 2 MB. Choose Add images in the composer, or paste an image into the text field. Add a description to each image so people using screen readers know what it shows. Images are re-encoded, and metadata such as location is removed.",
+    );
+    expect(answer("Is an unfinished post kept?")).toBe(
+      "Yes. The text and the attached game or collection are kept on this device until you post or discard them. Images aren't kept, so add them again when you come back. Logging out removes the draft.",
+    );
   });
 
   it("TOC links point at /help?topic={id}", async () => {

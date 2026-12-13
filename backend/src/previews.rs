@@ -31,6 +31,7 @@ use crate::AppState;
 use crate::error::AppResult;
 use crate::models::{avatar_url, banner_url, thumbnail_url};
 use crate::routes::games::TAG_LEN_MAX;
+use crate::screenshots::post_image_url;
 
 pub const SITE_NAME: &str = "Pixelforge Arcade";
 pub const SITE_DESCRIPTION: &str = "Pixelforge Arcade — play and share tiny WebGL games.";
@@ -74,6 +75,13 @@ SELECT p.body, p.game_id, p.collection_id,
 FROM posts p INDEXED BY sqlite_autoindex_posts_1
 CROSS JOIN users u ON u.id = p.author_id
 WHERE p.id = ?1";
+
+/// F038 (ARCHITECTURE § F038 additions): ?1 = post id; the post's images in order (at most 4).
+pub const POST_IMAGES_PREVIEW_SQL: &str = "\
+SELECT pi.id, pi.ext, pi.alt
+FROM post_images pi INDEXED BY idx_post_images_post_pos
+WHERE pi.post_id = ?1
+ORDER BY pi.position";
 
 /// ?1 = collection id; also loads a post's attached collection.
 pub const COLLECTION_PREVIEW_SQL: &str = "\
@@ -553,14 +561,30 @@ pub async fn load_meta(state: &AppState, target: &PreviewTarget) -> AppResult<Op
             let n = person(&display_name, &username);
             let game_id: Option<String> = r.try_get("game_id")?;
             let collection_id: Option<String> = r.try_get("collection_id")?;
-            // Hidden attachments contribute nothing: the loaders return `None` for them.
+            let title = clean(&format!("Post by {n} (@{username})"), TITLE_MAX);
+            // F038: the first image wins (full size, large card), with its alt or the title.
+            let images: Vec<(String, String, String)> = sqlx::query_as(POST_IMAGES_PREVIEW_SQL)
+                .bind(id)
+                .fetch_all(db)
+                .await?;
             let mut image = None;
-            if let Some(gid) = game_id.as_deref()
+            if let Some((iid, ext, alt)) = images.first() {
+                let mut a = clean(alt, DESCRIPTION_MAX);
+                if a.is_empty() {
+                    a = title.clone();
+                }
+                image = Some((post_image_url(iid, ext), a, true));
+            }
+            // Otherwise the F041 rule. Hidden attachments contribute nothing: the loaders return
+            // `None` for them.
+            if image.is_none()
+                && let Some(gid) = game_id.as_deref()
                 && let Some(g) = load_game(db, gid).await?
                 && let Some(thumb) = g.thumbnail
             {
                 image = Some((thumb, g.title, true));
-            } else if let Some(cid) = collection_id.as_deref()
+            } else if image.is_none()
+                && let Some(cid) = collection_id.as_deref()
                 && let Some(c) = load_collection(db, cid).await?
                 && let Some((thumb, _)) = first_thumbnail(db, COLLECTION_COVER_SQL, &c.id).await?
             {
@@ -574,9 +598,21 @@ pub async fn load_meta(state: &AppState, target: &PreviewTarget) -> AppResult<Op
                 )
                 .map(|a| (a, n.clone(), false));
             }
+            let mut description = clean(r.try_get::<&str, _>("body")?, DESCRIPTION_MAX);
+            if description.is_empty() && !images.is_empty() {
+                // F038: an image-only post.
+                description = clean(
+                    &if images.len() == 1 {
+                        format!("{n} shared an image.")
+                    } else {
+                        format!("{n} shared {} images.", images.len())
+                    },
+                    DESCRIPTION_MAX,
+                );
+            }
             Ok(Some(PreviewMeta {
-                title: clean(&format!("Post by {n} (@{username})"), TITLE_MAX),
-                description: clean(r.try_get::<&str, _>("body")?, DESCRIPTION_MAX),
+                title,
+                description,
                 og_type: "article",
                 path: format!("/p/{id}"),
                 image,

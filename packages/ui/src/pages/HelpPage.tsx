@@ -150,6 +150,14 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
         a: "Yes. In the Posts section of your profile, choose Pin to profile on one of your posts. It shows first on your profile with a Pinned label until you unpin it. You can pin one post at a time.",
       },
       {
+        q: "Can I add images to a post?",
+        a: "Yes, up to 4 PNG, JPEG or WebP images per post, each up to 2 MB. Choose Add images in the composer, or paste an image into the text field. Add a description to each image so people using screen readers know what it shows. Images are re-encoded, and metadata such as location is removed.",
+      },
+      {
+        q: "Is an unfinished post kept?",
+        a: "Yes. The text and the attached game or collection are kept on this device until you post or discard them. Images aren't kept, so add them again when you come back. Logging out removes the draft.",
+      },
+      {
         q: "What shows when I share a link?",
         a: "Links to games, profiles, posts, public collections and tags show a preview card in chat apps and social sites, with a title, a short description and an image. Links to unpublished games and private collections show only the site name, like any other Pixelforge Arcade link.",
       },

@@ -471,6 +471,35 @@ export { PostPage } from "./pages/PostPage";
 export { ProfilePostsTab } from "./pages/ProfileSections";
 export type { PostsLocationState } from "./pages/ProfileSections";
 
+// F038: images in posts, with F039 composer 2 (PostImage, PostImageUpload, CreatePostImageRef come from "./api/types")
+export {
+  POST_IMAGES_MAX,
+  POST_IMAGE_ALT_MAX,
+  POST_IMAGE_MAX_BYTES,
+  POST_IMAGE_TYPES,
+  POST_IMAGES_FULL_MESSAGE,
+  POST_IMAGES_FAILED_MESSAGE,
+  postImagesOf,
+  postImageLabel,
+  postImageFallbackAlt,
+  singleImageRatio,
+  checkPostImageFile,
+  normalizeAltText,
+  altTextLength,
+  validateAltText,
+  canSubmitPost,
+} from "./posts";
+export { POST_DRAFT_KEY_PREFIX, POST_DRAFT_MAX_AGE_DAYS, postDraftKey, readPostDraft, writePostDraft, clearPostDraft } from "./postDraft";
+export type { PostDraft } from "./postDraft";
+export { PostImages, PostImageLightbox, POST_IMAGE_UNAVAILABLE } from "./components/PostImages";
+export type { PostImageLightboxProps } from "./components/PostImages";
+export { AltTextDialog, ALT_TEXT_HINT, altTextCounter } from "./components/AltTextDialog";
+export type { AltTextDialogProps } from "./components/AltTextDialog";
+export { AttachDialog, ATTACH_SEARCH_DELAY_MS, ATTACH_SEARCH_BUSY, attachQuery } from "./components/AttachDialog";
+export type { AttachDialogProps, Attached } from "./components/AttachDialog";
+export { usePostImageUploads, POST_DRAFT_SAVE_DELAY_MS } from "./components/PostComposer";
+export type { PostImageTile, PostImageTileState, PostImageUploads } from "./components/PostComposer";
+
 // F031: post replies and hearts (PostReply, CreatePostReplyRequest, PostHeartResponse come from "./api/types")
 export {
   POST_REPLY_CAP,

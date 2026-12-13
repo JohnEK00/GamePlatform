@@ -6,6 +6,7 @@
 //! data/avatars/{userId}.{ext}
 //! data/screenshots/{id}.{png|jpg}, data/screenshots/{id}_t.jpg   (F005)
 //! data/banners/{userId}.jpg   (F028)
+//! data/post-images/{id}.{png|jpg}, data/post-images/{id}_t.jpg   (F038)
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -29,6 +30,7 @@ impl Storage {
         std::fs::create_dir_all(self.avatars_dir())?;
         std::fs::create_dir_all(self.screenshots_dir())?;
         std::fs::create_dir_all(self.banners_dir())?;
+        std::fs::create_dir_all(self.post_images_dir())?;
         Ok(())
     }
 
@@ -66,6 +68,11 @@ impl Storage {
     /// F028: profile banners (`{userId}.jpg`).
     pub fn banners_dir(&self) -> PathBuf {
         self.root.join("banners")
+    }
+
+    /// F038: post images (`{id}.{png|jpg}`) and their thumbnails (`{id}_t.jpg`).
+    pub fn post_images_dir(&self) -> PathBuf {
+        self.root.join("post-images")
     }
 
     pub fn thumbnail_path(&self, game_id: &str, ext: &str) -> PathBuf {

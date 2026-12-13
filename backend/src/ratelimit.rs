@@ -76,6 +76,8 @@ pub enum Limit {
     /// F033 search reads (GET /api/search, …/people, …/collections, …/tags, shared): 120/min,
     /// per user or per IP when anonymous
     Search,
+    /// F038 post image uploads (`POST /api/post-images`; own bucket, separate from `Image`): 30/hour, per user
+    PostImage,
 }
 
 impl Limit {
@@ -106,6 +108,7 @@ impl Limit {
             Limit::Post => (10, Duration::from_secs(600)),
             Limit::PostReply => (30, Duration::from_secs(600)),
             Limit::Search => (120, Duration::from_secs(60)),
+            Limit::PostImage => (30, Duration::from_secs(3600)),
         }
     }
 }

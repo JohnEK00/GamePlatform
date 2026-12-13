@@ -40,12 +40,17 @@ use crate::routes::collections::{
 use crate::routes::games::{fetch_visible_game, limit_user, page_offset, parse_paging};
 use crate::routes::screenshots::is_admin;
 use crate::routes::users::is_forbidden_label_char;
+use crate::screenshots::{post_image_url, post_thumb_url, remove_image_set};
 
 pub const POST_BODY_MAX: usize = 500;
 pub const POST_LINES_MAX: usize = 12;
 pub const POSTS_PER_DAY_MAX: i64 = 25;
 pub const POSTS_PER_PAGE_DEFAULT: i64 = 20;
 pub const POSTS_PER_PAGE_MAX: i64 = 50;
+/// F038: images per post.
+pub const POST_IMAGES_MAX: usize = 4;
+/// F038: alt text code points.
+pub const ALT_MAX: usize = 400;
 
 const NOT_FOUND: &str = "Post";
 
@@ -57,10 +62,16 @@ const NOT_FOUND: &str = "Post";
 /// 12 lines; no character from the shared forbidden set other than `\n` (which includes
 /// U+2028/U+2029, so they can't bypass the line cap). Returns the text to store.
 pub fn validate_post_body(raw: &str) -> AppResult<String> {
+    validate_post_text(raw, false)
+}
+
+/// The F030 body rules; with `allow_empty` (F038: a post with at least one image) the trimmed
+/// text may also be empty (0–500 code points). The message is the same either way.
+pub fn validate_post_text(raw: &str, allow_empty: bool) -> AppResult<String> {
     let normalised = raw.replace("\r\n", "\n").replace('\r', "\n");
     let text = normalised.trim();
     let n = text.chars().count();
-    if n == 0 || n > POST_BODY_MAX {
+    if (n == 0 && !allow_empty) || n > POST_BODY_MAX {
         return Err(AppError::validation("body must be 1–500 characters"));
     }
     if text.matches('\n').count() > POST_LINES_MAX - 1 {
@@ -75,9 +86,46 @@ pub fn validate_post_body(raw: &str) -> AppResult<String> {
     Ok(text.to_string())
 }
 
+/// F038 (spec § 0.5) alt text rules, in order: `None` → `""`, trimmed (`str::trim`); at most
+/// 400 code points; no character from the shared forbidden set (`\n` included: alt text is one
+/// line). Returns the text to store.
+pub fn validate_alt(raw: Option<&str>) -> AppResult<String> {
+    let text = raw.unwrap_or("").trim();
+    if text.chars().count() > ALT_MAX {
+        return Err(AppError::validation(format!(
+            "alt must be at most {ALT_MAX} characters"
+        )));
+    }
+    if text.chars().any(is_forbidden_label_char) {
+        return Err(AppError::validation("alt must be plain text"));
+    }
+    Ok(text.to_string())
+}
+
 // ---------------------------------------------------------------------------
 // Shapes
 // ---------------------------------------------------------------------------
+
+/// F038 `PostImage` (API § F038 "Types").
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PostImage {
+    pub id: String,
+    pub image_url: String,
+    pub thumb_url: String,
+    pub width: i64,
+    pub height: i64,
+    /// `""` = no description.
+    pub alt: String,
+}
+
+/// F038 `CreatePostImageRef`: a pending upload of the caller's, with optional alt text.
+#[derive(Debug, Deserialize)]
+pub struct CreatePostImageRef {
+    pub id: String,
+    #[serde(default)]
+    pub alt: Option<String>,
+}
 
 /// `PostAttachment`: for type `"game"` only `game` may be set, for `"collection"` only
 /// `collection`; a target the viewer can't see (or that was deleted) is `None`.
@@ -113,6 +161,8 @@ pub struct Post {
     pub locked: bool,
     /// F045: the author pinned this post to their profile (at most one per author).
     pub pinned: bool,
+    /// F038: 0–4 images in position order
+    pub images: Vec<PostImage>,
 }
 
 /// `PostHeartResponse` (API § F031).
@@ -132,6 +182,9 @@ pub struct CreatePostBody {
     pub game_id: Option<String>,
     #[serde(default)]
     pub collection_id: Option<String>,
+    /// F038: 0–4 pending uploads; `null`, absent and `[]` all mean none.
+    #[serde(default)]
+    pub images: Option<Vec<CreatePostImageRef>>,
 }
 
 /// Post columns + author (`a_` prefix). Append `WHERE …` (always a filter on `p`).
@@ -216,6 +269,27 @@ const GUARDED_INSERT_SQL: &str = "\
     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 \
     WHERE (SELECT COUNT(*) FROM posts WHERE author_id = ?2 AND created_at > ?8) < ?9";
 
+/// F038 attach one pending image (`?1` post id, `?2` position, `?3` alt, `?4` image id, `?5`
+/// author id, `?6` cutoff = now − 24 h). Inside `create_post`'s `BEGIN IMMEDIATE` transaction,
+/// after the guarded insert; 0 rows (unknown, someone else's, posted or expired) → 422 and the
+/// whole post rolls back.
+pub const ATTACH_IMAGE_SQL: &str = "\
+UPDATE post_images INDEXED BY sqlite_autoindex_post_images_1
+SET post_id = ?1, position = ?2, alt = ?3
+WHERE id = ?4 AND uploader_id = ?5 AND post_id IS NULL AND created_at > ?6";
+
+/// F038 the images of a page of posts (`?1` JSON array of the post ids), once per
+/// [`posts_for`] call; grouped by `post_id` and sorted by `position` in Rust.
+pub const POST_IMAGES_FOR_SQL: &str = "\
+SELECT pi.post_id, pi.position, pi.id, pi.ext, pi.width, pi.height, pi.alt
+FROM json_each(?1) j
+CROSS JOIN post_images pi INDEXED BY idx_post_images_post_pos ON pi.post_id = j.value";
+
+/// F038 a post's image ids (`?1` post id): [`remove_post`], inside its transaction before the
+/// delete, so the files can be removed after the commit.
+pub const POST_IMAGE_IDS_SQL: &str =
+    "SELECT id FROM post_images INDEXED BY idx_post_images_post_pos WHERE post_id = ?1";
+
 fn json_list(v: &[String]) -> AppResult<String> {
     serde_json::to_string(v).map_err(|e| AppError::Internal(format!("json: {e}")))
 }
@@ -228,10 +302,50 @@ fn push_unique(list: &mut Vec<String>, v: Option<String>) {
     }
 }
 
+/// F038: the images of the posts `ids`, by post id, each list in position order. One
+/// statement ([`POST_IMAGES_FOR_SQL`]).
+pub(crate) async fn images_for(
+    state: &AppState,
+    ids: &[String],
+) -> AppResult<HashMap<String, Vec<PostImage>>> {
+    let mut out: HashMap<String, Vec<(i64, PostImage)>> = HashMap::new();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = sqlx::query(POST_IMAGES_FOR_SQL)
+        .bind(json_list(ids)?)
+        .fetch_all(&state.db)
+        .await?;
+    for r in &rows {
+        let post_id: String = r.try_get("post_id")?;
+        let position: i64 = r.try_get("position")?;
+        let id: String = r.try_get("id")?;
+        let ext: String = r.try_get("ext")?;
+        out.entry(post_id).or_default().push((
+            position,
+            PostImage {
+                image_url: post_image_url(&id, &ext),
+                thumb_url: post_thumb_url(&id),
+                width: r.try_get("width")?,
+                height: r.try_get("height")?,
+                alt: r.try_get("alt")?,
+                id,
+            },
+        ));
+    }
+    Ok(out
+        .into_iter()
+        .map(|(k, mut v)| {
+            v.sort_by_key(|(p, _)| *p);
+            (k, v.into_iter().map(|(_, i)| i).collect())
+        })
+        .collect())
+}
+
 /// Posts for `rows` (selected with [`POST_SELECT`]) as `viewer` sees them, in row order. A
 /// fixed number of queries per call (ARCHITECTURE § F030 "Read assembly"): `is_admin` once,
-/// one game query, one collection query plus [`summaries_for`], and (F031) one `myHeart`
-/// query when the viewer is signed in.
+/// one game query, one collection query plus [`summaries_for`], (F031) one `myHeart` query
+/// when the viewer is signed in, and (F038) one images query.
 pub(crate) async fn posts_for(
     state: &AppState,
     rows: &[SqliteRow],
@@ -241,6 +355,10 @@ pub(crate) async fn posts_for(
         return Ok(Vec::new());
     }
     let admin = is_admin(state, viewer).await?;
+    let post_ids: Vec<String> = rows
+        .iter()
+        .map(|r| r.try_get::<String, _>("id"))
+        .collect::<Result<_, _>>()?;
 
     let mut game_ids: Vec<String> = Vec::new();
     let mut collection_ids: Vec<String> = Vec::new();
@@ -285,18 +403,21 @@ pub(crate) async fn posts_for(
     // F031: which of these posts the viewer hearted.
     let mut hearted: std::collections::HashSet<String> = std::collections::HashSet::new();
     if let Some(v) = viewer {
-        let ids: Vec<String> = rows
-            .iter()
-            .map(|r| r.try_get::<String, _>("id"))
-            .collect::<Result<_, _>>()?;
         hearted = sqlx::query_scalar::<_, String>(MY_HEARTS_SQL)
             .bind(v)
-            .bind(json_list(&ids)?)
+            .bind(json_list(&post_ids)?)
             .fetch_all(&state.db)
             .await?
             .into_iter()
             .collect();
     }
+
+    // F038: every post's images, the same for every viewer.
+    let mut distinct: Vec<String> = Vec::with_capacity(post_ids.len());
+    for id in &post_ids {
+        push_unique(&mut distinct, Some(id.clone()));
+    }
+    let images = images_for(state, &distinct).await?;
 
     let mut out = Vec::with_capacity(rows.len());
     for r in rows {
@@ -340,6 +461,7 @@ pub(crate) async fn posts_for(
             reply_count: r.try_get("reply_count")?,
             locked: r.try_get::<Option<String>, _>("locked_at")?.is_some(),
             pinned: r.try_get::<Option<String>, _>("pinned_at")?.is_some(),
+            images: images.get(&id).cloned().unwrap_or_default(),
             id,
         });
     }
@@ -381,15 +503,20 @@ pub(crate) async fn load_pinned_post(
 // Handlers
 // ---------------------------------------------------------------------------
 
-/// `POST /api/posts` (🔒): auth → JSON → `Limit::Post` (429) → body rules (422) → attachment
-/// (422/404) → guarded insert under the 24-hour cap (422) + `postCreated` event → 201.
+/// `POST /api/posts` (🔒): auth → JSON → `Limit::Post` (429) → body rules (422; F038: empty
+/// allowed with images) → attachment (422/404) → (F038) image list rules (422) → one
+/// `BEGIN IMMEDIATE` transaction: guarded insert under the 24-hour cap (422), (F038) each image
+/// attached in list order (422 `Image {k} is no longer available…`, everything rolled back) and
+/// the `postCreated` event → 201.
 pub async fn create_post(
     State(state): State<AppState>,
     user: AuthUser,
     ApiJson(req): ApiJson<CreatePostBody>,
 ) -> AppResult<(StatusCode, Json<Post>)> {
     limit_user(&state, Limit::Post, &user.id)?;
-    let body = validate_post_body(&req.body)?;
+    let image_refs = req.images.unwrap_or_default();
+    // F038: with at least one image the body may be empty.
+    let body = validate_post_text(&req.body, !image_refs.is_empty())?;
     if req.game_id.is_some() && req.collection_id.is_some() {
         return Err(AppError::validation(
             "A post can have at most one attachment",
@@ -413,6 +540,22 @@ pub async fn create_post(
     } else {
         (None, None, None)
     };
+
+    // F038 step 6: the image list rules, first failure wins.
+    if image_refs.len() > POST_IMAGES_MAX {
+        return Err(AppError::validation(format!(
+            "A post can have at most {POST_IMAGES_MAX} images"
+        )));
+    }
+    for (i, r) in image_refs.iter().enumerate() {
+        if image_refs[..i].iter().any(|o| o.id == r.id) {
+            return Err(AppError::validation("Each image can be added only once"));
+        }
+    }
+    let alts = image_refs
+        .iter()
+        .map(|r| validate_alt(r.alt.as_deref()))
+        .collect::<AppResult<Vec<String>>>()?;
 
     let id = uuid::Uuid::new_v4().to_string();
     let now_dt = Utc::now();
@@ -438,6 +581,26 @@ pub async fn create_post(
         return Err(AppError::validation(format!(
             "You can post at most {POSTS_PER_DAY_MAX} times in 24 hours"
         )));
+    }
+    // F038 step 7: attach each image in list order. A failure drops `tx`, which rolls back the
+    // post and every earlier attach, so the images stay pending and the cap is unchanged.
+    for (k, (r, alt)) in image_refs.iter().zip(&alts).enumerate() {
+        let attached = sqlx::query(ATTACH_IMAGE_SQL)
+            .bind(&id)
+            .bind(k as i64)
+            .bind(alt)
+            .bind(&r.id)
+            .bind(&user.id)
+            .bind(&cutoff)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        if attached == 0 {
+            return Err(AppError::validation(format!(
+                "Image {} is no longer available; upload it again",
+                k + 1
+            )));
+        }
     }
     activity::record_post_created(&mut tx, &user.id, &id, &now).await;
     tx.commit().await?;
@@ -583,8 +746,16 @@ pub async fn list_collection_posts(
 /// transaction: open `post` reports on it and (F031) open `postReply` reports on its replies
 /// are resolved with `delete`, then the row is deleted. Cascades: its `postCreated` event, its
 /// replies, hearts and both post kinds' notifications. An unknown id is a no-op.
+///
+/// F038: the post's image ids are read in the transaction (the rows cascade with the post), and
+/// their files are removed after the commit (best effort; a crash in between leaves orphans for
+/// the startup sweep).
 pub async fn remove_post(state: &AppState, id: &str) -> AppResult<()> {
     let mut tx = state.db.begin().await?;
+    let image_ids: Vec<String> = sqlx::query_scalar(POST_IMAGE_IDS_SQL)
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
     sqlx::query(
         "UPDATE reports SET status = 'resolved', resolution = 'delete', resolved_at = ?2 \
          WHERE status = 'open' AND ((target_type = 'post' AND target_id = ?1) \
@@ -600,6 +771,10 @@ pub async fn remove_post(state: &AppState, id: &str) -> AppResult<()> {
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    let dir = state.storage.post_images_dir();
+    for image_id in &image_ids {
+        remove_image_set(&dir, image_id).await;
+    }
     // F041: the post stops previewing at once.
     state.previews.clear();
     Ok(())
@@ -935,6 +1110,66 @@ mod tests {
                 c as u32
             );
         }
+    }
+
+    #[test]
+    fn f038_validate_post_text() {
+        assert_eq!(validate_post_text("", true).unwrap(), "");
+        assert_eq!(validate_post_text("  \r\n ", true).unwrap(), "");
+        assert_eq!(validate_post_text(" hi ", true).unwrap(), "hi");
+        assert!(validate_post_text(&"é".repeat(500), true).is_ok());
+        let len = "body must be 1–500 characters";
+        for allow in [true, false] {
+            match validate_post_text(&"é".repeat(501), allow) {
+                Err(AppError::Validation(m)) => assert_eq!(m, len),
+                other => panic!("{other:?}"),
+            }
+            match validate_post_text("a\tb", allow) {
+                Err(AppError::Validation(m)) => assert_eq!(m, "body must be plain text"),
+                other => panic!("{other:?}"),
+            }
+        }
+        // Without images the F030 rule is unchanged.
+        match validate_post_text("", false) {
+            Err(AppError::Validation(m)) => assert_eq!(m, len),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(msg(""), len);
+    }
+
+    fn alt_msg(raw: &str) -> String {
+        match validate_alt(Some(raw)) {
+            Err(AppError::Validation(m)) => m,
+            other => panic!("expected a validation error for {raw:?}, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn f038_validate_alt() {
+        assert_eq!(validate_alt(None).unwrap(), "");
+        assert_eq!(validate_alt(Some("")).unwrap(), "");
+        assert_eq!(validate_alt(Some("  a cat  ")).unwrap(), "a cat");
+        assert_eq!(
+            validate_alt(Some(&"é".repeat(400)))
+                .unwrap()
+                .chars()
+                .count(),
+            400
+        );
+        // Trimmed before counting.
+        assert!(validate_alt(Some(&format!("  {}  ", "x".repeat(400)))).is_ok());
+        assert_eq!(
+            alt_msg(&"é".repeat(401)),
+            "alt must be at most 400 characters"
+        );
+        for s in ["a\nb", "a\tb", "a\u{202E}b", "a\u{200B}b", "a\u{2028}b"] {
+            assert_eq!(alt_msg(s), "alt must be plain text", "{s:?}");
+        }
+        // Length before characters.
+        assert_eq!(
+            alt_msg(&format!("a\t{}", "x".repeat(400))),
+            "alt must be at most 400 characters"
+        );
     }
 
     #[test]

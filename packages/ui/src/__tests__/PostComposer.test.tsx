@@ -37,10 +37,29 @@ describe("PostComposer (F030 section 0.11)", () => {
     expect(input.getAttribute("rows")).toBe("3");
     expect(input.hasAttribute("maxlength")).toBe(false);
     expect(input.getAttribute("placeholder")).toBe("Share an update with your followers…");
-    const hint = within(form).getByText("To attach a game or collection, use “Post about this” on its page.");
+    // F038 section 0.11 item 6: the composer 2 hint.
+    const hint = within(form).getByText("Add up to 4 images and attach a game or collection.");
     expect(hint.className).toBe("pf-field__hint");
     expect(input.getAttribute("aria-describedby")!.split(" ")).toEqual([count().id, hint.id]);
     expect(count().textContent).toBe("0 / 500");
+  });
+
+  it("F038: the footer holds the tools (Add images, Attach), then the counter, then Post", async () => {
+    const { form, count, submit } = await setup();
+    const foot = form.querySelector<HTMLElement>(".pf-post-composer__foot")!;
+    const kids = Array.from(foot.children);
+    expect(kids.map((k) => k.className)).toEqual(["pf-post-composer__tools", count().className, submit.className]);
+    const tools = Array.from(kids[0].querySelectorAll("button")).map((b) => b.textContent);
+    expect(tools).toEqual([`${String.fromCodePoint(0x1f5bc)} Add images`, `${String.fromCodePoint(0x1f4ce)} Attach`]);
+    const file = kids[0].querySelector<HTMLInputElement>('input[type="file"]')!;
+    expect(file.getAttribute("accept")).toBe("image/png,image/jpeg,image/webp");
+    expect(file.multiple).toBe(true);
+    expect(file.tabIndex).toBe(-1);
+    expect(file.getAttribute("aria-hidden")).toBe("true");
+    // The status region for upload announcements comes last.
+    const last = form.lastElementChild!;
+    expect(last.getAttribute("role")).toBe("status");
+    expect(last.className).toBe("pf-sr-only");
   });
 
   it("counts code points, flags over-length and disables Post at 0 and over 500", async () => {
@@ -142,7 +161,7 @@ describe("PostComposer attachments (F030 section 0.12)", () => {
     const card = form.querySelector<HTMLAnchorElement>("a.pf-post-attachment")!;
     expect(card.getAttribute("href")).toBe("/games/g1");
     expect(card.textContent).toContain("Space Dodge");
-    expect(within(form).queryByText(/To attach a game or collection/)).toBeNull();
+    expect(within(form).queryByText(/Add up to 4 images and attach a game or collection\./)).toBeNull();
     expect(input.getAttribute("aria-describedby")!.split(" ")).toHaveLength(1);
     expect(document.activeElement).toBe(input);
   });
@@ -176,7 +195,7 @@ describe("PostComposer attachments (F030 section 0.12)", () => {
     expect(remove.textContent).toBe("✕ Remove");
     fireEvent.click(remove);
     expect(form.querySelector(".pf-post-attachment")).toBeNull();
-    expect(within(form).getByText(/To attach a game or collection/)).toBeTruthy();
+    expect(within(form).getByText(/Add up to 4 images and attach a game or collection\./)).toBeTruthy();
     expect(currentLocation()).toBe("/u/mia/posts?x=1");
     expect(document.activeElement).toBe(input);
   });
@@ -208,6 +227,6 @@ describe("PostComposer attachments (F030 section 0.12)", () => {
     expect(form.querySelector(".pf-post-attachment")).toBeNull();
     expect(currentLocation()).toBe("/u/mia/posts");
     // The hint is back (no attachment).
-    expect(within(form).getByText(/To attach a game or collection/)).toBeTruthy();
+    expect(within(form).getByText(/Add up to 4 images and attach a game or collection\./)).toBeTruthy();
   });
 });

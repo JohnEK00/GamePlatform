@@ -170,12 +170,27 @@ function ReportRow({ report, onResolved }: { report: Report; onResolved: (r: Rep
             </div>
           </div>
         ) : report.targetType === "post" ? (
-          <>
-            <blockquote className="pf-report-row__quote">{report.targetPreview}</blockquote>
-            <Link to={postPath(report.targetId)} className="pf-small">
-              View post →
-            </Link>
-          </>
+          report.targetImageUrl ? (
+            // F038 § 0.15: the post's first image, as on screenshot rows, before the quote.
+            <div className="pf-report-row__shot">
+              <a href={resolveUrl(report.targetImageFullUrl ?? report.targetImageUrl) ?? undefined} target="_blank" rel="noopener" className="pf-report-row__thumb" title="Open full size">
+                <img src={resolveUrl(report.targetImageUrl) ?? undefined} alt="Reported post image" width={120} />
+              </a>
+              <div>
+                <blockquote className="pf-report-row__quote">{report.targetPreview}</blockquote>
+                <Link to={postPath(report.targetId)} className="pf-small">
+                  View post →
+                </Link>
+              </div>
+            </div>
+          ) : (
+            <>
+              <blockquote className="pf-report-row__quote">{report.targetPreview}</blockquote>
+              <Link to={postPath(report.targetId)} className="pf-small">
+                View post →
+              </Link>
+            </>
+          )
         ) : report.targetType === "postReply" ? (
           <>
             <blockquote className="pf-report-row__quote">{report.targetPreview}</blockquote>

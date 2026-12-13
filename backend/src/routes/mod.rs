@@ -14,6 +14,7 @@ pub mod games;
 pub mod history;
 pub mod notifications;
 pub mod play;
+pub mod post_images;
 pub mod post_replies;
 pub mod posts;
 pub mod related;
@@ -115,6 +116,12 @@ pub fn api_router() -> Router<AppState> {
         // F030 posts (public reads; no `/users/me/posts` alias)
         .route("/users/{username}/posts", get(posts::list_user_posts))
         .route("/posts", post(posts::create_post))
+        // F038 post images: pending uploads, then attached by `POST /api/posts`.
+        .route(
+            "/post-images",
+            post(post_images::upload_post_image).layer(image_limit),
+        )
+        .route("/post-images/{id}", delete(post_images::delete_post_image))
         .route(
             "/posts/{id}",
             get(posts::get_post).delete(posts::delete_post),
@@ -349,6 +356,13 @@ pub fn public_router(state: &AppState) -> Router<AppState> {
             "/media/banners",
             Router::new()
                 .fallback_service(ServeDir::new(state.storage.banners_dir()))
+                .layer(axum::middleware::map_response(screenshot_media_headers)),
+        )
+        // F038: post images get the screenshot media headers (re-encoded, moderated).
+        .nest_service(
+            "/media/post-images",
+            Router::new()
+                .fallback_service(ServeDir::new(state.storage.post_images_dir()))
                 .layer(axum::middleware::map_response(screenshot_media_headers)),
         )
 }

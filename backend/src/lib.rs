@@ -153,9 +153,12 @@ pub async fn apply_admin_roles(db: &SqlitePool, admins: &[String]) -> anyhow::Re
 /// Startup cleanup (call before serving, never while requests run): removes `.staging-*`
 /// dirs left by interrupted uploads, and game dirs that have no DB row (an interrupted
 /// create). F005: also removes screenshot files without a row and stray `.*.tmp` files in
-/// `data/screenshots`. Returns the number of removed directories and files.
+/// `data/screenshots`. F038: deletes every expired pending post image (row and files), then
+/// removes files in `data/post-images` without a row and stray `.*.tmp` files there. Returns the
+/// number of removed directories, files and expired images.
 pub async fn sweep_stale_files(state: &AppState) -> anyhow::Result<usize> {
     let mut removed = sweep_screenshot_files(state).await?;
+    removed += sweep_post_image_files(state).await?;
     let ids: Vec<(String,)> = sqlx::query_as("SELECT id FROM games")
         .fetch_all(&state.db)
         .await?;
@@ -201,6 +204,37 @@ async fn sweep_screenshot_files(state: &AppState) -> anyhow::Result<usize> {
         .await?;
     let known: std::collections::HashSet<String> = ids.into_iter().map(|(i,)| i).collect();
     let mut removed = 0;
+    while let Some(entry) = dir.next_entry().await? {
+        if !entry.file_type().await?.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let stale = if name.starts_with('.') && name.ends_with(".tmp") {
+            true
+        } else {
+            screenshots::id_of_file(&name).is_none_or(|id| !known.contains(id))
+        };
+        if stale && tokio::fs::remove_file(entry.path()).await.is_ok() {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+/// F038 part of [`sweep_stale_files`]: every expired pending post image, then files in
+/// `data/post-images` whose id has no row (a crash between a post delete's commit and its file
+/// removal, or between an upload's write and its insert), and stray `.*.tmp` files.
+async fn sweep_post_image_files(state: &AppState) -> anyhow::Result<usize> {
+    let mut removed = routes::post_images::sweep_expired_pending(state, -1).await?;
+    let mut dir = match tokio::fs::read_dir(state.storage.post_images_dir()).await {
+        Ok(d) => d,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(removed),
+        Err(e) => return Err(e.into()),
+    };
+    let ids: Vec<(String,)> = sqlx::query_as("SELECT id FROM post_images")
+        .fetch_all(&state.db)
+        .await?;
+    let known: std::collections::HashSet<String> = ids.into_iter().map(|(i,)| i).collect();
     while let Some(entry) = dir.next_entry().await? {
         if !entry.file_type().await?.is_file() {
             continue;

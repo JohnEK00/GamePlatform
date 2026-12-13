@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { isApiError } from "../api/client";
 import type { LoginRequest, RegisterRequest, User } from "../api/types";
+import { clearPostDraft } from "../postDraft";
 import { useApi } from "./config";
 
 export const TOKEN_STORAGE_KEY = "webgame.token";
@@ -126,9 +127,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(() => {
+    // F039: the signed-in user's post draft stays on the device only while they are signed in.
+    if (user) clearPostDraft(user.id);
     setToken(null);
     setUser(null);
-  }, [setToken]);
+  }, [setToken, user]);
 
   const value = useMemo<AuthState>(
     () => ({ user, token, loading, login, register, logout, setUser, refresh }),

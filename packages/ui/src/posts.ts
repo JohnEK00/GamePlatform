@@ -2,7 +2,7 @@
 // No React, no I/O.
 // Note: this file is kept ASCII-only on purpose (non-ASCII code points are written as numbers).
 
-import type { Post, PostAttachmentType, PostReply } from "./api/types";
+import type { Post, PostAttachmentType, PostImage, PostReply } from "./api/types";
 import { isForbiddenLabelCodePoint, isSafeProfileUrl } from "./profile";
 
 /** Code points per post (server: 1-500). */
@@ -202,4 +202,99 @@ export function isValidPostReply(x: unknown): x is PostReply {
   for (const k of ["id", "postId", "body", "createdAt", "path"]) if (typeof r[k] !== "string") return false;
   const a = r.author as Record<string, unknown> | null | undefined;
   return !!a && typeof a === "object" && typeof a.username === "string";
+}
+
+// ---------- F038: images in posts (with F039 composer 2) ----------
+
+/** Images per post (server: 0-4). */
+export const POST_IMAGES_MAX = 4;
+/** Code points per image description (server: 0-400 after trimming). */
+export const POST_IMAGE_ALT_MAX = 400;
+/** Bytes per uploaded image (2 MB, the server's IMAGE_MAX_BYTES). */
+export const POST_IMAGE_MAX_BYTES = 2097152;
+/** The accepted upload types (also the file input's `accept`). */
+export const POST_IMAGE_TYPES: readonly string[] = ["image/png", "image/jpeg", "image/webp"];
+/** The composer hint, shown while there are no images and no attachment (spec section 0.11 item 6). */
+export const POST_COMPOSER_HINT = "Add up to 4 images and attach a game or collection.";
+export const POST_IMAGES_FULL_MESSAGE = "You can add up to 4 images.";
+export const POST_IMAGES_FAILED_MESSAGE = "Remove or retry the images that didn't upload.";
+
+const IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp"];
+
+function isValidPostImage(x: unknown): x is PostImage {
+  if (!x || typeof x !== "object") return false;
+  const i = x as Record<string, unknown>;
+  for (const k of ["id", "imageUrl", "thumbUrl", "alt"]) if (typeof i[k] !== "string") return false;
+  for (const k of ["width", "height"]) {
+    const v = i[k];
+    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) return false;
+  }
+  return true;
+}
+
+/** The post's usable images (string id, URLs and alt, positive width and height), at most 4. Absent = []. */
+export function postImagesOf(post: Pick<Post, "images"> | null | undefined): PostImage[] {
+  const list = post && Array.isArray(post.images) ? post.images : [];
+  return list.filter(isValidPostImage).slice(0, POST_IMAGES_MAX);
+}
+
+/** A grid cell's accessible name: `View image[ {k} of {n}][: {alt}]`. */
+export function postImageLabel(k: number, n: number, alt: string): string {
+  const base = n === 1 ? "View image" : `View image ${k} of ${n}`;
+  return alt ? `${base}: ${alt}` : base;
+}
+
+/** The lightbox `alt` when the image has no description. */
+export function postImageFallbackAlt(k: number, n: number, name: string): string {
+  return n === 1 ? `Image from a post by ${name}` : `Image ${k} of ${n} from a post by ${name}`;
+}
+
+/** The single-image box's aspect ratio: width / height clamped to 0.8-2 (1 for unusable sizes). */
+export function singleImageRatio(width: number, height: number): number {
+  if (!(width > 0) || !(height > 0) || !Number.isFinite(width) || !Number.isFinite(height)) return 1;
+  return Math.min(2, Math.max(0.8, width / height));
+}
+
+/**
+ * null when the file may be uploaded; else the composer's message. The type must be PNG, JPEG or WebP (an empty
+ * `type` falls back to the extension, case-insensitive), and the size at most {@link POST_IMAGE_MAX_BYTES}.
+ */
+export function checkPostImageFile(file: { name: string; type: string; size: number }): string | null {
+  const name = typeof file.name === "string" && file.name ? file.name : "image";
+  const type = typeof file.type === "string" ? file.type.toLowerCase() : "";
+  const lower = name.toLowerCase();
+  const okType = type ? POST_IMAGE_TYPES.includes(type) : IMAGE_EXTENSIONS.some((ext) => lower.endsWith(ext));
+  if (!okType) return `${name} isn't a PNG, JPEG or WebP image.`;
+  if (file.size > POST_IMAGE_MAX_BYTES) return `${name} is larger than 2 MB.`;
+  return null;
+}
+
+/** Typed or pasted line breaks (CRLF, CR, LF) become spaces: a description is one line. */
+export function normalizeAltText(raw: string): string {
+  const s = typeof raw === "string" ? raw : "";
+  return s.replace(/\r\n|\r|\n/g, " ");
+}
+
+/** Code points of the trimmed description (what the server's 400 rule counts). */
+export function altTextLength(raw: string): number {
+  return Array.from((typeof raw === "string" ? raw : "").trim()).length;
+}
+
+/**
+ * null when the description passes the client character check; else {@link POST_CHARS_MESSAGE}. Every character of
+ * the shared forbidden set is rejected, LF included (unlike post bodies). The 400 cap is enforced by the disabled
+ * Save button, not here.
+ */
+export function validateAltText(raw: string): string | null {
+  const s = typeof raw === "string" ? raw : "";
+  for (const ch of s) {
+    if (isForbiddenLabelCodePoint(ch.codePointAt(0)!)) return POST_CHARS_MESSAGE;
+  }
+  return null;
+}
+
+/** The composer's Post button state (spec section 0.11). `pending` = queued + uploading tiles. */
+export function canSubmitPost(s: { length: number; ready: number; pending: number; busy: boolean; attaching: boolean }): boolean {
+  if (s.length === 0 && s.ready === 0) return false;
+  return !(s.length > POST_BODY_MAX || s.busy || s.attaching || s.pending > 0);
 }

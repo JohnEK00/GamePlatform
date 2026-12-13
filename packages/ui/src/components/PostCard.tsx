@@ -9,6 +9,7 @@ import { errorMessage, formatDate, timeAgo } from "../util";
 import { Avatar, ConfirmDialog, Skeleton } from "./common";
 import { HeartButton, type HeartState } from "./HeartButton";
 import { PostAttachmentCard } from "./PostAttachmentCard";
+import { PostImages } from "./PostImages";
 import { ReportButton } from "./Report";
 
 /** F030 § 0.4: a post body as plain text, with safe URLs as external links (never HTML). */
@@ -151,7 +152,9 @@ export function PostCard({ post, onDeleted, feedId, inThread = false, hideAttach
           </Link>
         </div>
       </div>
-      <PostBody body={post.body} />
+      {/* F038 section 0.8: head, body (omitted when empty), images, attachment, actions. */}
+      {post.body ? <PostBody body={post.body} /> : null}
+      <PostImages post={post} />
       {post.attachment && !hideAttachment ? <PostAttachmentCard attachment={post.attachment} /> : null}
       {(social || canDelete || showReport || showPin) && (
         <div className={`pf-post__actions${social ? " pf-post__actions--social" : ""}`}>

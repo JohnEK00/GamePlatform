@@ -82,6 +82,7 @@ import type {
   NotificationMuteList,
   CreatePostRequest,
   Post,
+  PostImageUpload,
   PostReply,
   CreatePostReplyRequest,
   PostHeartResponse,
@@ -815,6 +816,19 @@ export class ApiClient {
   /** 201 `Post` as the author sees it. 422 for body/attachment rules and the 24-hour cap; 429 `Limit::Post`. */
   createPost(body: CreatePostRequest): Promise<Post> {
     return this.request("/api/posts", { method: "POST", json: body });
+  }
+  /**
+   * F038: POST /api/post-images (multipart field `image`, PNG/JPEG/WebP ≤ 2 MB). 201 `PostImageUpload`, a pending
+   * image for 24 hours. 422 type/decode/dimensions and the 8-pending cap, 413, 429 `Limit::PostImage`, 503 busy.
+   */
+  uploadPostImage(file: Blob, onProgress?: UploadProgress): Promise<PostImageUpload> {
+    const form = new FormData();
+    form.append("image", file, fileName(file, "image"));
+    return this.upload("POST", "/api/post-images", form, onProgress);
+  }
+  /** F038: DELETE /api/post-images/{id}: the caller's own pending image. 204; 404 `Image not found`. */
+  deletePostImage(id: string): Promise<void> {
+    return this.request(`/api/post-images/${encodeURIComponent(id)}`, { method: "DELETE" });
   }
   /** Public; 404 `Post not found`. */
   getPost(id: string, signal?: AbortSignal): Promise<Post> {
