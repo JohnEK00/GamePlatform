@@ -5,7 +5,23 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 
 **Direction (2026-11-17, set by the user):** new work should improve the **platform itself**: more pages, UI improvements, public profile pages, and letting people post. Platform items (profiles, posts, home and discovery, navigation and search, new pages) come first. Engine-only and notification-plumbing items (F025, F026) move to the bottom. Creation tools (F011, F014) and the desktop library (F010) sit in between.
 
-**Cycle plan (2026-12-11, second update):** F043 (with F044) shipped. This round ships **F036** (S) with **F045** (S) folded in, as one M round ([spec](features/F036-tag-pages-and-pinned-posts.md)).
+**Cycle plan (2026-12-13):** F036 (with F045) shipped. This round ships **F041** (S) with **F048** (S) folded in, as one M round ([spec](features/F041-link-previews-and-route-focus.md)).
+- **Why F041 now:** every page added since F028 has a Copy link or Share button, but a pasted link still unfurls as a bare "Pixelforge Arcade". Previews are how a small platform's links get clicked outside it. They make every profile, post, collection and tag page we've built more valuable at no UI cost.
+- **Why F048 folds in:** with this many pages and the F034 menu sheet, keyboard and screen-reader users lose their place after every link. F048 is all frontend (`Layout` plus four opt-outs), and F041 is mostly backend (one module plus an `index.html` marker block). They share no files, so the round stays balanced.
+- **Why not F038 or F042 first:** both need a migration and touch the posting write paths. F041 + F048 needs no migration and finishes the "more pages" work with sharing and accessibility polish.
+- **Decisions:**
+  - The server swaps a marker region (`<!-- pf:meta -->` … `<!-- /pf:meta -->`) in `index.html`.
+  - Unknown and hidden targets get `index.html` byte-identical to today, so a link reveals neither a hidden title nor whether the target exists. Responses never depend on the viewer.
+  - Previews reuse `PUBLIC_ORIGIN` (not a new `PUBLIC_BASE_URL`). Without it there are no URLs or images, and the origin is never taken from `Host`.
+  - Six fixed-plan statements, plus the tags snapshot for counts. A 60 s cache that is cleared when targets are unpublished, deleted or moderated.
+  - Injected pages are `no-cache` with no validators. No script or style is added, so a future CSP is unaffected.
+  - F048 focuses the new page's `h1` after the first `PUSH`/`POP`. It waits up to 5 s for it, gives way to user input, dialogs and autofocused fields, and announces the title when focus can't land on the `h1`.
+  - A keyed `Outlet` guarantees a fresh page. Profile sections keep focus and announce instead. Four pages opt out (Help topic, reply and comment permalinks, the Posts heading after a delete).
+- **Query plans:** six new statements in the review-13 forms (`CROSS JOIN`, `INDEXED BY`, `+column`), a plan test with statistics present, and an ignored `f041_cost` test at the F036 scale.
+- **Migration:** none. The next free number stays `0032`.
+- **Next after this cycle:** F038 (images in posts) with F039 (composer 2) folded in, then F042 (block users), then F046 (@mentions).
+
+**Earlier cycle (2026-12-11, second update):** F043 (with F044) shipped. That round shipped **F036** (S) with **F045** (S) folded in, as one M round ([spec](features/F036-tag-pages-and-pinned-posts.md)).
 - **Why F036 now:** F033 made tags searchable, but every tag link still lands on the Browse grid with a filter chip. There's no page that belongs to a genre and could be shared, and collections never appear next to the genre they cover. It is the last open "more pages" item. It reuses the Browse grid and the F008 collection cards, so the cost is one endpoint and one page.
 - **Why F045 folds in:** pinning is the cheapest profile and posting improvement left: one column, two endpoints and a card action. It shares the migration with F036. Together they make one backend round (a migration, three endpoints, two response fields) and one frontend round (a page, a section, card and list props).
 - **Why not F048 as well:** it touches `Layout` and every page that manages focus, so it needs its own careful round. It pairs naturally with F041, which is backend-only.
@@ -136,16 +152,16 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F044 | Posts about this game, on game pages (folded into F043) | S | shipped (folded into F043) |
 | F036 | Tag pages (`/tags/{tag}`), with pinned posts (F045); the tags index ships in F033 | M | shipped |
 | F045 | Pin a post to your profile (folded into F036) | S | shipped (folded into F036) |
-| F041 | Link previews: Open Graph and Twitter cards for shared links | S | proposed |
-| F048 | Route-change focus and page announcements | S | proposed |
+| F041 | Link previews: Open Graph and Twitter cards for shared links, with route-change focus (F048) | M | specced |
+| F048 | Route-change focus and page announcements (folded into F041) | S | specced (folded into F041) |
+| F038 | Images in posts (next round, with F039 folded in) | S | proposed |
+| F039 | Post composer 2: attachment picker and drafts | S | proposed |
+| F042 | Block users | M | proposed |
+| F046 | @mentions in posts, replies and comments | M | proposed |
 | F049 | Full-text search: FTS5 trigram indexes for games and collections (removes the remaining full scans in search; review 14) | S | proposed |
 | F050 | Tag collections cost: explain the pool-connection slowdown of the top-tag total (about 265 ms per request) or serve it from a snapshot (F036 follow-up) | S | proposed |
-| F038 | Images in posts | S | proposed |
-| F042 | Block users | M | proposed |
 | F047 | Curated home picks: admin-chosen Featured games on the home page | S | proposed |
-| F039 | Post composer 2: attachment picker and drafts | S | proposed |
 | F040 | Post threads 2: mute a post's notifications and hearts on replies | S | proposed |
-| F046 | @mentions in posts, replies and comments | M | proposed |
 | F027 | Featured screenshots: owners pin up to 3 shots on the game page | S | proposed |
 | F011 | Studio sprite tools (sheet slicer and pixel editor) | M | proposed |
 | F014 | Desktop Studio: save to local folder and watch for changes | S | proposed |
@@ -509,8 +525,14 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
   - desktop: Help menu, `DesktopAbout`, tests.
   - No backend, migration or engine changes.
 
-### F048: Route-change focus and page announcements (S, proposed; added 2026-11-19; split out of F034)
-- **Pitch**: on every client-side navigation, move focus to the new page's h1 (or `#pf-main` when there is none) and announce the document title through a polite live region, except for in-page query changes (sort, page, tabs) and Back/Forward scroll restoration. Pages that already manage focus (F031 reply links, F028 sections, the creators and notifications headings) opt out through a small `useRouteFocus` contract.
+### F048: Route-change focus and page announcements (S, specced inside F041 → [spec](features/F041-link-previews-and-route-focus.md) § 0.9–0.14; added 2026-11-19; split out of F034)
+- **Folded into F041 (2026-12-13).** The final shape:
+  - After the first `PUSH`/`POP`, a page change focuses the new page's first `#pf-main h1`. It waits up to 5 s, and is cancelled by a key or pointer press or the next navigation. It waits for open dialogs to close. With no `h1`, it focuses `#pf-main`.
+  - `#pf-route-announcer` politely reads the title (without ` · Pixelforge Arcade`) whenever focus doesn't land on the `h1`.
+  - Query-only changes are untouched. Profile-section changes keep focus on the section link and announce.
+  - `<Outlet key={routeOutletKey(pathname)}>` makes every page change a fresh mount.
+  - `useRouteFocusOptOut` on Help (topic), PostPage (reply), GamePage (comment) and ProfilePostsTab (after a delete). Autofocused fields keep focus.
+- **Original pitch** (kept for history): on every client-side navigation, move focus to the new page's h1 (or `#pf-main` when there is none) and announce the document title through a polite live region, except for in-page query changes (sort, page, tabs) and Back/Forward scroll restoration. Pages that already manage focus (F031 reply links, F028 sections, the creators and notifications headings) opt out through a small `useRouteFocus` contract.
 - **User value**: screen-reader and keyboard users hear where they landed after every link, instead of staying on the link they pressed or falling back to the top of the document.
 - **Areas**: frontend (`Layout`, a hook, opt-outs on the pages that already focus). Desktop verification only.
 
@@ -563,8 +585,14 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: participants in a busy thread can step away, and replies get the same "+1" as comments.
 - **Areas**: backend (mute target: `notification_mutes` needs a nullable `game_id` or a separate table, plus `NotificationMute` gaining a post variant; reply hearts), frontend (mute buttons, Muted list rows, reply hearts). No engine changes.
 
-### F041: Link previews: Open Graph and Twitter cards for shared links (S, proposed; added 2026-11-19)
-- **Pitch**:
+### F041: Link previews: Open Graph and Twitter cards for shared links (M with F048, specced → [spec](features/F041-link-previews-and-route-focus.md); added 2026-11-19)
+- **Specced 2026-12-13, with F048 folded in.** The final shape:
+  - `src/previews.rs` matches `/games/{id}`, `/u/{u}` (and its four sections), `/p/{id}`, `/c/{id}` and `/tags/{tag}`. It swaps an escaped `<title>`/`<meta>`/canonical block into `index.html` between `<!-- pf:meta -->` markers. Unknown and hidden targets get the file unchanged.
+  - Absolute URLs and images use the existing `PUBLIC_ORIGIN` (not a new `PUBLIC_BASE_URL`). Without it there are no URLs or images.
+  - Six fixed-plan statements and the tags snapshot. A 60 s cache, cleared on unpublish, delete and moderation.
+  - Post images come from a visible attachment, else the author's avatar. Tag images come from the newest published tagged game with a thumbnail.
+  - No migration and no endpoints.
+- **Original pitch** (kept for history):
   - When the server serves the SPA (`WEB_DIST` set), it injects `<title>`, `og:title`, `og:description`, `og:image`, `og:url` and `twitter:card` meta tags into `index.html` for these routes:
     - `/games/{id}`: title and description, with the thumbnail as the image;
     - `/u/{u}`: name and bio, with the banner or else the avatar as the image;

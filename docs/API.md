@@ -2576,3 +2576,81 @@ Pins write no notifications and no feed events. Deleting a post (by its author, 
   An unknown tag still goes through the rate limit and the gate.
 - **Pin and unpin:** a 404 or 403 comes before the 429. Pinning a post that is already pinned still spends a `ThreadTools` token, the same as lock.
 - **Collections that turn private:** collections that are no longer public by the time the rows load are dropped from the page.
+
+## F041 additions
+Link previews (Open Graph and Twitter cards), with F048 route-change focus folded in (spec: `docs/features/F041-link-previews-and-route-focus.md`; § 0 there settles every ambiguity). **No API endpoint changes, no migration** (the next free number stays `0032`), and no new rate-limit bucket. This section changes what the server returns for web app pages when `WEB_DIST` is set. F048 is client-only and is described under ARCHITECTURE § F041 additions.
+
+### Configuration
+- **`PUBLIC_ORIGIN`** (existing; validated by `parse_public_origin`) is also the origin of every absolute URL in link previews (`canonical`, `og:url`, `og:image`, `twitter:image`).
+- When it is unset, previews have titles and descriptions but no URLs or images, and the card is `summary`. The server never derives the origin from `Host` or `X-Forwarded-*` for previews.
+
+### Template markers
+- The web app's `index.html` holds the default head tags between the exact markers `<!-- pf:meta -->` and `<!-- /pf:meta -->` (spec § 0.7). The server replaces that whole region, markers included, with a page-specific block.
+- An `index.html` without both markers is never modified.
+
+### Matched web routes
+The server matches the request path, ignoring the query. It splits on `/`, then percent-decodes each segment as strict UTF-8. One trailing `/` is allowed. The literal segments match ASCII case-insensitively.
+
+| Path | Previewed when | Variable segment rule |
+|---|---|---|
+| `/games/{id}` | the game exists and is published | `id`: 1–64 of `[A-Za-z0-9_-]` |
+| `/u/{username}`, `/u/{username}/posts`, `/games`, `/screenshots`, `/collections` | the user exists | `username`: 3–24 of `[A-Za-z0-9_]`, looked up case-insensitively |
+| `/p/{id}` | the post exists | as for games |
+| `/c/{id}` | the collection exists and is public | as for games |
+| `/tags/{tag}` | the tag has at least one published game (tags snapshot) | decoded, trimmed, lowercased, 1–24 characters |
+
+Every other path, a segment that breaks its rule, or a target that is unknown, unpublished or private gets `index.html` **unchanged**.
+
+### Preview content
+`N` = the display name (or the username when it is blank). Texts are cleaned (controls, bidi controls, U+2028/U+2029 and zero-width characters become spaces, whitespace collapses, trimmed) and cut to a maximum number of code points, ending with `…` when cut. All values are HTML-escaped (`& < > " '`).
+
+| Target | Title `T` (max) | Description `D` (max 200) | `og:type` | Canonical path | Image |
+|---|---|---|---|---|---|
+| Game | game title (100) | description, else `A game by {N} on Pixelforge Arcade.` | `website` | `/games/{id}` | thumbnail (large card) |
+| Profile | `{N} (@{username})` | bio, else `{N} on Pixelforge Arcade: games, posts and collections.` | `profile` | `/u/{username}` (stored case) plus `/{section}` when requested | banner (large card), else avatar (summary card) |
+| Post | `Post by {N} (@{username})` | body | `article` | `/p/{id}` | an attached published game's thumbnail, or an attached public collection's first cover (large card); else the author's avatar (summary card) |
+| Collection | collection title (100) | description, else `A collection by {N} on Pixelforge Arcade.` | `website` | `/c/{id}` | the first published game with a thumbnail, in collection order (large card) |
+| Tag | `#{tag}` | `{n} games tagged #{tag} on Pixelforge Arcade.` (`1 game tagged …`; `n` with `,` separators) | `website` | `/tags/{encodeURIComponent(tag)}` | the newest published game with the tag and a thumbnail (large card) |
+
+The block's tags, in order (the `[…]` tags only with an origin, and the image tags only with an image):
+```html
+<title>{T} · Pixelforge Arcade</title>
+<meta name="description" content="{D}" />
+[<link rel="canonical" href="{origin}{path}" />]
+<meta property="og:site_name" content="Pixelforge Arcade" />
+<meta property="og:type" content="{type}" />
+<meta property="og:title" content="{T}" />
+<meta property="og:description" content="{D}" />
+[<meta property="og:url" content="{origin}{path}" />]
+[<meta property="og:image" content="{origin}{imagePath}" />]
+[<meta property="og:image:alt" content="{alt}" />]
+<meta name="twitter:card" content="summary_large_image | summary" />
+<meta name="twitter:title" content="{T}" />
+<meta name="twitter:description" content="{D}" />
+[<meta name="twitter:image" content="{origin}{imagePath}" />]
+[<meta name="twitter:image:alt" content="{alt}" />]
+```
+- `{imagePath}` is the existing media path with its `?v={n}` version (`/media/thumbnails/…`, `/media/banners/…`, `/media/avatars/…`).
+- The block never contains `<script`, `<style`, `<base` or `http-equiv`.
+
+### Responses and caching
+- **Previewed page:**
+  - 200, `Content-Type: text/html; charset=utf-8`, `Cache-Control: no-cache`, `Vary: accept-encoding`, gzipped when accepted;
+  - no `Last-Modified` and no `ETag`;
+  - HEAD gets the same headers without a body.
+- **Not previewed:** exactly the earlier `index.html` response, byte-identical, with `Last-Modified`, 304 on `If-Modified-Since`, and `no-cache`.
+- **Status:** always 200 for these paths, as before (the SPA shows its own not-found page).
+- **The viewer doesn't matter:** cookies and `Authorization` are ignored, so the response depends only on the path.
+- **Staleness:**
+  - Previews are cached in memory for up to 60 s.
+  - Editing, unpublishing or deleting a game, editing or deleting a collection, deleting a post, and an admin `clearProfile` take effect at once.
+  - Tag counts can additionally lag by the tags snapshot's `CREATORS_TTL_SECS`.
+- `/assets/*`, `*.map`, `/`, `/index.html` and real files in `WEB_DIST` are unchanged.
+
+### Web routes
+- No new routes.
+- F048: after a client-side navigation to another page, focus moves to the new page's `h1`, or a polite live region (`#pf-route-announcer`) reads the page title. This works the same under the desktop hash router (`#/…`).
+
+### Privacy
+- Unpublished games, private collections and hidden post attachments never appear in a preview. Their paths return the same bytes and headers as an unknown id, so a preview reveals neither their titles nor whether they exist.
+- Previews show only what the public page already shows to a signed-out visitor: titles, descriptions, bios, post bodies, display names, usernames and public media.

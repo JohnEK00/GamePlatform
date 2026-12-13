@@ -1082,3 +1082,6 @@ None. Continue playing, play history and the posts sections on game and collecti
 
 ## F036 additions
 None. Tag pages and pinned posts are platform-only: there are no engine, message, game.json, bundle or player page changes. Each tag a creator sets on a game (at most 8, each at most 24 characters, lowercased; unchanged) now has its own page at `/tags/{tag}`, so a specific tag is a shareable link to the game's genre.
+
+## F041 additions
+None. Link previews and route-change focus (F048, folded in) are platform-only: there are no engine, message, game.json, bundle or player page changes. A published game's link preview uses its existing `title` (up to 100 characters shown), its `description` (the first 200 characters, line breaks collapsed) and its thumbnail. So a clear first sentence in the description and a thumbnail make the game's shared links read well. Unpublished games never get a preview.

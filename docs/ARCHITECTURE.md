@@ -2501,3 +2501,111 @@ Tag pages, with F045 pinned posts folded in (spec: `docs/features/F036-tag-pages
   - `MY_HEARTS_SQL` is `json_each(?2) j CROSS JOIN post_hearts h INDEXED BY sqlite_autoindex_post_hearts_1`. Before, `myHeart` was a full scan for signed-in viewers.
   - The `sqlite_autoindex_*` names are SQLite's names for the primary-key indexes. A migration that rebuilds these tables with a different key would make the statements and the plan test fail loudly.
   - `tests/f031.rs` `reply_page_plan_uses_the_post_index` checks the plans on connections opened both before and after `ANALYZE`.
+
+## F041 additions
+Link previews, with F048 route-change focus folded in (spec: `docs/features/F041-link-previews-and-route-focus.md`; contract: API § F041). **No migration** (the next free number stays `0032`), no endpoints, no new crates, no new rate-limit bucket, no engine changes and no Tauri capability changes.
+
+- **`src/previews.rs`** (new, backend):
+  - `match_route(path) -> Option<PreviewTarget>` (`Game`, `Profile { username_lower, section }`, `Post`, `Collection`, `Tag`);
+  - the pure `clean`, `escape` and `encode_component`;
+  - `PreviewMeta` and `render_block(meta, origin)`;
+  - the six statements below;
+  - `load_meta(state, target)`;
+  - `PreviewCache` (`AppState.previews`);
+  - the `index.html` template cache;
+  - the handler `spa_page`.
+- **SPA routing** (`routes/mod.rs`). `spa_router` takes the state. Inside the unchanged `spa_headers` and `files::compression()` layers it routes:
+  - `/` and `/index.html` → `spa_page`;
+  - `/assets` → `ServeDir` (unchanged);
+  - everything else → `ServeDir::new(dir).append_index_html_on_directories(false)`, whose own fallback is `spa_page`.
+
+  `spa_page` injects only for a matched, resolved target. Every other case is `ServeFile(index.html)`, byte-identical to before, with `Last-Modified` and 304s.
+- **Template:**
+  - `WEB_DIST/index.html` is held in memory, keyed by `(mtime, len)` and stat'ed per request.
+  - The block replaces the region from `<!-- pf:meta -->` through `<!-- /pf:meta -->`, markers included.
+  - With no markers the server never injects, and logs one `warn` per template version.
+- **Rendered-block cache:**
+  - Keys are `g:{id}`, `u:{lower}:{section}`, `p:{id}`, `c:{id}` and `t:{tag}`. Values are `Option<Arc<str>>`, so misses are cached too.
+  - TTL 60 s, at most 2,000 entries; when full, expired entries are dropped first and then everything.
+  - It is a `std::sync::Mutex`, never held across an `.await`.
+  - `clear()` runs after a successful `games::update_game`, `games::remove_game`, `collections::update_collection`, `collections::remove_collection`, `posts::remove_post` and `users::clear_profile`.
+  - Database errors are logged and served as the default, and they are not cached.
+- **Origins:** absolute URLs use `Config.public_origin` only. Without it, there are no URLs or images. `main.rs` logs `PUBLIC_ORIGIN is not set; link previews have no URLs or images` once when `WEB_DIST` is set.
+- **Tags:** `TagsSnapshot::count_of(tag)` (a binary search over the `tag ASC` index) gives the count. A snapshot error or a missing tag gives the default.
+- **Statements** (verbatim; the review-13 forms: `CROSS JOIN` fixes the order, the driving table names its index with `INDEXED BY`, and `+column` keeps filters off `idx_games_pub_*` / `idx_collections_public_updated`):
+  ```sql
+  -- GAME_PREVIEW_SQL (?1 = game id); also loads a post's attached game
+  SELECT g.id, g.title, g.description, g.thumbnail_ext, g.thumbnail_version,
+         u.username, u.display_name
+  FROM games g INDEXED BY sqlite_autoindex_games_1
+  CROSS JOIN users u ON u.id = g.owner_id
+  WHERE g.id = ?1 AND +g.published = 1;
+
+  -- PROFILE_PREVIEW_SQL (?1 = lowercased username)
+  SELECT u.id, u.username, u.display_name, u.bio, u.avatar_ext, u.avatar_version,
+         u.banner_ext, u.banner_version
+  FROM users u INDEXED BY sqlite_autoindex_users_2
+  WHERE u.username_lower = ?1;
+
+  -- POST_PREVIEW_SQL (?1 = post id)
+  SELECT p.body, p.game_id, p.collection_id,
+         u.id AS a_id, u.username, u.display_name, u.avatar_ext, u.avatar_version
+  FROM posts p INDEXED BY sqlite_autoindex_posts_1
+  CROSS JOIN users u ON u.id = p.author_id
+  WHERE p.id = ?1;
+
+  -- COLLECTION_PREVIEW_SQL (?1 = collection id); also loads a post's attached collection
+  SELECT c.id, c.title, c.description, u.username, u.display_name
+  FROM collections c INDEXED BY sqlite_autoindex_collections_1
+  CROSS JOIN users u ON u.id = c.owner_id
+  WHERE c.id = ?1 AND +c.visibility = 'public';
+
+  -- COLLECTION_COVER_SQL (?1 = collection id): the anonymous viewer's coverUrls[0]
+  SELECT g.id, g.title, g.thumbnail_ext, g.thumbnail_version
+  FROM collection_games cg INDEXED BY idx_collection_games_order
+  CROSS JOIN games g ON g.id = cg.game_id
+  WHERE cg.collection_id = ?1 AND +g.published = 1 AND g.thumbnail_ext IS NOT NULL
+  ORDER BY cg.position, cg.added_at, cg.game_id
+  LIMIT 1;
+
+  -- TAG_IMAGE_SQL (?1 = normalised tag)
+  SELECT g.id, g.title, g.thumbnail_ext, g.thumbnail_version
+  FROM game_tags t INDEXED BY idx_game_tags_tag_game
+  CROSS JOIN games g ON g.id = t.game_id
+  WHERE t.tag = ?1 AND +g.published = 1 AND g.thumbnail_ext IS NOT NULL
+  ORDER BY g.created_at DESC, g.id
+  LIMIT 1;
+  ```
+  - `sqlite_autoindex_users_2` is the `username_lower UNIQUE` index (the second unique constraint of `users` in `0001_init.sql`; no migration has rebuilt `users`). The other `sqlite_autoindex_*_1` names are the primary keys.
+  - A migration that rebuilds one of these tables must update the statements; the plan test fails loudly if it doesn't.
+  - **Cost of a cold miss:**
+    - a game, collection, profile or post: at most four indexed lookups;
+    - a collection cover: at most 100 `collection_games` rows;
+    - the tag image: one range of the tag's `game_tags` with a primary-key probe per game and a sort. That is about 3,000 rows for a top tag at 30,000 games, and the result is cached for 60 s.
+- **Plan test** `tests/f041.rs` `f041_query_plans_with_statistics`. It follows `f036`: it populates the tables, runs `ANALYZE` with STAT4, and uses connections opened before and after `ANALYZE` with real binds. Each statement must search its driving table through the named index, and `u`/`g` through `sqlite_autoindex_users_1`/`sqlite_autoindex_games_1`, with no `SCAN`. A temp B-tree is allowed only for the `ORDER BY` of the cover and tag statements.
+- **Cost test** `f041_cost` (`#[ignore]`): the F036 scale, cold and warm, each under 1 s. Numbers go in the spec's implementation notes.
+- **F048 (UI, `@webgame/ui`):**
+  - `routeFocus.ts` (new, pure): `ROUTE_FOCUS_WAIT_MS` (5000), `ROUTE_ANNOUNCE_DELAY_MS` (100), `PROFILE_SECTIONS`, `profileShellUser`, `routeChangeKind` (`none | section | page`), `routeOutletKey`, `pageAnnouncement`, `isEditableElement`.
+  - `components/RouteFocus.tsx` (new):
+    - `RouteFocusContext`;
+    - `useRouteFocusOptOut(active)`, which registers `location.key` in a layout effect;
+    - `useRouteFocusManager()`, which is used by `Layout` only.
+
+    The manager:
+    - is armed by the first `PUSH`/`POP` after the initial render (the initial location, which React Router reports as `POP`, never counts);
+    - on a page change, waits (with a `MutationObserver` on `document.body`, up to 5 s, cancelled by `keydown`/`pointerdown` or the next navigation) for the first `#pf-main h1` (or `.pf-empty`, which falls back to `#pf-main`) and for no `[aria-modal="true"]`;
+    - then focuses it with `preventScroll`, unless the page opted out or an editable field inside `#pf-main` has focus;
+    - announces the title through `#pf-route-announcer` when focus doesn't land on the `h1`;
+    - for profile-section changes, keeps focus (or restores it to the current section link) and announces.
+  - `components/Layout.tsx`:
+    - `<Outlet key={routeOutletKey(pathname)} />`, so a page change always mounts a fresh page while profile sections keep the shell;
+    - the live region `p#pf-route-announcer.pf-sr-only[role=status][aria-live=polite][aria-atomic=true]` last in `.pf-app`;
+    - the context provider.
+  - Opt-outs: `HelpPage` (valid `?topic=`), `PostPage` (`?reply=`), `GamePage` (`?comment=`) and `ProfilePostsTab` (`focusPostsHeading`).
+  - CSS: `.pf-main:focus { outline: none }`, and `.pf-main h1[tabindex="-1"]:focus:not(:focus-visible) { outline: none }`.
+  - `apps/web/index.html` holds the default meta block between the F041 markers.
+- **Desktop:** no source changes. The hash router's `useLocation`/`useNavigationType` drive F048, and native-menu navigation (a `location.hash` set) is a `POP`.
+- **Ownership:**
+  - backend-dev: `src/previews.rs` (new), `src/lib.rs`, `src/main.rs`, `src/routes/mod.rs`, `src/tags_snapshot.rs`, the six clear hooks in `routes/games.rs`, `routes/collections.rs`, `routes/posts.rs` and `routes/users.rs`, `tests/f041.rs` (new), `backend/README.md`.
+  - frontend-dev: `apps/web/index.html`, `routeFocus.ts` (new), `components/RouteFocus.tsx` (new), `components/Layout.tsx`, `pages/HelpPage.tsx`, `pages/PostPage.tsx`, `pages/GamePage.tsx`, `pages/ProfileSections.tsx`, `styles.css`, `index.ts`, `packages/ui/README.md` and tests.
+  - desktop-dev: `src/__tests__/f041.desktop.test.tsx` (new).
