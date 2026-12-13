@@ -7,6 +7,7 @@ import { useToast } from "../context/toast";
 import { Comments } from "../components/Comments";
 import { ConfirmDialog, ProgressBar, Skeleton, Spinner, TagChip, UserLink } from "../components/common";
 import { PageError } from "../components/PageStates";
+import { useRouteFocusOptOut } from "../components/RouteFocus";
 import { clearGameSave, discardPendingCloudSave, GamePlayer, hasGameSave } from "../components/GamePlayer";
 import { GameAchievements } from "../components/Achievements";
 import { FavoriteButton } from "../components/Favorite";
@@ -372,6 +373,8 @@ export function GamePage() {
   const sectionTarget = sectionElementId(searchParams.get("section"));
   // F006: `?comment={id}` permalinks (a query, so it works under the desktop HashRouter).
   const focusCommentId = searchParams.get("comment") || null;
+  // F048: the comment permalink focuses the comment itself.
+  useRouteFocusOptOut(focusCommentId !== null);
   const gameLoaded = !!game && game.id === id;
 
   // F004 `?section=versions` / F015 `?section=screenshots` (feed and profile links; a query works under HashRouter,

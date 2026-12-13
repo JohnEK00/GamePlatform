@@ -15,6 +15,7 @@ pub mod extract;
 pub mod locks;
 pub mod models;
 pub mod notifications;
+pub mod previews;
 pub mod ratelimit;
 pub mod routes;
 pub mod screenshots;
@@ -57,6 +58,9 @@ pub struct AppState {
     /// Review 14 M1: published tags with counts for `GET /api/tags`, the unfiltered tags index
     /// and the unfiltered tags count of `GET /api/search` (same TTL).
     pub tags: tags_snapshot::TagsCache,
+    /// F041: rendered link-preview blocks (60 s, misses too) and the `index.html` template.
+    /// Cleared by writes that can hide or change a target.
+    pub previews: previews::PreviewCache,
     /// Review 14 H1: search requests running at once (`SEARCH_CONCURRENCY` permits,
     /// `try_acquire`; see [`routes::search::gated`]).
     pub search_slots: Arc<tokio::sync::Semaphore>,
@@ -95,6 +99,7 @@ impl AppState {
             creators: creators_snapshot::CreatorsCache::new(),
             explore: collections_snapshot::ExploreCache::new(),
             tags: tags_snapshot::TagsCache::new(),
+            previews: previews::PreviewCache::new(),
             search_slots: Arc::new(tokio::sync::Semaphore::new(config.search_concurrency)),
             export_slots: Arc::new(tokio::sync::Semaphore::new(EXPORT_SLOTS)),
             image_slots: Arc::new(tokio::sync::Semaphore::new(IMAGE_SLOTS)),

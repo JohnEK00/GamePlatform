@@ -645,6 +645,8 @@ pub async fn clear_profile(state: &AppState, user_id: &str) -> AppResult<()> {
     .bind(user_id)
     .execute(&state.db)
     .await?;
+    // F041: the cleared name, bio and images leave link previews at once.
+    state.previews.clear();
     state
         .storage
         .remove_images(&state.storage.avatars_dir(), user_id)

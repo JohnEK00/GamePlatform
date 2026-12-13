@@ -127,6 +127,9 @@ body {
 .pf-skiplink:focus {
   top: 12px;
 }
+/* F048: route-change focus lands on #pf-main or the page h1; keyboard users keep the :focus-visible ring. */
+.pf-main:focus { outline: none; }
+.pf-main h1[tabindex="-1"]:focus:not(:focus-visible) { outline: none; }
 .pf-muted {
   color: var(--pf-muted);
 }

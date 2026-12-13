@@ -60,6 +60,10 @@ async fn serve(config: Config) -> anyhow::Result<()> {
              X-Forwarded-Proto headers (set PUBLIC_ORIGIN in production)"
         ),
     }
+    // F041: previews never derive an origin from `Host`.
+    if config.web_dist.is_some() && config.public_origin.is_none() {
+        tracing::info!("PUBLIC_ORIGIN is not set; link previews have no URLs or images");
+    }
     if !config.admin_usernames.is_empty() {
         tracing::info!(
             count = config.admin_usernames.len(),

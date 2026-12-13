@@ -6,6 +6,7 @@ import { PageError } from "../components/PageStates";
 import { CopyLinkButton } from "../components/CopyLinkButton";
 import { PostCard, PostCardSkeleton } from "../components/PostCard";
 import { PostThread } from "../components/PostThread";
+import { useRouteFocusOptOut } from "../components/RouteFocus";
 import { profilePath } from "../profile";
 import { postShareUrl } from "../share";
 import { useAsync, useDocumentTitle } from "../util";
@@ -19,6 +20,8 @@ export function PostPage() {
   const { id = "" } = useParams();
   const [searchParams] = useSearchParams();
   const replyId = searchParams.get("reply") || null;
+  // F048: PostThread focuses the reply itself.
+  useRouteFocusOptOut(replyId !== null);
   const api = useApi();
   const config = useConfig();
   const navigate = useNavigate();

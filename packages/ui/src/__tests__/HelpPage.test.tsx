@@ -93,7 +93,12 @@ describe("HelpPage (F037)", () => {
     expect(qs("uploading")).toEqual(["How do I make a game?", "What can I upload?", "How do I update a game?"]);
     expect(qs("screenshots")).toEqual(["How do I take a screenshot?"]);
     expect(qs("collections")).toEqual(["What are collections?"]);
-    expect(qs("posts")).toEqual(["Who sees my posts?", "Can I keep a post at the top of my profile?", "How do I control notifications?"]);
+    expect(qs("posts")).toEqual([
+      "Who sees my posts?",
+      "Can I keep a post at the top of my profile?",
+      "What shows when I share a link?",
+      "How do I control notifications?",
+    ]);
     expect(qs("reporting")).toEqual(["How do I report something?", "Is it safe to play games here?"]);
     expect(qs("desktop")).toEqual(["What does the desktop app add?", "How do I connect to a different server?"]);
   });
@@ -106,6 +111,10 @@ describe("HelpPage (F037)", () => {
     };
     expect(answer("posts", "Can I keep a post at the top of my profile?")).toBe(
       "Yes. In the Posts section of your profile, choose Pin to profile on one of your posts. It shows first on your profile with a Pinned label until you unpin it. You can pin one post at a time.",
+    );
+    // F041: the link preview entry, directly after the pinned post one.
+    expect(answer("posts", "What shows when I share a link?")).toBe(
+      "Links to games, profiles, posts, public collections and tags show a preview card in chat apps and social sites, with a title, a short description and an image. Links to unpublished games and private collections show only the site name, like any other Pixelforge Arcade link.",
     );
     expect(answer("playing", "How do I find games?").endsWith(
       "lists the people who make them. Select a tag on a game page or in Search to see every game with that tag and the collections that feature them.",

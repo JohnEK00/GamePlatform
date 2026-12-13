@@ -316,6 +316,18 @@ export { useSetMute, useMuteToggle, useMuteToasts, muteToastText } from "./compo
 export { FileDrop } from "./components/FileDrop";
 export type { FileDropProps } from "./components/FileDrop";
 export { Layout, Header, Footer, Logo, RequireAuth } from "./components/Layout";
+// F048: route-change focus and page announcements
+export { useRouteFocusOptOut } from "./components/RouteFocus";
+export {
+  ROUTE_FOCUS_WAIT_MS,
+  ROUTE_ANNOUNCE_DELAY_MS,
+  PROFILE_SECTIONS,
+  profileShellUser,
+  routeChangeKind,
+  routeOutletKey,
+  pageAnnouncement,
+  isEditableElement,
+} from "./routeFocus";
 // F034: navigation and shared page parts.
 export { MenuSheet } from "./components/MenuSheet";
 export { PageHeader, Breadcrumbs } from "./components/PageHeader";

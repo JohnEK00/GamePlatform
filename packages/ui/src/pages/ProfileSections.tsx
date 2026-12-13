@@ -7,6 +7,7 @@ import { RecentAchievements } from "../components/Achievements";
 import { EmptyState, ErrorState, Pagination } from "../components/common";
 import { GameGrid } from "../components/GameCard";
 import { PostComposer } from "../components/PostComposer";
+import { useRouteFocusOptOut } from "../components/RouteFocus";
 import { ProfileCollections } from "../components/ProfileCollections";
 import { ProfilePosts, type ProfilePostsHandle } from "../components/ProfilePosts";
 import { ProfileScreenshots } from "../components/ProfileScreenshots";
@@ -240,6 +241,8 @@ export function ProfilePostsTab() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const listRef = useRef<ProfilePostsHandle>(null);
   const focusHeading = !!(location.state as PostsLocationState | null)?.focusPostsHeading;
+  // F048: the heading focus below replaces Layout's h1 focus for this navigation.
+  useRouteFocusOptOut(focusHeading);
   const reload = ctx?.reload;
 
   useEffect(() => {

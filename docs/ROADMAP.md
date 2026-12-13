@@ -152,8 +152,8 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F044 | Posts about this game, on game pages (folded into F043) | S | shipped (folded into F043) |
 | F036 | Tag pages (`/tags/{tag}`), with pinned posts (F045); the tags index ships in F033 | M | shipped |
 | F045 | Pin a post to your profile (folded into F036) | S | shipped (folded into F036) |
-| F041 | Link previews: Open Graph and Twitter cards for shared links, with route-change focus (F048) | M | specced |
-| F048 | Route-change focus and page announcements (folded into F041) | S | specced (folded into F041) |
+| F041 | Link previews: Open Graph and Twitter cards for shared links, with route-change focus (F048) | M | shipped |
+| F048 | Route-change focus and page announcements (folded into F041) | S | shipped (folded into F041) |
 | F038 | Images in posts (next round, with F039 folded in) | S | proposed |
 | F039 | Post composer 2: attachment picker and drafts | S | proposed |
 | F042 | Block users | M | proposed |
@@ -525,7 +525,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
   - desktop: Help menu, `DesktopAbout`, tests.
   - No backend, migration or engine changes.
 
-### F048: Route-change focus and page announcements (S, specced inside F041 → [spec](features/F041-link-previews-and-route-focus.md) § 0.9–0.14; added 2026-11-19; split out of F034)
+### F048: Route-change focus and page announcements (S, shipped inside F041 → [spec](features/F041-link-previews-and-route-focus.md) § 0.9–0.14; added 2026-11-19; split out of F034)
 - **Folded into F041 (2026-12-13).** The final shape:
   - After the first `PUSH`/`POP`, a page change focuses the new page's first `#pf-main h1`. It waits up to 5 s, and is cancelled by a key or pointer press or the next navigation. It waits for open dialogs to close. With no `h1`, it focuses `#pf-main`.
   - `#pf-route-announcer` politely reads the title (without ` · Pixelforge Arcade`) whenever focus doesn't land on the `h1`.
@@ -585,7 +585,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: participants in a busy thread can step away, and replies get the same "+1" as comments.
 - **Areas**: backend (mute target: `notification_mutes` needs a nullable `game_id` or a separate table, plus `NotificationMute` gaining a post variant; reply hearts), frontend (mute buttons, Muted list rows, reply hearts). No engine changes.
 
-### F041: Link previews: Open Graph and Twitter cards for shared links (M with F048, specced → [spec](features/F041-link-previews-and-route-focus.md); added 2026-11-19)
+### F041: Link previews: Open Graph and Twitter cards for shared links (M with F048, shipped → [spec](features/F041-link-previews-and-route-focus.md); added 2026-11-19)
 - **Specced 2026-12-13, with F048 folded in.** The final shape:
   - `src/previews.rs` matches `/games/{id}`, `/u/{u}` (and its four sections), `/p/{id}`, `/c/{id}` and `/tags/{tag}`. It swaps an escaped `<title>`/`<meta>`/canonical block into `index.html` between `<!-- pf:meta -->` markers. Unknown and hidden targets get the file unchanged.
   - Absolute URLs and images use the existing `PUBLIC_ORIGIN` (not a new `PUBLIC_BASE_URL`). Without it there are no URLs or images.

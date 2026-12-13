@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "../api/types";
@@ -9,6 +9,7 @@ import { currentLocation, makeClient, renderWith } from "./postRender";
 const tree = (
   <Routes>
     <Route element={<Layout />}>
+      <Route path="creators" element={<h1>Creators</h1>} />
       <Route path="*" element={<p>page</p>} />
     </Route>
   </Routes>
@@ -168,6 +169,19 @@ describe("MenuSheet (F034, narrow)", () => {
     await act(async () => fireEvent.click(within(dlg).getByRole("link", { name: "Creators" })));
     expect(currentLocation()).toBe("/creators");
     expect(sheet()).toBeNull();
+    // F048: useModal hands focus back to the toggle, then the route-focus routine moves it to the new page's h1.
+    const h1 = screen.getByRole("heading", { level: 1, name: "Creators" });
+    await waitFor(() => expect(document.activeElement).toBe(h1));
+    expect(h1.getAttribute("tabindex")).toBe("-1");
+    expect(document.getElementById("pf-route-announcer")!.textContent).toBe("");
+  });
+
+  it("F048: Escape after opening the sheet on /creators returns focus to the toggle, not the h1", async () => {
+    await renderWith(makeClient(viewer), tree, "/creators", viewer);
+    await open();
+    await act(async () => fireEvent.keyDown(document.activeElement!, { key: "Escape" }));
+    expect(sheet()).toBeNull();
+    expect(document.activeElement).toBe(toggle());
   });
 
   it("searching navigates to /search?q= and closes (F033)", async () => {

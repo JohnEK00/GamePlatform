@@ -9,7 +9,9 @@ import { NotificationBell } from "./NotificationBell";
 import { useCollectionsSupported } from "./collectionsSupport";
 import { MenuSheet } from "./MenuSheet";
 import { PageLoading } from "./PageStates";
+import { RouteFocusContext, useRouteFocusManager } from "./RouteFocus";
 import { SearchBox } from "./SearchBox";
+import { routeOutletKey } from "../routeFocus";
 
 export function Logo() {
   return (
@@ -354,6 +356,8 @@ export function Layout() {
   useEffect(() => {
     window.scrollTo?.({ top: 0 });
   }, [location.pathname]);
+  // F048: focus the new page's h1 after a navigation, or announce its title (declared after the scroll effect).
+  const announcement = useRouteFocusManager();
   return (
     <div className="pf-app">
       <a href="#pf-main" className="pf-skiplink" onClick={(e) => {
@@ -363,10 +367,16 @@ export function Layout() {
         Skip to content
       </a>
       <Header />
-      <main id="pf-main" className="pf-main" tabIndex={-1}>
-        <Outlet />
-      </main>
+      <RouteFocusContext.Provider value={true}>
+        <main id="pf-main" className="pf-main" tabIndex={-1}>
+          {/* F048: a page change always mounts a fresh page; profile sections share the shell's key. */}
+          <Outlet key={routeOutletKey(location.pathname)} />
+        </main>
+      </RouteFocusContext.Provider>
       <Footer />
+      <p id="pf-route-announcer" className="pf-sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {announcement}
+      </p>
     </div>
   );
 }

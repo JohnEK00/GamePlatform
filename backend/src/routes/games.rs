@@ -837,6 +837,8 @@ pub async fn update_game(
         }
     }
     tx.commit().await?;
+    // F041: an unpublished or retitled game stops (or changes) its link preview at once.
+    state.previews.clear();
     if first_publish {
         // F007 L2: in the background after the commit (resumable via notification_fanouts).
         state.fan_out.kick(&state.db);
@@ -1109,6 +1111,8 @@ pub async fn remove_game(state: &AppState, id: &str) -> AppResult<()> {
         .bind(id)
         .execute(&state.db)
         .await?;
+    // F041: the game (and a post's or collection's image of it) stops previewing at once.
+    state.previews.clear();
     for (sid,) in &shots {
         crate::screenshots::remove_screenshot_files(&state.storage, sid).await;
     }

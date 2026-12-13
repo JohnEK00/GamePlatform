@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { User } from "../api/types";
@@ -16,6 +16,7 @@ afterEach(() => {
 const tree = (
   <Routes>
     <Route element={<Layout />}>
+      <Route path="settings" element={<h1>Settings</h1>} />
       <Route path="*" element={<p>page</p>} />
     </Route>
   </Routes>
@@ -153,6 +154,8 @@ describe("Layout header (F034, wide)", () => {
     await act(async () => fireEvent.click(within(menu()).getByRole("menuitem", { name: "Settings" })));
     expect(currentLocation()).toBe("/settings");
     expect(screen.queryByRole("menu")).toBeNull();
+    // F048: the menu unmounts and focus lands on the new page's h1.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Settings" })));
     await openMenu();
     await act(async () => fireEvent.click(within(menu()).getByRole("menuitem", { name: "Log out" })));
     expect(screen.queryByRole("menu")).toBeNull();

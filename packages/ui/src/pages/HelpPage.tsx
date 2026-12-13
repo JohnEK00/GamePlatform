@@ -1,6 +1,7 @@
 import { Fragment, useEffect, type ReactNode } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { PageHeader } from "../components/PageHeader";
+import { useRouteFocusOptOut } from "../components/RouteFocus";
 import { helpPath, isHelpTopicId, type HelpTopicId } from "../nav";
 import { useDocumentTitle } from "../util";
 
@@ -149,6 +150,10 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
         a: "Yes. In the Posts section of your profile, choose Pin to profile on one of your posts. It shows first on your profile with a Pinned label until you unpin it. You can pin one post at a time.",
       },
       {
+        q: "What shows when I share a link?",
+        a: "Links to games, profiles, posts, public collections and tags show a preview card in chat apps and social sites, with a title, a short description and an image. Links to unpublished games and private collections show only the site name, like any other Pixelforge Arcade link.",
+      },
+      {
         q: "How do I control notifications?",
         a: (
           <>
@@ -203,6 +208,8 @@ export function HelpPage() {
   const [params] = useSearchParams();
   const location = useLocation();
   const topic = params.get("topic");
+  // F048: a valid topic focuses its own heading, so Layout only announces the page.
+  useRouteFocusOptOut(isHelpTopicId(topic));
 
   useEffect(() => {
     if (!isHelpTopicId(topic)) return;

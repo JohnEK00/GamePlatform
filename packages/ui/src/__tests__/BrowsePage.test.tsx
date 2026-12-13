@@ -79,7 +79,7 @@ describe("BrowsePage (F032)", () => {
     await setup(path);
     expect(h1().tagName).toBe("H1");
     expect(h1().className).toContain("pf-section-title");
-    expect(h1().textContent).toBe(`${heading}1`);
+    expect(h1().textContent).toBe(`${heading} 1`);
     expect(h1().querySelector(".pf-section-title__count")!.textContent).toBe("1");
     expect(document.title).toBe(title);
     const section = document.getElementById("pf-browse")!;

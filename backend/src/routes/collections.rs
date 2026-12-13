@@ -481,6 +481,8 @@ pub async fn remove_collection(state: &AppState, id: &str) -> AppResult<()> {
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    // F041: the collection stops previewing at once.
+    state.previews.clear();
     Ok(())
 }
 
@@ -607,6 +609,8 @@ pub async fn update_collection(
         .bind(&id)
         .execute(&state.db)
         .await?;
+        // F041: a collection made private (or retitled) changes its link preview at once.
+        state.previews.clear();
     }
     let row = load_collection(&state, &id, Some(&user.id), true).await?;
     Ok(Json(

@@ -394,6 +394,8 @@ pub async fn admin_resolve_report(
                 .bind(&report.target_id)
                 .execute(&state.db)
                 .await?;
+            // F041: a moderated game stops previewing at once (like `games::update_game`).
+            state.previews.clear();
         }
         ("delete", "game") => remove_game(&state, &report.target_id).await?,
         ("delete", "screenshot") => remove_screenshot(&state, &report.target_id).await?,

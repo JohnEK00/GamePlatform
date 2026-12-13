@@ -60,7 +60,8 @@ export function BrowsePage() {
         <div className="pf-browse__head">
           <h1 id="pf-browse-title" className="pf-section-title">
             {q ? `Results for ${LQ}${q}${RQ}` : tag ? `#${tag}` : "Browse games"}
-            {games.data && <span className="pf-muted pf-section-title__count">{games.data.total}</span>}
+            {/* The space keeps the heading's text (and accessible name) "Browse games 50", as in the other titles with counts. */}
+            {games.data && <> <span className="pf-muted pf-section-title__count">{games.data.total}</span></>}
           </h1>
           {/* A sort order, not tabs: a toggle-button group (aria-pressed). */}
           <ToggleGroup label="Sort games" items={SORT_ITEMS} value={sort} onChange={(k) => update({ sort: k === "new" ? null : k })} />

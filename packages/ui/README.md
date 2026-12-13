@@ -125,6 +125,17 @@ Each destination has one home per surface (the data lives in `nav.ts`):
 - **Footer:** brand and three columns: Play (Browse, Creators, Tags), Create (Studio, Docs, Upload) and Arcade (About, Help, Report a problem).
 - `aria-current="page"` marks the current page in the navs and breadcrumbs. The account items use `accountLinkCurrent`.
 
+### Route focus (F048)
+
+`Layout` moves focus after each client-side navigation to another page (never on the first location, and never for startup `replace` redirects; query-only changes are left to the page):
+
+- It renders `<Outlet key={routeOutletKey(pathname)} />`, so a page change always mounts a fresh page. The profile shell and its sections share one key.
+- It waits up to 5 s (`ROUTE_FOCUS_WAIT_MS`) for the first `#pf-main h1`, and for no open `[aria-modal="true"]` dialog, then focuses it with `preventScroll` (adding `tabindex="-1"`). A page with only a `.pf-empty` state, or none by the deadline, focuses `#pf-main` instead. A key or pointer press during the wait cancels it.
+- When focus doesn't land on the `h1` (the page opted out, a field inside `#pf-main` already has focus, or `#pf-main` got it), the polite live region `#pf-route-announcer` reads the page title without ` · Pixelforge Arcade` (`pageAnnouncement`).
+- Profile section changes keep focus on the section link (or restore it to the current one) and always announce.
+
+A page that focuses something itself after a navigation calls `useRouteFocusOptOut(condition)` at the top of the component, before any early return (Help `?topic=`, Post `?reply=`, Game `?comment=`, the Posts section after a delete). Layout then only announces. The hook does nothing outside `Layout`.
+
 ## Exports
 
 Everything is exported from the package root (`src/index.ts` is the source of truth). Main groups:
@@ -156,6 +167,7 @@ Everything is exported from the package root (`src/index.ts` is the source of tr
 - **Studio:** `StudioPreview`, `CodeEditor`, `PublishDialog`, `OpenGameDialog`, `STUDIO_TEMPLATES`, the zip writer/reader (`createZip`, `createZipAsync`, `readZip`, `MAX_OPEN_ZIP_BYTES`) and the project helpers (`buildBundleZip`, `validateProject`, `projectFromZip`, `projectFromFileList`, …), `STUDIO_OPEN_FOLDER_EVENT`.
 - **Pages:** `HomePage`, `BrowsePage`, `GamePage`, `UploadPage`, `EditGamePage`, `DashboardPage`, `GameStatsPage`, `FavoritesPage`, `PlayHistoryPage`, `FeedPage`, `StudioPage`, `AdminPage`, `ProfilePage`, `FollowListPage`, `CreatorsPage`, `SearchPage`, `TagPage`, `SettingsPage`, `NotificationsPage`, `LoginPage`, `RegisterPage`, `DocsPage`, `NotFoundPage`, `AboutPage`, `HelpPage` (+ `HELP_TOPICS`).
 - **Navigation and page parts (F034):** `MenuSheet`, `PageHeader` (`PageHeaderProps`), `Breadcrumbs` (`Crumb`), `PageError` (404 shows `NotFoundPage`; otherwise an h2 `ErrorState` with Try again), `PageLoading`, and from `nav.ts`: `MAIN_NAV`, `SHEET_GROUPS`, `ACCOUNT_ITEMS`, `visibleItems`, `FOOTER_COLUMNS`, `accountLinkCurrent`, `HELP_TOPIC_IDS`, `isHelpTopicId`, `helpPath` and the types `NavItem`, `HelpTopicId`. `EmptyState` and `ErrorState` accept `headingLevel?: 2 | 3` (default 3). `ErrorState` says "Can't reach the server" for network errors (status 0).
+- **Route focus (F048):** `useRouteFocusOptOut`, and from `routeFocus.ts`: `ROUTE_FOCUS_WAIT_MS`, `ROUTE_ANNOUNCE_DELAY_MS`, `PROFILE_SECTIONS`, `profileShellUser`, `routeChangeKind`, `routeOutletKey`, `pageAnnouncement`, `isEditableElement`. `Layout` renders the `#pf-route-announcer` live region.
 - **Utils:** `formatCount`, `formatDate`, `timeAgo`, `formatScore`, `formatTimeUntil`, `errorMessage`, `looksLikeZip`, `gameVersionsPath`, …
 
 ### ApiClient

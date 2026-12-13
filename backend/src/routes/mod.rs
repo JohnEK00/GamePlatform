@@ -33,11 +33,12 @@ use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde_json::json;
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
-use tower_http::services::{ServeDir, ServeFile};
+use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
 
 use crate::AppState;
 use crate::error::AppError;
+use crate::previews;
 
 pub const UPLOAD_BODY_LIMIT: usize = 60 * 1024 * 1024;
 pub const IMAGE_BODY_LIMIT: usize = 3 * 1024 * 1024;
@@ -427,13 +428,25 @@ pub const SPA_ASSET_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
 /// - `*.map` is never served (404), even if a build left source maps in `WEB_DIST`.
 /// - Text responses are gzipped ([`files::compression`]); `ServeDir` validates with
 ///   `Last-Modified`, which is the same for both encodings.
-fn spa_router(dir: &std::path::Path) -> Router {
-    let index = dir.join("index.html");
+///
+/// F041: `/`, `/index.html` and every path that isn't a real file go through
+/// [`previews::spa_page`], which injects link-preview tags for matched, resolved targets and
+/// otherwise serves `index.html` exactly as before (`ServeFile`, with `Last-Modified` and 304s).
+fn spa_router(state: AppState, dir: &std::path::Path) -> Router {
+    use axum::handler::Handler;
+    let page = previews::spa_page.with_state(state.clone());
     Router::new()
+        .route("/", get(previews::spa_page))
+        .route("/index.html", get(previews::spa_page))
         .nest_service("/assets", ServeDir::new(dir.join("assets")))
-        .fallback_service(ServeDir::new(dir).fallback(ServeFile::new(index)))
+        .fallback_service(
+            ServeDir::new(dir)
+                .append_index_html_on_directories(false)
+                .fallback(page),
+        )
         .layer(axum::middleware::from_fn(spa_headers))
         .layer(files::compression())
+        .with_state(state)
 }
 
 /// Percent-decode a URL path for the `.map` check (invalid escapes are kept as they are).
@@ -490,7 +503,7 @@ pub fn router(state: AppState) -> Router {
         .merge(public_router(&state).layer(public_cors()));
 
     app = match &state.config.web_dist {
-        Some(dir) => app.fallback_service(spa_router(dir)),
+        Some(dir) => app.fallback_service(spa_router(state.clone(), dir)),
         None => app.fallback(not_found_fallback),
     };
 

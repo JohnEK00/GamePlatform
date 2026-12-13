@@ -55,6 +55,15 @@ impl TagsSnapshot {
         self.by_count.is_empty()
     }
 
+    /// F041: the count of one tag (exact, byte-wise match), by binary search over `by_name`
+    /// (`tag ASC` in byte order).
+    pub fn count_of(&self, tag: &str) -> Option<i64> {
+        self.by_name
+            .binary_search_by(|&i| self.by_count[i].tag.as_str().cmp(tag))
+            .ok()
+            .map(|pos| self.by_count[self.by_name[pos]].count)
+    }
+
     /// The `GET /api/tags` list.
     pub fn top(&self) -> Vec<TagCount> {
         self.by_count.iter().take(TOP_TAGS).cloned().collect()
@@ -133,6 +142,31 @@ mod tests {
         assert!(s.page(TagSort::Count, -3, 0).is_empty());
         assert_eq!(s.top().len(), 5);
         assert!(TagsSnapshot::default().is_empty());
+    }
+
+    #[test]
+    fn count_of_finds_exact_tags() {
+        let s = TagsSnapshot::from_rows(vec![
+            ("puzzle".into(), 3),
+            ("arcade".into(), 5),
+            ("Z".into(), 1),
+            ("a/b".into(), 2),
+            ("é".into(), 4),
+        ]);
+        assert_eq!(s.count_of("puzzle"), Some(3));
+        assert_eq!(s.count_of("arcade"), Some(5));
+        assert_eq!(s.count_of("Z"), Some(1));
+        assert_eq!(s.count_of("a/b"), Some(2));
+        assert_eq!(s.count_of("é"), Some(4));
+        assert_eq!(s.count_of("z"), None);
+        assert_eq!(s.count_of("Puzzle"), None);
+        assert_eq!(s.count_of("puzzl"), None);
+        assert_eq!(s.count_of(""), None);
+        assert_eq!(TagsSnapshot::default().count_of("puzzle"), None);
+        let many = TagsSnapshot::from_rows((0..500).map(|i| (format!("t{i}"), i)).collect());
+        for i in 0..500 {
+            assert_eq!(many.count_of(&format!("t{i}")), Some(i));
+        }
     }
 
     #[test]

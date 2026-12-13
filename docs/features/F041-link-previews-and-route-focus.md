@@ -1,6 +1,6 @@
 # F041: Link previews (with F048 route-change focus and page announcements)
 
-Status: **specced**. Size: **M** (two S items folded into one round). Areas: backend, frontend, desktop (verification only). Engine: none.
+Status: **shipped**. Size: **M** (two S items folded into one round). Areas: backend, frontend, desktop (verification only). Engine: none.
 
 Size breakdown:
 - **backend (F041):** a new `src/previews.rs` that matches five SPA routes, loads a little public data with six fixed-plan statements, renders an escaped block of `<title>`/`<meta>`/`<link rel="canonical">` tags, and puts it into `index.html` between two markers. It also has a 60-second in-memory cache. `spa_router` routes `/`, `/index.html` and the `index.html` fallback through it. `TagsSnapshot::count_of`, and cache clears in six existing write paths. A plan test with statistics present, and an ignored cost test. **No migration, no endpoints, no new crates.**
@@ -495,3 +495,15 @@ As listed in § 4 desktop-dev.
 3. Unset `PUBLIC_ORIGIN`: titles still change, and there are no images or `og:url`.
 4. With a screen reader: follow a game card from Browse; you land on the game's heading. Use the menu sheet at 375 px to open Creators; focus goes to `Creators`. Switch profile sections; you hear `Posts · Mia` and focus stays on the section link. Press a key while a slow page loads; focus stays where you put it.
 5. On desktop, View → Creators focuses the heading. Opening the app doesn't move focus.
+
+## Implementation notes (as shipped)
+- **Backend:**
+  - **Seventh cache-clear hook.** The admin report action `unpublish` (`routes/reports.rs`) also clears the preview cache, so a moderated game stops previewing at once.
+  - **No stale inserts.** `PreviewCache::insert` takes the generation number it read before its lookup, and `clear()` bumps that number. A lookup that started before a clear can't put a stale block back.
+  - **HEAD requests.** `spa_page` answers HEAD itself: an empty body with the page's `Content-Length`. A HEAD sent with `Accept-Encoding: gzip` gets no `Content-Encoding`, as with `ServeFile` before.
+  - **Whitespace.** The block replaces only the markers' own text, so it inherits the template's indentation, and an empty line follows it.
+  - **Empty post body.** A post with an empty body gets `content=""` as its description.
+  - **Cost** (release, F036 scale): every route takes 0.2–0.5 ms. A cold top-tag preview takes 8.5 ms.
+- **Frontend:**
+  - **Detecting navigations.** The route-focus manager and the opt-out registry tell navigations apart by React Router's location object, not by `location.key`. A navigation that only sets `window.location.hash`, such as the desktop native menu, leaves no history state, so its key is `"default"`, the same as the initial location's. Rule § 0.17 now holds for the first and for consecutive menu navigations. `RouteFocus.hash.test.tsx` covers this.
+  - **Browse heading.** The `h1` has a space before its count, so screen readers read "Browse games 50" rather than "Browse games50".

@@ -600,6 +600,8 @@ pub async fn remove_post(state: &AppState, id: &str) -> AppResult<()> {
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    // F041: the post stops previewing at once.
+    state.previews.clear();
     Ok(())
 }
 
