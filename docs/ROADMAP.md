@@ -5,7 +5,27 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 
 **Direction (2026-11-17, set by the user):** new work should improve the **platform itself**: more pages, UI improvements, public profile pages, and letting people post. Platform items (profiles, posts, home and discovery, navigation and search, new pages) come first. Engine-only and notification-plumbing items (F025, F026) move to the bottom. Creation tools (F011, F014) and the desktop library (F010) sit in between.
 
-**Cycle plan (2026-12-13):** F036 (with F045) shipped. This round ships **F041** (S) with **F048** (S) folded in, as one M round ([spec](features/F041-link-previews-and-route-focus.md)).
+**Cycle plan (2026-12-13, second update):** F041 (with F048) shipped. This round ships **F038** (S) with **F039** (S) folded in, as one M round ([spec](features/F038-images-in-posts-and-composer-2.md)).
+- **Why F038 now:** posts are the platform's main way to talk, but they're text only. Creators can't show work in progress, and players can't share a moment. The image pipeline (F005 re-encode, decode budget, image slots, busy refund, sandboxed media) already exists, so images cost one table, two endpoints and a card grid. F041 previews immediately make an image post's link show its image.
+- **Why F039 folds in:** both change the same form. F038 adds `Add images`, and F039 adds `Attach` and drafts. Doing them apart would rewrite `PostComposer` twice. F039 needs no server change, so the backend round stays the F038 work.
+- **Why not F042 or F046 first:** F042 (block users) touches every social write path and read filter, and F046 (@mentions) should follow it, so blocks apply to mentions from day one. Both are M on their own. F038 + F039 is what players will see most.
+- **Why F049 and F050 stay out:** both are backend quality work with their own plan and cost tests. The backend round already has a migration, a pipeline, two endpoints, sweeps and a plan test. They run together as the next quality round.
+- **Decisions:**
+  - **Two-step upload.** `POST /api/post-images` returns an id; `POST /api/posts` takes `images: [{ id, alt }]`. Errors show per image, uploads overlap with typing, and the post endpoint stays JSON.
+  - **Limits:** 0–4 images per post; PNG, JPEG or WebP; ≤ 2 MB; 64–4,096 px. Unposted uploads expire after 24 h, with at most 8 per user, swept on upload and at startup.
+  - **Re-encoding** reuses `decode_rgb` and adds the EXIF orientation. The longer side is scaled to ≤ 2,048, with a 960 px JPEG thumbnail. No metadata is kept.
+  - **Rate limit:** an own bucket, `Limit::PostImage` (30/hour), so posting never locks out avatar and banner changes (`Limit::Image`). It uses the F005 slot and refund rules.
+  - **Storage:** `data/post-images/` at `/media/post-images` with the screenshot media headers.
+  - **Alt text** is optional: one line, ≤ 400 code points, the shared forbidden set. The composer nudges with `Add description` and an `ALT` badge.
+  - **Image-only posts** are allowed (an empty body with at least one image).
+  - **Moderation** is per post: delete removes the files, and admin report rows show the first image.
+  - **Previews:** the first image wins over the attachment and the avatar.
+  - **Drafts** (`localStorage`, per user, in try/catch) keep the text and the attachment, never images. They are removed on post, discard and logout.
+- **Query plans:** nine new statements plus one report-row join, all in the review-13 forms (`INDEXED BY` on the partial and primary-key indexes, `CROSS JOIN` from `json_each`), a plan test with statistics present, and an ignored `f038_cost` test at the F036 scale.
+- **Migration:** `0032_f038.sql`. The next free number becomes `0033`.
+- **Next after this cycle:** F042 (block users), then F046 (@mentions), then F049 with F050 (search and tag collection costs) as one quality round.
+
+**Earlier cycle (2026-12-13):** F036 (with F045) shipped. That round shipped **F041** (S) with **F048** (S) folded in, as one M round ([spec](features/F041-link-previews-and-route-focus.md)).
 - **Why F041 now:** every page added since F028 has a Copy link or Share button, but a pasted link still unfurls as a bare "Pixelforge Arcade". Previews are how a small platform's links get clicked outside it. They make every profile, post, collection and tag page we've built more valuable at no UI cost.
 - **Why F048 folds in:** with this many pages and the F034 menu sheet, keyboard and screen-reader users lose their place after every link. F048 is all frontend (`Layout` plus four opt-outs), and F041 is mostly backend (one module plus an `index.html` marker block). They share no files, so the round stays balanced.
 - **Why not F038 or F042 first:** both need a migration and touch the posting write paths. F041 + F048 needs no migration and finishes the "more pages" work with sharing and accessibility polish.
@@ -154,12 +174,13 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F045 | Pin a post to your profile (folded into F036) | S | shipped (folded into F036) |
 | F041 | Link previews: Open Graph and Twitter cards for shared links, with route-change focus (F048) | M | shipped |
 | F048 | Route-change focus and page announcements (folded into F041) | S | shipped (folded into F041) |
-| F038 | Images in posts (next round, with F039 folded in) | S | proposed |
-| F039 | Post composer 2: attachment picker and drafts | S | proposed |
+| F038 | Images in posts (up to 4, with alt text), with composer 2 (F039): attachment picker and drafts | M | specced |
+| F039 | Post composer 2: attachment picker and drafts (folded into F038) | S | specced (folded into F038) |
 | F042 | Block users | M | proposed |
 | F046 | @mentions in posts, replies and comments | M | proposed |
 | F049 | Full-text search: FTS5 trigram indexes for games and collections (removes the remaining full scans in search; review 14) | S | proposed |
 | F050 | Tag collections cost: explain the pool-connection slowdown of the top-tag total (about 265 ms per request) or serve it from a snapshot (F036 follow-up) | S | proposed |
+| F051 | Share a screenshot as a post: pick one of your F015 screenshots in the composer (F038 follow-up) | S | proposed |
 | F047 | Curated home picks: admin-chosen Featured games on the home page | S | proposed |
 | F040 | Post threads 2: mute a post's notifications and hearts on replies | S | proposed |
 | F027 | Featured screenshots: owners pin up to 3 shots on the game page | S | proposed |
@@ -566,13 +587,23 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: new visitors understand the site, and common questions stop being dead ends.
 - **Areas**: frontend (two pages, footer links), desktop (menu wiring).
 
-### F038: Images in posts (S, proposed; after F030)
-- **Pitch**: one optional image per post (the F005 re-encode pipeline, a thumbnail in the feed, the lightbox on the permalink), or "attach a screenshot" from your own F015 gallery.
+### F038: Images in posts (M with F039, specced → [spec](features/F038-images-in-posts-and-composer-2.md); after F030)
+- **Specced 2026-12-13, with F039 folded in.** The final shape:
+  - Up to **4** images per post (not one), uploaded first through `POST /api/post-images` (PNG/JPEG/WebP ≤ 2 MB, 64–4,096 px, `Limit::PostImage` 30/hour, F005 slots and refunds). `POST /api/posts` then takes `images: [{ id, alt }]`. Unposted uploads expire after 24 h, with at most 8 per user, and `DELETE /api/post-images/{id}` discards one.
+  - Re-encoded with the EXIF orientation applied, the longer side scaled to ≤ 2,048, a 960 px thumbnail, and no metadata. Stored in `data/post-images/` and served at `/media/post-images` with the screenshot headers.
+  - Optional one-line alt text (≤ 400). Image-only posts are allowed.
+  - Every `PostCard` shows a 1–4 grid with a lightbox. Admin post report rows show the first image, and deleting a post deletes its files. F041 post previews use the first image.
+  - Migration `0032_f038.sql` (`post_images` and three indexes).
+  - "Attach a screenshot from your gallery" moved to **F051**.
+- **Original pitch** (kept for history): one optional image per post (the F005 re-encode pipeline, a thumbnail in the feed, the lightbox on the permalink), or "attach a screenshot" from your own F015 gallery.
 - **User value**: dev-log posts with work-in-progress art, and sharing a favourite moment with followers.
 - **Areas**: backend (post image column + storage), frontend (composer attach, card image). No engine changes.
 
-### F039: Post composer 2: attachment picker and drafts (S, proposed; after F030)
-- **Pitch**:
+### F039: Post composer 2: attachment picker and drafts (S, specced inside F038 → [spec](features/F038-images-in-posts-and-composer-2.md) § 0.11, § 0.13–0.14)
+- **Folded into F038 (2026-12-13).** The final shape:
+  - `📎 Attach` opens a dialog with **Games** (your published games and favorites, or a search through `GET /api/games?q=&sort=relevance`) and **Collections** (your public collections, or a search through `GET /api/search/collections`) tabs.
+  - Drafts live in `localStorage["webgame.posts.draft.{userId}"]` (in try/catch), holding the text and attachment but never images. They are restored with `Draft restored. Discard draft`, `?attach=` wins over them, they're dropped after 30 days, and they're removed on post, discard and logout.
+- **Original pitch** (kept for history):
   - An **Attach** button in the F030 composer opens a dialog with two tabs:
     - **Games:** search published games by title through `GET /api/games?q=`, plus your favorites;
     - **Collections:** your public collections from `GET /api/users/me/collections`.
@@ -675,3 +706,9 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: the platform can promote jam winners, new creators and seasonal games instead of whatever rates highest, which keeps the top of the home page fresh.
 - **Areas**: backend (one table, two endpoints, `AdminUser`), frontend (`Featured` source, game page button, admin list), desktop (verification). No engine changes.
 - **Depends on**: F032.
+
+### F051: Share a screenshot as a post (S, proposed; added 2026-12-13; split out of F038)
+- **Pitch**: a **Screenshots** tab in the F039 attach dialog (or `Add images → From my screenshots`) lists your F015 screenshots. Picking one creates a pending post image server-side by copying the stored file (`POST /api/post-images` with `{ screenshotId }` instead of a file; no decode, the same `Limit::PostImage` and pending cap), with the caption as the default alt text. The lightbox gains `Share as a post`, which opens your composer with the image added.
+- **User value**: the F005 📷 button becomes a one-step way to share a moment with followers, instead of download-then-upload.
+- **Areas**: backend (a JSON variant of the upload endpoint, a file copy), frontend (picker tab, lightbox action), desktop (verification). No engine changes.
+- **Depends on**: F038.

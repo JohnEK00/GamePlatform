@@ -10,8 +10,11 @@ services:
     environment:
       # Required: a long random secret, e.g. `openssl rand -hex 32`.
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
-      # Public URL players reach the server at (used by /play pages).
-      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:8080}
+      # Required: the public URL players reach the server at, e.g. https://arcade.example.
+      # Used by /play pages and by link previews (F041: canonical, og:url and og:image).
+      # There is no default, so a deploy can't publish localhost URLs in cached preview
+      # cards. For a local run use PUBLIC_ORIGIN=http://localhost:8080 (review 15 L3).
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?set PUBLIC_ORIGIN (e.g. http://localhost:8080 for a local run)}
       # Comma-separated usernames that get the admin role (applied at startup and on
       # register). WARNING: register the admin accounts FIRST and list only existing
       # accounts. A listed username that is not registered yet becomes admin for

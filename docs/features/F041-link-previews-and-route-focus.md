@@ -195,7 +195,7 @@ When the kind is `"section"` and no page routine is pending:
 /** F048: this page moves focus itself after this navigation (Layout announces the title instead). No-op outside Layout. */
 export function useRouteFocusOptOut(active: boolean): void;
 ```
-- It registers `location.key` in a `useLayoutEffect` with deps `[active, location.key]`. It must be a layout effect so it lands before the routine's checks, which run in `Layout`'s passive effect and in mutation callbacks.
+- It registers the current location object in a `useLayoutEffect` with deps `[active, location, inLayout]`. It does not use `location.key`, which is `"default"` for every hash-set navigation (see the implementation notes; review 15 L5). It must be a layout effect so it lands before the routine's checks, which run in `Layout`'s passive effect and in mutation callbacks.
 - It is read at **settle** time, so a component that mounts after the data has loaded (the profile sections) still counts.
 - Used by exactly these four pages, each with the condition that makes it focus something itself:
   | Page | Condition | What the page focuses (unchanged) |

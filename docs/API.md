@@ -2594,7 +2594,7 @@ The server matches the request path, ignoring the query. It splits on `/`, then 
 | Path | Previewed when | Variable segment rule |
 |---|---|---|
 | `/games/{id}` | the game exists and is published | `id`: 1–64 of `[A-Za-z0-9_-]` |
-| `/u/{username}`, `/u/{username}/posts`, `/games`, `/screenshots`, `/collections` | the user exists | `username`: 3–24 of `[A-Za-z0-9_]`, looked up case-insensitively |
+| `/u/{username}`, and its sections `/u/{username}/posts`, `/u/{username}/games`, `/u/{username}/screenshots`, `/u/{username}/collections` (not the top-level `/games`) | the user exists | `username`: 3–24 of `[A-Za-z0-9_]`, looked up case-insensitively |
 | `/p/{id}` | the post exists | as for games |
 | `/c/{id}` | the collection exists and is public | as for games |
 | `/tags/{tag}` | the tag has at least one published game (tags snapshot) | decoded, trimmed, lowercased, 1–24 characters |
@@ -2654,3 +2654,115 @@ The block's tags, in order (the `[…]` tags only with an origin, and the image 
 ### Privacy
 - Unpublished games, private collections and hidden post attachments never appear in a preview. Their paths return the same bytes and headers as an unknown id, so a preview reveals neither their titles nor whether they exist.
 - Previews show only what the public page already shows to a signed-out visitor: titles, descriptions, bios, post bodies, display names, usernames and public media.
+
+## F038 additions
+Images in posts, with F039 composer 2 (attachment picker and drafts) folded in (spec: `docs/features/F038-images-in-posts-and-composer-2.md`; § 0 there settles every ambiguity). All earlier rules apply, including F005 (image pipeline, busy 503, refunds), F028 (forbidden set), F030/F031/F036 (posts) and F041 (previews). There are two new endpoints, one changed endpoint, one new rate-limit bucket and a new media path. F039 is client-only: the picker uses existing endpoints, and drafts live on the device.
+
+### Types
+```ts
+type PostImage = {
+  id: string;                          // UUID v4
+  imageUrl: string;                    // "/media/post-images/{id}.png" or ".jpg" (full size, longer side ≤ 2048)
+  thumbUrl: string;                    // "/media/post-images/{id}_t.jpg" (fits 960×960, never upscaled)
+  width: number;                       // of the stored full image (after scaling and EXIF orientation)
+  height: number;
+  alt: string;                         // "" = no description; plain text, one line, ≤ 400 code points
+}
+
+type PostImageUpload = {
+  id: string;                          // UUID v4; pass it in CreatePostRequest.images
+  imageUrl: string;
+  thumbUrl: string;
+  width: number;
+  height: number;
+  expiresAt: string;                   // RFC3339 millis Z: upload time + 24 h; after it, the id can't be posted
+}
+
+type CreatePostImageRef = {
+  id: string;                          // a PostImageUpload id of the caller's, not yet posted, not expired
+  alt?: string | null;                 // null/absent = ""; see "Alt text rules"
+}
+
+type Post = {
+  ...F036,
+  images: PostImage[];                 // F038: 0–4, in the order they were posted; the same for every viewer. Older servers omit it (treat as []).
+}
+
+type CreatePostRequest = {
+  ...F030,
+  images?: CreatePostImageRef[] | null; // F038: 0–4; null, absent and [] mean none
+}
+```
+- `Post.body` may be `""` when `images` is non-empty. Clients render no body paragraph then.
+- `Report` rows with `targetType: "post"`: `targetImageUrl` and `targetImageFullUrl` are the post's first image's `thumbUrl` and `imageUrl` while it exists; otherwise null (as before).
+
+### Endpoints
+| Method | Path | Body / Query | Response |
+|---|---|---|---|
+| POST 🔒 | /api/post-images | multipart, field `image` (PNG/JPEG/WebP ≤ 2 MB) | 201 `PostImageUpload` |
+| DELETE 🔒 uploader | /api/post-images/{id} | – | 204 |
+
+**`POST /api/post-images`**, checked in this order:
+1. Auth → 401.
+2. `Limit::PostImage` → 429 `rate_limited` with `Retry-After`.
+3. Multipart (body limit 3 MiB → 413 `payload_too_large`; malformed → 400 `bad_request`). Field `image`; other fields are ignored. Missing or empty → 422 `image file is required`.
+4. Over 2 MB → 413 `payload_too_large` `image must be at most 2MB`. Not PNG, JPEG or WebP by magic bytes → 422 `image must be a PNG, JPEG or WebP image`.
+5. Up to 20 expired pending images (anyone's) are deleted. This never fails the request.
+6. The caller already has **8** pending (unposted, unexpired) images → 422 `You have 8 images waiting to be posted; post or remove some first`.
+7. More than 2 image decodes running server-wide → 503 `unavailable` `The server is busy, try again in a few seconds` with `Retry-After: 5`. The token is refunded.
+8. Decode and re-encode (the F005 rules) → 422 `image could not be decoded`, `image must be between 64 and 4096 pixels per side`, or `image is too large to process; use fewer pixels or 8-bit color`. A 422 keeps the token spent; a 5xx refunds it.
+9. 201 `PostImageUpload`. The pending cap is checked again atomically with the insert; losing that race → the step 6 422.
+
+Processing: the EXIF orientation is applied, the longer side is scaled down to 2,048 when larger, alpha is flattened on black, and the image is re-encoded as PNG (PNG input, unless that PNG is over 4 MiB) or JPEG quality 90. The thumbnail is JPEG quality 80 within 960 × 960. No metadata (EXIF, XMP, text chunks, ICC) is kept.
+
+**`DELETE /api/post-images/{id}`:** auth → 401. Only a pending image uploaded by the caller can be deleted; anything else (unknown, someone else's, already posted) → 404 `not_found` `Image not found`. 204 deletes the row and its files. No rate limit.
+
+### Changed: `POST /api/posts`
+F030 steps 1–5 are unchanged, except that the body rule allows an empty body (0–500 code points after trimming) when `images` has at least one entry. Without images it stays 1–500, and the message stays `body must be 1–500 characters` in both cases. Then:
+
+6. **Image list rules**, first failure wins (422 `validation`):
+   - more than 4 entries → `A post can have at most 4 images`;
+   - the same `id` twice → `Each image can be added only once`;
+   - each `alt`, in list order, by the "Alt text rules" below.
+7. **The 24-hour cap** (F030 step 6) → 422, unchanged.
+8. **Attaching:** each image, in list order, must be a pending image uploaded by the author, created less than 24 hours ago. Otherwise → 422 `Image {k} is no longer available; upload it again` (`k` 1-based), and nothing is created: the post, the other images and the cap are unchanged. Steps 7 and 8 and the feed event run in one transaction.
+9. 201 `Post` with `images` in list order.
+
+A post can combine images with a game or collection attachment. Images can't be added, removed or reordered after posting.
+
+### Alt text rules (`images[].alt`)
+| Step | Rule | Message |
+|---|---|---|
+| 1 | `null` or absent → `""`; leading and trailing whitespace is trimmed | – |
+| 2 | at most 400 Unicode scalar values | `alt must be at most 400 characters` |
+| 3 | no character from the shared forbidden set (F028, with the review 11 additions), including `\n` | `alt must be plain text` |
+
+The stored and returned alt is the result of step 1.
+
+### Changed endpoints (read side)
+- Every response that carries a `Post` carries `images`: `GET /api/posts/{id}`, `GET /api/users/{u}/posts`, `GET /api/games/{id}/posts`, `GET /api/collections/{id}/posts`, `GET /api/feed` (`postCreated`), `UserProfileResponse.pinnedPost`, and the F031 lock and F045 pin responses.
+- `DELETE /api/posts/{id}` and the report action `delete` also delete the post's images and their files.
+- `POST /api/reports` with `targetType: "post"`: when the body is empty, `targetPreview` is `Image post`.
+- `GET /api/admin/reports`: post rows carry the first image as `targetImageUrl`/`targetImageFullUrl` (see Types).
+
+### Media
+- `GET /media/post-images/{id}.{png|jpg}` and `/media/post-images/{id}_t.jpg`.
+- Headers: as `/media/screenshots` (`Cache-Control: public, max-age=3600` on 200/304, `no-store` otherwise; `X-Content-Type-Options: nosniff`; `Content-Security-Policy: sandbox`).
+- The bytes of an id never change, so URLs carry no `?v=`. After a delete or expiry they return 404.
+
+### Link previews (F041)
+`/p/{id}` for a post with images uses the **first image** (`imageUrl`, full size) as `og:image`/`twitter:image`, with `og:image:alt` = its alt text (cleaned, at most 200 code points), or the preview title `Post by {N} (@{username})` when the alt is empty. The card is `summary_large_image`. This comes before the F041 attachment and avatar rules. When the body is empty, the description is `{N} shared an image.` or `{N} shared {n} images.`
+
+### Rate limits
+- `POST /api/post-images`: **`Limit::PostImage`, 30 per hour, per user** (its own bucket, separate from `Limit::Image` and `Limit::Screenshot`). Refunded on a busy 503 and on 5xx; kept on 4xx.
+- `DELETE /api/post-images/{id}`: no limit.
+- `POST /api/posts` keeps `Limit::Post` and the 25-per-24-hours cap, so at most 100 images per user can be posted per day.
+
+### Web routes
+- No new routes. `/u/{username}/posts?attach=` keeps working and takes precedence over a draft's attachment.
+- **Drafts (F039, client only):** the web and desktop apps keep the unsent post text and attachment per user in `localStorage["webgame.posts.draft.{userId}"]`. They never keep images. Logging out removes the draft.
+
+### Privacy
+- Uploaded images lose all metadata, including GPS location.
+- A pending image is reachable only by its URL (a random UUID) and expires after 24 hours. Nothing lists pending images.
+- Images are as public as their post. Report previews show the first image to admins only while the post exists.

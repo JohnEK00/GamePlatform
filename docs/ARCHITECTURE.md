@@ -2588,7 +2588,7 @@ Link previews, with F048 route-change focus folded in (spec: `docs/features/F041
   - `routeFocus.ts` (new, pure): `ROUTE_FOCUS_WAIT_MS` (5000), `ROUTE_ANNOUNCE_DELAY_MS` (100), `PROFILE_SECTIONS`, `profileShellUser`, `routeChangeKind` (`none | section | page`), `routeOutletKey`, `pageAnnouncement`, `isEditableElement`.
   - `components/RouteFocus.tsx` (new):
     - `RouteFocusContext`;
-    - `useRouteFocusOptOut(active)`, which registers `location.key` in a layout effect;
+    - `useRouteFocusOptOut(active)`, which registers the current location object (React Router's, not `location.key`) in a layout effect (review 15 L5);
     - `useRouteFocusManager()`, which is used by `Layout` only.
 
     The manager:
@@ -2609,3 +2609,121 @@ Link previews, with F048 route-change focus folded in (spec: `docs/features/F041
   - backend-dev: `src/previews.rs` (new), `src/lib.rs`, `src/main.rs`, `src/routes/mod.rs`, `src/tags_snapshot.rs`, the six clear hooks in `routes/games.rs`, `routes/collections.rs`, `routes/posts.rs` and `routes/users.rs`, `tests/f041.rs` (new), `backend/README.md`.
   - frontend-dev: `apps/web/index.html`, `routeFocus.ts` (new), `components/RouteFocus.tsx` (new), `components/Layout.tsx`, `pages/HelpPage.tsx`, `pages/PostPage.tsx`, `pages/GamePage.tsx`, `pages/ProfileSections.tsx`, `styles.css`, `index.ts`, `packages/ui/README.md` and tests.
   - desktop-dev: `src/__tests__/f041.desktop.test.tsx` (new).
+
+## F038 additions
+Images in posts, with F039 composer 2 folded in (spec: `docs/features/F038-images-in-posts-and-composer-2.md`; contract: API § F038). There is one migration, `0032_f038.sql`, after which the next free number becomes `0033`. One new rate-limit bucket (`Limit::PostImage`). No new crates, no engine changes and no Tauri capability changes.
+
+- **Migration `0032_f038.sql`** (verbatim):
+  ```sql
+  -- F038 (+ F039): images in posts (docs/ARCHITECTURE.md § F038 additions).
+
+  -- 1. Uploaded post images. A row is pending (post_id and position NULL) from the upload until
+  --    POST /api/posts attaches it. Pending rows expire 24 hours after upload and are swept.
+  CREATE TABLE post_images (
+      id          TEXT PRIMARY KEY,                                  -- UUID v4; also the file stem
+      uploader_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      post_id     TEXT REFERENCES posts(id) ON DELETE CASCADE,       -- NULL while pending
+      position    INTEGER,                                           -- 0-3 once attached; NULL while pending
+      ext         TEXT NOT NULL,                                     -- 'png' | 'jpg' (the full image)
+      width       INTEGER NOT NULL,                                  -- of the stored full image
+      height      INTEGER NOT NULL,
+      bytes       INTEGER NOT NULL,                                  -- size of the stored full image
+      alt         TEXT NOT NULL DEFAULT '',                          -- set when attached; 0-400 code points
+      created_at  TEXT NOT NULL,                                     -- RFC3339 millis Z (upload time)
+      CHECK ((post_id IS NULL) = (position IS NULL)),
+      CHECK (position IS NULL OR position BETWEEN 0 AND 3)
+  );
+  -- 2. A post's images in order: read assembly, previews, report rows, remove_post and the
+  --    ON DELETE CASCADE from posts. NULLs are distinct in a UNIQUE index, so pending rows never collide.
+  CREATE UNIQUE INDEX idx_post_images_post_pos ON post_images(post_id, position);
+  -- 3. The per-uploader pending cap (8) and its guarded insert.
+  CREATE INDEX idx_post_images_pending ON post_images(uploader_id, created_at) WHERE post_id IS NULL;
+  -- 4. Expired pending uploads, oldest first (the sweep on upload and at startup).
+  CREATE INDEX idx_post_images_expiry ON post_images(created_at) WHERE post_id IS NULL;
+  ```
+  - No `posts` column changes. Nothing references `post_images`, and it has no triggers.
+  - The `uploader_id` cascade has no supporting full index. There is no account-delete endpoint, and a deleted user's posted images go with their posts through `post_id`.
+- **Storage:** `data/post-images/{id}.{png|jpg}` and `{id}_t.jpg` (`Storage::post_images_dir`, created by `ensure_dirs`). Writes use the F005 temp-file-and-rename helper, generalised as `screenshots::write_image_set(dir, id, p)` / `remove_image_set(dir, id)`. The screenshot helpers delegate to them.
+- **Media:** `/media/post-images` is a `nest_service` with `screenshot_media_headers` (`public, max-age=3600` / `no-store`, `nosniff`, `CSP: sandbox`), like `/media/banners`.
+- **Pipeline** (`screenshots.rs`):
+  - `decode_rgb` also returns the decoder's EXIF `Orientation`, read before `from_decoder`. Screenshots and banners ignore it, so their output is unchanged.
+  - `process_post_image`: `decode_rgb`, then `imageops::thumbnail` to fit 2,048 when larger, then the orientation applied with `rotate90/180/270` and the flips. The full image is PNG for PNG input (JPEG quality 90 when the PNG is over 4 MiB) and JPEG quality 90 otherwise; the thumbnail is JPEG quality 80 within 960 (`fit_size`).
+  - It runs under an `image_slots` permit in `spawn_blocking`, with the F005 refund rules on `Limit::PostImage`.
+  - `imageops::resize` isn't used: its float intermediate for a 4,096-px source would exceed the decode budget.
+- **Routes:** `routes/post_images.rs` (new) has `upload_post_image`, `delete_post_image` and `sweep_expired_pending`. `routes/posts.rs` gains `validate_post_text`, `validate_alt`, the image steps in `create_post`, `Post.images` in `posts_for`, and file removal in `remove_post`.
+- **Statements** (verbatim; the review-13 forms: `INDEXED BY` on the driving table, and `CROSS JOIN` from `json_each`):
+  ```sql
+  -- PENDING_COUNT_SQL (?1 = uploader id, ?2 = cutoff = now − 24 h): the pre-check
+  SELECT COUNT(*) FROM post_images INDEXED BY idx_post_images_pending
+  WHERE uploader_id = ?1 AND post_id IS NULL AND created_at > ?2;
+
+  -- PENDING_INSERT_SQL (?1 id, ?2 uploader id, ?3 ext, ?4 width, ?5 height, ?6 bytes, ?7 now,
+  --                     ?8 cutoff = now − 24 h, ?9 cap = 8); 0 rows → the cap 422
+  INSERT INTO post_images (id, uploader_id, ext, width, height, bytes, created_at)
+  SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
+  WHERE (SELECT COUNT(*) FROM post_images INDEXED BY idx_post_images_pending
+         WHERE uploader_id = ?2 AND post_id IS NULL AND created_at > ?8) < ?9;
+
+  -- EXPIRED_PENDING_SQL (?1 = cutoff, ?2 = limit; -1 = all)
+  SELECT id FROM post_images INDEXED BY idx_post_images_expiry
+  WHERE post_id IS NULL AND created_at <= ?1
+  ORDER BY created_at
+  LIMIT ?2;
+  -- then for each id; its files are removed only when this deleted a row:
+  DELETE FROM post_images WHERE id = ?1 AND post_id IS NULL;
+
+  -- DELETE_PENDING_SQL (?1 = image id, ?2 = caller id); 0 rows → 404
+  DELETE FROM post_images WHERE id = ?1 AND uploader_id = ?2 AND post_id IS NULL;
+
+  -- ATTACH_IMAGE_SQL (?1 post id, ?2 position, ?3 alt, ?4 image id, ?5 author id, ?6 cutoff = now − 24 h);
+  -- inside create_post's BEGIN IMMEDIATE transaction, after the guarded insert; 0 rows → 422, rollback
+  UPDATE post_images INDEXED BY sqlite_autoindex_post_images_1
+  SET post_id = ?1, position = ?2, alt = ?3
+  WHERE id = ?4 AND uploader_id = ?5 AND post_id IS NULL AND created_at > ?6;
+
+  -- POST_IMAGES_FOR_SQL (?1 = JSON array of the page's post ids): posts_for, once per call;
+  -- grouped by post_id and sorted by position in Rust
+  SELECT pi.post_id, pi.position, pi.id, pi.ext, pi.width, pi.height, pi.alt
+  FROM json_each(?1) j
+  CROSS JOIN post_images pi INDEXED BY idx_post_images_post_pos ON pi.post_id = j.value;
+
+  -- POST_IMAGE_IDS_SQL (?1 = post id): remove_post, inside its transaction before the delete
+  SELECT id FROM post_images INDEXED BY idx_post_images_post_pos WHERE post_id = ?1;
+
+  -- POST_IMAGES_PREVIEW_SQL (?1 = post id): previews.rs, at most 4 rows
+  SELECT pi.id, pi.ext, pi.alt
+  FROM post_images pi INDEXED BY idx_post_images_post_pos
+  WHERE pi.post_id = ?1
+  ORDER BY pi.position;
+
+  -- REPORT_SELECT gains (and selects pi.id AS pi_id, pi.ext AS pi_ext):
+  LEFT JOIN post_images pi INDEXED BY idx_post_images_post_pos
+    ON r.target_type = 'post' AND pi.post_id = r.target_id AND pi.position = 0
+  ```
+  - `sqlite_autoindex_post_images_1` is the `id TEXT PRIMARY KEY` index. A migration that rebuilds `post_images` must update these statements; the plan test fails loudly if it doesn't.
+  - Both partial indexes need `post_id IS NULL` in the `WHERE`, and every statement that names them repeats it.
+  - **Cost:** the read assembly adds one statement per page (one index range per post, at most 4 rows each). An upload adds an index count and at most 20 expired deletes. A preview adds one range of at most 4 rows.
+- **Deletes:** `remove_post` reads `POST_IMAGE_IDS_SQL` in its transaction, deletes the post (the rows cascade), commits, and then removes the files (best effort). A crash in between leaves orphan files for the startup sweep.
+- **Startup sweep:** `sweep_stale_files` gains `sweep_post_image_files`: `sweep_expired_pending(state, -1)`, then every file in `post_images_dir` whose `id_of_file` has no row, and stray `.*.tmp` files.
+- **Previews** (`previews.rs`): the `Post` arm runs `POST_IMAGES_PREVIEW_SQL` first. The first image (its `imageUrl`, large card) wins over the F041 attachment and avatar images. An empty body gives `{N} shared an image.` / `{N} shared {n} images.` The cache is unchanged, and `remove_post` already clears it.
+- **Plan test** `tests/f038.rs` `f038_query_plans_with_statistics`. It follows `f041`: it populates the tables, runs `ANALYZE` with STAT4, and uses connections opened before and after `ANALYZE` with real binds.
+  - The pending statements search `idx_post_images_pending (uploader_id=? AND created_at>?)`.
+  - The expiry statement searches `idx_post_images_expiry (created_at<?)` with no temp B-tree.
+  - The attach and delete statements use `sqlite_autoindex_post_images_1 (id=?)`.
+  - The read, ids, preview and report statements use `idx_post_images_post_pos`; the preview has no temp B-tree.
+  - There is no `SCAN` of `post_images`, and `user_posts_page_sql()` keeps its plan.
+- **Cost test** `f038_cost` (`#[ignore]`): the F036 scale plus 60,000 posted and 5,000 pending images; profile, feed, permalink, cold preview and admin report list, each under 1 s.
+- **UI** (`@webgame/ui`):
+  - `posts.ts`: image constants, `POST_COMPOSER_HINT`, `postImagesOf`, `postImageLabel`, `postImageFallbackAlt`, `singleImageRatio`, `checkPostImageFile`, `normalizeAltText`, `validateAltText`, `canSubmitPost`.
+  - `postDraft.ts` (new): `localStorage["webgame.posts.draft.{userId}"]` with `{ v: 1, body, attach, savedAt }`, a 30-day maximum age, and every access in try/catch.
+  - `components/PostImages.tsx` (new): the 1–4 grid and `PostImageLightbox`.
+  - `components/AltTextDialog.tsx` (new) and `components/AttachDialog.tsx` (new; Games and Collections tabs over `listGames` (`owner: "me"` and `q`), `listMyFavorites`, `listMyCollections` and `searchCollections`).
+  - `components/PostComposer.tsx`: image tiles with a sequential upload queue, paste, the description dialog, `Attach`, and drafts.
+  - `components/PostCard.tsx` renders `PostImages` after the body, and skips an empty body.
+  - `context/auth.tsx`: logout removes the user's draft.
+  - `pages/AdminPage.tsx`: the post report thumbnail. `pages/HelpPage.tsx`: two entries.
+- **Desktop.** No source changes. Image URLs are absolute on the configured server, and the CSP `img-src` already allows `http:`, `https:` and `blob:`.
+- **Ownership:**
+  - backend-dev: `migrations/0032_f038.sql` (new), `src/storage.rs`, `src/screenshots.rs`, `src/ratelimit.rs`, `src/routes/post_images.rs` (new), `src/routes/posts.rs`, `src/routes/reports.rs`, `src/routes/mod.rs`, `src/previews.rs`, `src/lib.rs`, `tests/f038.rs` (new), whole-`Post` comparisons in existing suites, `backend/README.md`.
+  - frontend-dev: `api/types.ts`, `api/client.ts`, `posts.ts`, `postDraft.ts` (new), `components/PostImages.tsx` (new), `components/AltTextDialog.tsx` (new), `components/AttachDialog.tsx` (new), `components/PostComposer.tsx`, `components/PostCard.tsx`, `context/auth.tsx`, `pages/AdminPage.tsx`, `pages/HelpPage.tsx`, `styles.css`, `index.ts`, `packages/ui/README.md` and tests.
+  - desktop-dev: `src/__tests__/f038.desktop.test.tsx` (new).

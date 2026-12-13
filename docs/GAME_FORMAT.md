@@ -1085,3 +1085,6 @@ None. Tag pages and pinned posts are platform-only: there are no engine, message
 
 ## F041 additions
 None. Link previews and route-change focus (F048, folded in) are platform-only: there are no engine, message, game.json, bundle or player page changes. A published game's link preview uses its existing `title` (up to 100 characters shown), its `description` (the first 200 characters, line breaks collapsed) and its thumbnail. So a clear first sentence in the description and a thumbnail make the game's shared links read well. Unpublished games never get a preview.
+
+## F038 additions
+None. Images in posts and the composer's attachment picker and drafts (F039, folded in) are platform-only: there are no engine, message, game.json, bundle or player page changes. Games can't post images or read posts. A screenshot a player saves with the F005 tray (Download) can be added to a post like any other PNG, up to 2 MB.
