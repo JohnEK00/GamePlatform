@@ -45,14 +45,24 @@ pub struct Config {
     /// F007: `pollAfterSecs` of `GET /api/notifications/unread-count`
     /// (`NOTIFICATION_POLL_SECS`, default 60, 15-600).
     pub notification_poll_secs: u64,
-    /// Review 14 H1: search statements running at once (`SEARCH_CONCURRENCY`, default 2,
-    /// 1 to `db::POOL_SIZE - 1`), so search never holds every pool connection.
+    /// Review 14 H1: search statements running at once (`SEARCH_CONCURRENCY`, 1 to
+    /// `db::POOL_SIZE - 1`), so search never holds every pool connection. Review 15 M1: the
+    /// default is 3, one more than `routes::search::SEARCHES_PER_KEY`, so a single client
+    /// (rate-limit key) can never hold every permit; 3 of the 8 connections leaves 5 for
+    /// ordinary pages.
     pub search_concurrency: usize,
+    /// Review 15 M1: how long a search waits, first come first served, for a free search
+    /// permit before answering 503 (not an environment variable; [`DEFAULT_SEARCH_WAIT`]).
+    /// Zero: never wait (tests that only care about the 503).
+    pub search_wait: std::time::Duration,
 }
 
-pub const DEFAULT_SEARCH_CONCURRENCY: usize = 2;
+pub const DEFAULT_SEARCH_CONCURRENCY: usize = 3;
 
-/// `SEARCH_CONCURRENCY`: unset → 2, otherwise an integer from 1 to `POOL_SIZE - 1` (it must
+/// Review 15 M1: the default [`Config::search_wait`].
+pub const DEFAULT_SEARCH_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// `SEARCH_CONCURRENCY`: unset → 3, otherwise an integer from 1 to `POOL_SIZE - 1` (it must
 /// stay below the pool size, so ordinary pages always keep connections).
 pub fn parse_search_concurrency(value: Option<&str>) -> Result<usize, String> {
     let max = crate::db::POOL_SIZE as usize - 1;
@@ -279,6 +289,7 @@ impl Config {
             search_concurrency: parse_search_concurrency(
                 env_nonempty("SEARCH_CONCURRENCY").as_deref(),
             )?,
+            search_wait: DEFAULT_SEARCH_WAIT,
         })
     }
 
@@ -309,6 +320,7 @@ impl Config {
             creators_ttl: std::time::Duration::ZERO,
             notification_poll_secs: DEFAULT_NOTIFICATION_POLL_SECS,
             search_concurrency: DEFAULT_SEARCH_CONCURRENCY,
+            search_wait: DEFAULT_SEARCH_WAIT,
         }
     }
 }
@@ -322,7 +334,8 @@ mod tests {
 
     #[test]
     fn search_concurrency_values() {
-        assert_eq!(parse_search_concurrency(None), Ok(2));
+        assert_eq!(parse_search_concurrency(None), Ok(3));
+        assert_eq!(parse_search_concurrency(Some("2")), Ok(2));
         assert_eq!(parse_search_concurrency(Some(" 1 ")), Ok(1));
         assert_eq!(parse_search_concurrency(Some("7")), Ok(7));
         for bad in ["0", "8", "100", "-1", "1.5", "two"] {

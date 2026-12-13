@@ -61,9 +61,12 @@ pub struct AppState {
     /// F041: rendered link-preview blocks (60 s, misses too) and the `index.html` template.
     /// Cleared by writes that can hide or change a target.
     pub previews: previews::PreviewCache,
-    /// Review 14 H1: search requests running at once (`SEARCH_CONCURRENCY` permits,
-    /// `try_acquire`; see [`routes::search::gated`]).
+    /// Review 14 H1: search requests running at once (`SEARCH_CONCURRENCY` permits; review 15
+    /// M1: a FIFO wait of `Config::search_wait`; see [`routes::search::gated`]).
     pub search_slots: Arc<tokio::sync::Semaphore>,
+    /// Review 15 M1: rate-limit keys holding or waiting for a search permit (at most
+    /// `SEARCHES_PER_KEY` each).
+    pub search_in_flight: routes::search::SearchInFlight,
     /// F013: concurrent bundle-download builds (`EXPORT_SLOTS` permits, `try_acquire`).
     pub export_slots: Arc<tokio::sync::Semaphore>,
     /// F005: concurrent screenshot decodes (`IMAGE_SLOTS` permits, `try_acquire`).
@@ -101,6 +104,7 @@ impl AppState {
             tags: tags_snapshot::TagsCache::new(),
             previews: previews::PreviewCache::new(),
             search_slots: Arc::new(tokio::sync::Semaphore::new(config.search_concurrency)),
+            search_in_flight: routes::search::SearchInFlight::default(),
             export_slots: Arc::new(tokio::sync::Semaphore::new(EXPORT_SLOTS)),
             image_slots: Arc::new(tokio::sync::Semaphore::new(IMAGE_SLOTS)),
             bests_rebuild: Arc::new(tokio::sync::Mutex::new(())),

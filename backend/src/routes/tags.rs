@@ -72,7 +72,8 @@ pub fn tag_collections_rows_sql() -> String {
 ///
 /// Check order: `page` → `perPage` (400); a blank or over-long tag is an empty page at once
 /// (no query, no token); then a `Limit::Search` token from the shared bucket (429); then the
-/// statements run under a search permit ([`search::gated`]: 503 when busy, token refunded).
+/// statements run under a search permit ([`search::gated`]: two per client, a short FIFO wait,
+/// then 503 with at most one token refund per second).
 /// The top tag's list sorts every matching collection, so it is bounded like search (review 14
 /// H1) instead of being able to hold every pool connection.
 pub async fn list_tag_collections(

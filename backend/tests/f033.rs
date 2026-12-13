@@ -484,9 +484,13 @@ async fn search_rate_limit_is_shared_by_the_four_endpoints() {
         t.get("/api/search/people?q=a", None).await.status,
         StatusCode::TOO_MANY_REQUESTS
     );
-    // A signed-in user has their own bucket.
+    // Review 15 M1: a signed-in user on the same address spends the address's bucket too
+    // (their own bucket is tested in tests/review15.rs).
     let (tok, _) = t.register("mia").await;
-    get_ok(&t, "/api/search?q=a", Some(&tok)).await;
+    assert_eq!(
+        t.get("/api/search?q=a", Some(&tok)).await.status,
+        StatusCode::TOO_MANY_REQUESTS
+    );
 }
 
 // ---------------------------------------------------------------------------

@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::sync::{Arc, Mutex};
 
 use axum::Json;
 use axum::extract::State;
@@ -316,11 +317,40 @@ fn json_ids<'a>(ids: impl Iterator<Item = &'a str>) -> AppResult<String> {
     serde_json::to_string(&ids).map_err(|e| AppError::Internal(format!("json: {e}")))
 }
 
-/// Take a `Limit::Search` token; returns the bucket key (for [`gated`]'s refund).
-pub fn check_limit(state: &AppState, viewer: &MaybeAuthUser, ip: &ClientIp) -> AppResult<String> {
-    let key = key_for(viewer.id(), ip);
-    state.limiter.check(Limit::Search, &key)?;
-    Ok(key)
+/// Review 15 M1: the rate-limit keys one search request is charged to and claims in the gate:
+/// `user:{id}` when signed in, then always `ip:{bucket}` ([`key_for`] without a user), so
+/// accounts behind one address share that address's quota and its [`SEARCHES_PER_KEY`]
+/// in-flight searches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchTicket {
+    keys: Vec<String>,
+}
+
+impl SearchTicket {
+    pub fn new(user_id: Option<&str>, ip: &ClientIp) -> Self {
+        let mut keys = Vec::with_capacity(2);
+        if user_id.is_some() {
+            keys.push(key_for(user_id, ip));
+        }
+        keys.push(key_for(None, ip));
+        Self { keys }
+    }
+
+    pub fn keys(&self) -> &[String] {
+        &self.keys
+    }
+}
+
+/// Take a `Limit::Search` token from every bucket of the request's [`SearchTicket`] (all or
+/// nothing; 429 with the longest `Retry-After`). Returns the ticket for [`gated`].
+pub fn check_limit(
+    state: &AppState,
+    viewer: &MaybeAuthUser,
+    ip: &ClientIp,
+) -> AppResult<SearchTicket> {
+    let ticket = SearchTicket::new(viewer.id(), ip);
+    state.limiter.check_all(Limit::Search, &ticket.keys)?;
+    Ok(ticket)
 }
 
 /// The 503 of a saturated search gate.
@@ -331,27 +361,160 @@ pub fn search_busy() -> AppError {
     }
 }
 
-/// Review 14 H1: run `work` (the search statements of one request) under one of the
-/// `SEARCH_CONCURRENCY` permits (`AppState::search_slots`), so search never holds more than
-/// that many pool connections and ordinary pages keep the rest.
+/// Review 15 M1: at most this many searches per rate-limit key hold or wait for a search
+/// permit at once (the search page sends its counts and its tab's list together).
+pub const SEARCHES_PER_KEY: usize = 2;
+
+/// Review 15 M1: how many searches each rate-limit key has holding or waiting for a permit.
+#[derive(Clone, Default)]
+pub struct SearchInFlight {
+    counts: Arc<Mutex<HashMap<String, usize>>>,
+    /// Woken whenever a claim is released, so searches over the per-key cap can retry.
+    released: Arc<tokio::sync::Notify>,
+}
+
+impl SearchInFlight {
+    /// Claim a slot for every key of `ticket`, all or nothing. `None` if any key already has
+    /// [`SEARCHES_PER_KEY`] searches.
+    pub fn try_claim(&self, ticket: &SearchTicket) -> Option<InFlightClaim> {
+        let mut map = self.counts.lock().unwrap_or_else(|p| p.into_inner());
+        if ticket
+            .keys
+            .iter()
+            .any(|k| map.get(k).copied().unwrap_or(0) >= SEARCHES_PER_KEY)
+        {
+            return None;
+        }
+        for k in &ticket.keys {
+            *map.entry(k.clone()).or_insert(0) += 1;
+        }
+        Some(InFlightClaim {
+            gate: self.clone(),
+            keys: ticket.keys.clone(),
+        })
+    }
+
+    /// [`SearchInFlight::try_claim`], retried whenever a claim is released, until `deadline`.
+    pub async fn claim_until(
+        &self,
+        ticket: &SearchTicket,
+        deadline: tokio::time::Instant,
+    ) -> Option<InFlightClaim> {
+        loop {
+            // Register for the wake-up before checking, so a release in between is not missed.
+            let released = self.released.notified();
+            tokio::pin!(released);
+            released.as_mut().enable();
+            if let Some(claim) = self.try_claim(ticket) {
+                return Some(claim);
+            }
+            if tokio::time::timeout_at(deadline, released).await.is_err() {
+                return None;
+            }
+        }
+    }
+
+    /// Searches `key` has holding or waiting for a permit.
+    pub fn count(&self, key: &str) -> usize {
+        self.counts
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(key)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Whether `key` has a search holding or waiting for a permit.
+    pub fn contains(&self, key: &str) -> bool {
+        self.count(key) > 0
+    }
+
+    /// Keys with at least one search in flight.
+    pub fn len(&self) -> usize {
+        self.counts.lock().unwrap_or_else(|p| p.into_inner()).len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// A claim on one slot of each of a ticket's keys; released when dropped.
+pub struct InFlightClaim {
+    gate: SearchInFlight,
+    keys: Vec<String>,
+}
+
+impl Drop for InFlightClaim {
+    fn drop(&mut self) {
+        {
+            let mut map = self.gate.counts.lock().unwrap_or_else(|p| p.into_inner());
+            for k in &self.keys {
+                if let Some(n) = map.get_mut(k) {
+                    *n = n.saturating_sub(1);
+                    if *n == 0 {
+                        map.remove(k);
+                    }
+                }
+            }
+        }
+        self.gate.released.notify_waiters();
+    }
+}
+
+/// Review 14 H1 / review 15 M1: run `work` (the search statements of one request) under one of
+/// the `SEARCH_CONCURRENCY` permits (`AppState::search_slots`), so search never holds more than
+/// that many pool connections and ordinary pages keep the rest. Fairness rules:
 ///
-/// - No permit free: 503 `unavailable` with `Retry-After: 1`, without waiting. The
-///   `Limit::Search` token taken for `limit_key` is given back (busy is not the client's
-///   fault).
-/// - `work` runs in its own task, which keeps the permit until the statements finish even if
-///   the client disconnects (dropping the request does not stop a running SQLite statement, so
-///   releasing the permit then would let disconnecting clients exceed the cap).
-pub async fn gated<T, F>(state: &AppState, limit_key: &str, work: F) -> AppResult<T>
+/// 1. Per-key cap: each key of the ticket (`user:{id}` and/or `ip:{bucket}`) may have at most
+///    [`SEARCHES_PER_KEY`] (2) searches holding or waiting for a permit. A search over the cap
+///    waits for one of its key's searches to finish.
+/// 2. One bounded wait: the request waits at most `Config::search_wait` (250 ms) in total, for
+///    its key slot and then a permit. Permits go to waiters in arrival order (tokio's semaphore
+///    is FIFO); a permit freed meanwhile goes to the longest waiter, never to a newer poller.
+/// 3. Wait expired: 503 `unavailable` with `Retry-After: 1`. Each charged bucket gets its token
+///    back at most once per second ([`crate::ratelimit::RateLimiter::refund_busy`]), so
+///    retrying at the `Retry-After` pace is free but polling faster spends the quota.
+///
+/// `work` runs in its own task, which keeps the permit and the key claim until the statements
+/// finish even if the client disconnects (dropping the request does not stop a running SQLite
+/// statement, so releasing the permit then would let disconnecting clients exceed the cap).
+pub async fn gated<T, F>(state: &AppState, ticket: &SearchTicket, work: F) -> AppResult<T>
 where
     T: Send + 'static,
     F: Future<Output = AppResult<T>> + Send + 'static,
 {
-    let Ok(permit) = state.search_slots.clone().try_acquire_owned() else {
-        state.limiter.refund(Limit::Search, limit_key);
-        return Err(search_busy());
+    let busy = || {
+        for key in &ticket.keys {
+            state.limiter.refund_busy(Limit::Search, key);
+        }
+        Err(search_busy())
+    };
+    let slots = state.search_slots.clone();
+    let wait = state.config.search_wait;
+    let (claim, permit) = if wait.is_zero() {
+        let Some(claim) = state.search_in_flight.try_claim(ticket) else {
+            return busy();
+        };
+        (claim, slots.try_acquire_owned().ok())
+    } else {
+        let deadline = tokio::time::Instant::now() + wait;
+        let Some(claim) = state.search_in_flight.claim_until(ticket, deadline).await else {
+            return busy();
+        };
+        let permit = tokio::time::timeout_at(deadline, slots.acquire_owned())
+            .await
+            .ok()
+            .and_then(Result::ok);
+        (claim, permit)
+    };
+    let Some(permit) = permit else {
+        drop(claim);
+        return busy();
     };
     tokio::spawn(async move {
         let _permit = permit;
+        let _claim = claim;
         work.await
     })
     .await

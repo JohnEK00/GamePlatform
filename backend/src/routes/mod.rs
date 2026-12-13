@@ -27,6 +27,8 @@ pub mod tags;
 pub mod users;
 pub mod versions;
 
+use std::sync::Arc;
+
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::{HeaderName, HeaderValue, Method, header};
 use axum::routing::{delete, get, post, put};
@@ -425,7 +427,9 @@ pub const SPA_ASSET_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
 ///   a missing asset is a plain 404 (never `index.html`, which would then be cached as JS).
 /// - Everything else falls back to `index.html` (client-side routes) with `no-cache`, so a
 ///   deploy is picked up on the next load.
-/// - `*.map` is never served (404), even if a build left source maps in `WEB_DIST`.
+/// - `*.map` is never served (404), even if a build left source maps in `WEB_DIST`. Review 15
+///   L4: the rule covers `/assets/**`, root-level paths and real files only, so a client route
+///   such as `/tags/road.map` still gets the page ([`is_blocked_source_map`]).
 /// - Text responses are gzipped ([`files::compression`]); `ServeDir` validates with
 ///   `Last-Modified`, which is the same for both encodings.
 ///
@@ -444,7 +448,10 @@ fn spa_router(state: AppState, dir: &std::path::Path) -> Router {
                 .append_index_html_on_directories(false)
                 .fallback(page),
         )
-        .layer(axum::middleware::from_fn(spa_headers))
+        .layer(axum::middleware::from_fn({
+            let dir = Arc::new(dir.to_path_buf());
+            move |req: Request, next: axum::middleware::Next| spa_headers(dir.clone(), req, next)
+        }))
         .layer(files::compression())
         .with_state(state)
 }
@@ -471,12 +478,44 @@ fn percent_decode(path: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-async fn spa_headers(req: Request, next: axum::middleware::Next) -> axum::response::Response {
+/// Review 15 L4: whether a request (its percent-decoded path) is a source map that must 404.
+/// Only `/assets/**`, root-level files (`/x.js.map`) and a real file under `WEB_DIST` count;
+/// any other path ending in `.map` is a client route (`/tags/road.map`) and gets the page.
+/// A path with a `.`/`..` segment, a backslash, a colon or a NUL is treated as a source map
+/// (never a client route, never looked up on disk).
+async fn is_blocked_source_map(decoded: &str, dir: &std::path::Path) -> bool {
+    let lower = decoded.to_ascii_lowercase();
+    if !lower.trim_end_matches('/').ends_with(".map") {
+        return false;
+    }
+    if lower.starts_with("/assets/") {
+        return true;
+    }
+    let segments: Vec<&str> = decoded.split('/').filter(|s| !s.is_empty()).collect();
+    if segments.len() <= 1 {
+        return true;
+    }
+    if segments
+        .iter()
+        .any(|s| *s == "." || *s == ".." || s.contains(['\\', ':', '\0']))
+    {
+        return true;
+    }
+    let file = segments.iter().fold(dir.to_path_buf(), |p, s| p.join(s));
+    tokio::fs::metadata(&file).await.is_ok_and(|m| m.is_file())
+}
+
+async fn spa_headers(
+    dir: Arc<std::path::PathBuf>,
+    req: Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
     use axum::response::IntoResponse;
-    let path = percent_decode(req.uri().path()).to_ascii_lowercase();
-    if path.trim_end_matches('/').ends_with(".map") {
+    let decoded = percent_decode(req.uri().path());
+    if is_blocked_source_map(&decoded, &dir).await {
         return not_found_fallback().await.into_response();
     }
+    let path = decoded.to_ascii_lowercase();
     let hashed = path.starts_with("/assets/");
     let mut res = next.run(req).await;
     let ok = res.status().is_success() || res.status() == axum::http::StatusCode::NOT_MODIFIED;

@@ -137,13 +137,17 @@ async fn small_catalogue(t: &TestApp) {
 async fn saturated_gate_is_a_503_and_ordinary_pages_still_work() {
     let t = setup().await;
     small_catalogue(&t).await;
-    assert_eq!(t.state.search_slots.available_permits(), 2, "default 2");
+    assert_eq!(
+        t.state.search_slots.available_permits(),
+        3,
+        "default 3 (review 15)"
+    );
     for uri in GATED {
         get_ok(&t, uri, None).await;
     }
     assert_eq!(
         t.state.search_slots.available_permits(),
-        2,
+        3,
         "permits returned"
     );
 
@@ -151,7 +155,7 @@ async fn saturated_gate_is_a_503_and_ordinary_pages_still_work() {
         .state
         .search_slots
         .clone()
-        .try_acquire_many_owned(2)
+        .try_acquire_many_owned(3)
         .unwrap();
     for uri in GATED {
         assert_busy(&t.get(uri, None).await, uri);
@@ -191,14 +195,15 @@ async fn saturated_gate_is_a_503_and_ordinary_pages_still_work() {
 /// `SEARCH_CONCURRENCY` sets the permit count; one free permit serves one search at a time.
 #[tokio::test]
 async fn gate_size_follows_search_concurrency() {
-    let t = setup_with(|c| c.search_concurrency = 3).await;
+    // Not the default (3 since review 15), so the setting is what is tested.
+    let t = setup_with(|c| c.search_concurrency = 4).await;
     small_catalogue(&t).await;
-    assert_eq!(t.state.search_slots.available_permits(), 3);
+    assert_eq!(t.state.search_slots.available_permits(), 4);
     let held = t
         .state
         .search_slots
         .clone()
-        .try_acquire_many_owned(2)
+        .try_acquire_many_owned(3)
         .unwrap();
     // One permit left: sequential searches all pass.
     for uri in GATED {
@@ -208,24 +213,31 @@ async fn gate_size_follows_search_concurrency() {
     let last = t.state.search_slots.clone().try_acquire_owned().unwrap();
     assert_busy(&t.get("/api/search?q=pu", None).await, "full");
     drop((held, last));
-    assert_eq!(t.state.search_slots.available_permits(), 3);
+    assert_eq!(t.state.search_slots.available_permits(), 4);
 }
 
-/// A 503 from the gate gives the `Limit::Search` token back: busy is not the client's fault.
-/// The limit itself is checked first, so a limited client gets 429, not 503.
+/// A 503 from the gate gives the `Limit::Search` token back, but (review 15 M1) at most once
+/// per second per bucket: polling faster than `Retry-After` spends the quota. The limit itself
+/// is checked first, so a limited client gets 429, not 503.
 #[tokio::test]
 async fn busy_refunds_the_search_token_and_the_limit_comes_first() {
-    let t = setup_with(|c| c.rate_limit = true).await;
+    let t = setup_with(|c| {
+        c.rate_limit = true;
+        c.search_wait = Duration::ZERO;
+    })
+    .await;
     small_catalogue(&t).await;
     let held = t
         .state
         .search_slots
         .clone()
-        .try_acquire_many_owned(2)
+        .try_acquire_many_owned(3)
         .unwrap();
+    // One busy answer a second is free (the clock moves 1 s between them).
     for i in 0..200 {
         let uri = GATED[i % GATED.len()];
         assert_busy(&t.get(uri, None).await, uri);
+        t.clock.advance(Duration::from_secs(1));
     }
     drop(held);
     // The whole bucket is still there.
@@ -236,7 +248,7 @@ async fn busy_refunds_the_search_token_and_the_limit_comes_first() {
         .state
         .search_slots
         .clone()
-        .try_acquire_many_owned(2)
+        .try_acquire_many_owned(3)
         .unwrap();
     let r = t.get("/api/search?q=pu", None).await;
     assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS, "{}", r.text());
@@ -276,9 +288,10 @@ async fn games_q_takes_the_shared_search_token() {
         get_ok(&t, "/api/games?q=%20&sort=relevance", None).await;
         get_ok(&t, "/api/games?tag=puzzle", None).await;
     }
-    // A signed-in user has their own bucket.
+    // Review 15 M1: a signed-in user on the same address also spends the address's bucket.
     let (tok, _) = t.register("mia").await;
-    get_ok(&t, "/api/games?q=pu", Some(&tok)).await;
+    let r = t.get("/api/games?q=pu", Some(&tok)).await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS, "{}", r.text());
     // 120/min refills one token every 0.5 s.
     t.clock.advance(Duration::from_millis(500));
     get_ok(&t, "/api/games?q=pu", None).await;

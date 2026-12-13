@@ -945,7 +945,7 @@ async fn populate(
         ),
     )
     .await;
-    exec(db, "ANALYZE").await;
+    analyze_full(db).await;
 }
 
 fn first_search(plan: &[String]) -> String {
@@ -1160,7 +1160,7 @@ async fn f043_cost() {
                 strftime('%Y-%m-%dT%H:%M:%fZ', '2026-05-01', '+' || i || ' minutes') FROM n",
     )
     .await;
-    exec(db, "ANALYZE").await;
+    analyze_full(db).await;
 
     // A server start after the statistics exist, and a token for the heavy player.
     let state = webgame_server::AppState::new((*t.state.config).clone())

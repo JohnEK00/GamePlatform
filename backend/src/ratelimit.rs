@@ -190,7 +190,12 @@ pub struct RateLimiter {
     enabled: bool,
     clock: Clock,
     buckets: Arc<Mutex<HashMap<(Limit, String), Bucket>>>,
+    /// Review 15 M1: when each bucket last had a busy refund ([`RateLimiter::refund_busy`]).
+    busy_refunds: Arc<Mutex<HashMap<(Limit, String), Instant>>>,
 }
+
+/// Review 15 M1: a bucket gets at most one busy refund per this interval.
+pub const BUSY_REFUND_INTERVAL: Duration = Duration::from_secs(1);
 
 impl RateLimiter {
     /// A limiter on the real clock.
@@ -203,6 +208,7 @@ impl RateLimiter {
             enabled,
             clock,
             buckets: Arc::new(Mutex::new(HashMap::new())),
+            busy_refunds: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -231,36 +237,118 @@ impl RateLimiter {
         }
     }
 
+    /// Review 15 M1: take one token from every bucket in `keys`, all or nothing. If any bucket
+    /// is empty nothing is taken and the 429 carries the longest `Retry-After` of the empty
+    /// ones. Duplicate keys are charged once.
+    pub fn check_all(&self, limit: Limit, keys: &[String]) -> Result<(), AppError> {
+        if !self.enabled {
+            return Ok(());
+        }
+        let now = self.clock.now();
+        let (cap, period) = limit.quota();
+        let cap = f64::from(cap);
+        let rate = cap / period.as_secs_f64();
+        let mut map = self.buckets.lock().unwrap_or_else(|p| p.into_inner());
+        prune(&mut map, now);
+        let mut unique: Vec<&String> = Vec::with_capacity(keys.len());
+        for k in keys {
+            if !unique.contains(&k) {
+                unique.push(k);
+            }
+        }
+        let mut wait = 0u64;
+        for k in &unique {
+            let bucket = map.entry((limit, (*k).clone())).or_insert(Bucket {
+                tokens: cap,
+                last: now,
+            });
+            refill(bucket, now, rate, cap);
+            if bucket.tokens < 1.0 - 1e-9 {
+                wait = wait.max(retry_after(bucket.tokens, rate));
+            }
+        }
+        if wait > 0 {
+            return Err(AppError::RateLimited { retry_after: wait });
+        }
+        for k in unique {
+            if let Some(b) = map.get_mut(&(limit, k.clone())) {
+                b.tokens = (b.tokens - 1.0).max(0.0);
+            }
+        }
+        Ok(())
+    }
+
+    /// Review 15 M1: the refund of a request turned away because a shared resource was busy.
+    /// Each bucket gets at most one such refund per [`BUSY_REFUND_INTERVAL`]; later busy
+    /// answers inside the interval keep their token, so polling a busy resource faster than
+    /// its `Retry-After` costs the poller. Returns whether the token was given back.
+    pub fn refund_busy(&self, limit: Limit, key: &str) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        let now = self.clock.now();
+        {
+            let mut seen = self.busy_refunds.lock().unwrap_or_else(|p| p.into_inner());
+            if seen.len() >= PRUNE_THRESHOLD {
+                seen.retain(|_, t| now.saturating_duration_since(*t) < BUSY_REFUND_INTERVAL);
+            }
+            let id = (limit, key.to_string());
+            if seen
+                .get(&id)
+                .is_some_and(|t| now.saturating_duration_since(*t) < BUSY_REFUND_INTERVAL)
+            {
+                return false;
+            }
+            seen.insert(id, now);
+        }
+        self.refund(limit, key);
+        true
+    }
+
     fn check_at(&self, limit: Limit, key: &str, now: Instant) -> Result<(), AppError> {
         let (cap, period) = limit.quota();
         let cap = cap as f64;
         let rate = cap / period.as_secs_f64(); // tokens per second
         let mut map = self.buckets.lock().unwrap_or_else(|p| p.into_inner());
-        if map.len() >= PRUNE_THRESHOLD {
-            // Drop buckets that have refilled completely; they carry no state.
-            map.retain(|(l, _), b| {
-                let (c, p) = l.quota();
-                let r = c as f64 / p.as_secs_f64();
-                b.tokens + now.saturating_duration_since(b.last).as_secs_f64() * r < c as f64
-            });
-        }
+        prune(&mut map, now);
         let bucket = map.entry((limit, key.to_string())).or_insert(Bucket {
             tokens: cap,
             last: now,
         });
-        let elapsed = now.saturating_duration_since(bucket.last).as_secs_f64();
-        bucket.tokens = (bucket.tokens + elapsed * rate).min(cap);
-        bucket.last = now;
+        refill(bucket, now, rate, cap);
         // A refill split over several calls can land a hair under a whole token (f64
         // rounding), so compare with a tolerance far below one request.
         if bucket.tokens >= 1.0 - 1e-9 {
             bucket.tokens = (bucket.tokens - 1.0).max(0.0);
             Ok(())
         } else {
-            let wait = ((1.0 - bucket.tokens) / rate).ceil().max(1.0) as u64;
-            Err(AppError::RateLimited { retry_after: wait })
+            Err(AppError::RateLimited {
+                retry_after: retry_after(bucket.tokens, rate),
+            })
         }
     }
+}
+
+/// Drop buckets that have refilled completely (they carry no state) once the map is large.
+fn prune(map: &mut HashMap<(Limit, String), Bucket>, now: Instant) {
+    if map.len() >= PRUNE_THRESHOLD {
+        map.retain(|(l, _), b| {
+            let (c, p) = l.quota();
+            let r = c as f64 / p.as_secs_f64();
+            b.tokens + now.saturating_duration_since(b.last).as_secs_f64() * r < c as f64
+        });
+    }
+}
+
+fn refill(bucket: &mut Bucket, now: Instant, rate: f64, cap: f64) {
+    let elapsed = now.saturating_duration_since(bucket.last).as_secs_f64();
+    bucket.tokens = (bucket.tokens + elapsed * rate).min(cap);
+    bucket.last = now;
+}
+
+/// Whole seconds until a bucket holding `tokens` has one (at least 1).
+fn retry_after(tokens: f64, rate: f64) -> u64 {
+    ((1.0 - tokens) / rate).ceil().max(1.0) as u64
 }
 
 /// Window within which repeated plays of one game by one viewer count once.
@@ -546,6 +634,49 @@ mod tests {
             rl.check(Limit::Auth, "b").unwrap();
         }
         assert!(rl.check(Limit::Auth, "b").is_err());
+    }
+
+    #[test]
+    fn check_all_is_all_or_nothing() {
+        let clock = ManualClock::new();
+        let rl = RateLimiter::with_clock(true, clock.clock());
+        let both = ["user:u".to_string(), "ip:1".to_string()];
+        for _ in 0..10 {
+            rl.check(Limit::Auth, "ip:1").unwrap();
+        }
+        // The IP bucket is empty: nothing is taken from the user's.
+        assert!(matches!(
+            rl.check_all(Limit::Auth, &both),
+            Err(AppError::RateLimited { retry_after: 6 })
+        ));
+        for _ in 0..10 {
+            rl.check(Limit::Auth, "user:u").unwrap();
+        }
+        assert!(rl.check(Limit::Auth, "user:u").is_err());
+        // Duplicates are charged once.
+        let dup = ["ip:2".to_string(), "ip:2".to_string()];
+        for _ in 0..10 {
+            rl.check_all(Limit::Auth, &dup).unwrap();
+        }
+        assert!(rl.check_all(Limit::Auth, &dup).is_err());
+    }
+
+    #[test]
+    fn busy_refunds_once_per_interval() {
+        let clock = ManualClock::new();
+        let rl = RateLimiter::with_clock(true, clock.clock());
+        for _ in 0..10 {
+            rl.check(Limit::Auth, "a").unwrap();
+        }
+        assert!(rl.refund_busy(Limit::Auth, "a"));
+        assert!(!rl.refund_busy(Limit::Auth, "a"));
+        assert!(rl.refund_busy(Limit::Auth, "b"), "per key");
+        rl.check(Limit::Auth, "a").unwrap();
+        assert!(rl.check(Limit::Auth, "a").is_err());
+        clock.advance(BUSY_REFUND_INTERVAL - Duration::from_millis(1));
+        assert!(!rl.refund_busy(Limit::Auth, "a"));
+        clock.advance(Duration::from_millis(1));
+        assert!(rl.refund_busy(Limit::Auth, "a"));
     }
 
     #[test]

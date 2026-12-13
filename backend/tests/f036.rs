@@ -765,9 +765,8 @@ async fn tag_collections_take_the_shared_search_token() {
         "unknown tag",
     );
     assert_limited(&t.get("/api/search?q=pu", None).await, "search shares it");
-    // Another client (signed in: keyed by user) has its own bucket.
-    let v = get_ok(&t, TAG_URI, Some(&mia)).await;
-    assert_eq!(ids(&v), std::slice::from_ref(&cid));
+    // Review 15 M1: signed in on the same address, the address's bucket is spent too.
+    assert_limited(&t.get(TAG_URI, Some(&mia)).await, "signed in, same address");
     // Other endpoints are unaffected.
     get_ok(&t, "/api/games?tag=puzzle", None).await;
     get_ok(&t, "/api/users/mia", None).await;
@@ -788,7 +787,7 @@ async fn tag_collections_saturated_gate() {
     get_ok(&t, TAG_URI, None).await;
     assert_eq!(
         t.state.search_slots.available_permits(),
-        2,
+        3,
         "permits returned"
     );
 
@@ -796,7 +795,7 @@ async fn tag_collections_saturated_gate() {
         .state
         .search_slots
         .clone()
-        .try_acquire_many_owned(2)
+        .try_acquire_many_owned(3)
         .unwrap();
     assert_busy(&t.get(TAG_URI, None).await, "anonymous");
     assert_busy(&t.get(TAG_URI, Some(&mia)).await, "signed in");
@@ -837,23 +836,28 @@ async fn tag_collections_saturated_gate() {
     drop(held);
     let v = get_ok(&t, TAG_URI, None).await;
     assert_eq!(ids(&v), [cid]);
-    assert_eq!(t.state.search_slots.available_permits(), 2);
+    assert_eq!(t.state.search_slots.available_permits(), 3);
 }
 
-/// A 503 gives the token back; the limit is checked before the gate, so a limited client gets
-/// 429 even while the gate is full.
+/// A 503 gives the token back (review 15 M1: at most once a second per bucket); the limit is
+/// checked before the gate, so a limited client gets 429 even while the gate is full.
 #[tokio::test]
 async fn tag_collections_busy_refunds_and_the_limit_comes_first() {
-    let t = setup_with(|c| c.rate_limit = true).await;
+    let t = setup_with(|c| {
+        c.rate_limit = true;
+        c.search_wait = Duration::ZERO;
+    })
+    .await;
     small_tag_catalogue(&t).await;
     let held = t
         .state
         .search_slots
         .clone()
-        .try_acquire_many_owned(2)
+        .try_acquire_many_owned(3)
         .unwrap();
     for _ in 0..200 {
         assert_busy(&t.get(TAG_URI, None).await, "busy");
+        t.clock.advance(Duration::from_secs(1));
     }
     drop(held);
     for _ in 0..120 {
@@ -863,7 +867,7 @@ async fn tag_collections_busy_refunds_and_the_limit_comes_first() {
         .state
         .search_slots
         .clone()
-        .try_acquire_many_owned(2)
+        .try_acquire_many_owned(3)
         .unwrap();
     assert_limited(&t.get(TAG_URI, None).await, "limited while busy");
     drop(held);
@@ -1006,7 +1010,9 @@ async fn populate(db: &sqlx::SqlitePool, sc: &Scale) {
         ),
     )
     .await;
-    exec(db, "ANALYZE").await;
+    // Review 15: a full ANALYZE on one connection (the pool may hand out the one `optimize`
+    // left with an `analysis_limit`, which skips STAT4).
+    analyze_full(db).await;
 }
 
 fn scans(plan: &[String], alias: &str) -> bool {

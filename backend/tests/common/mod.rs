@@ -12,6 +12,34 @@ use tower::ServiceExt;
 use webgame_server::ratelimit::ManualClock;
 use webgame_server::{AppState, Config, app};
 
+/// A full `ANALYZE` (STAT4 samples included when compiled in), deterministic whichever pool
+/// connection runs it. The app's `db::optimize` leaves `PRAGMA analysis_limit = 1000` on the
+/// connection it used, and SQLite collects no `sqlite_stat4` samples under an analysis limit,
+/// so a plain `ANALYZE` on the pool only filled STAT4 when it happened to get another
+/// connection. This runs on one connection with the limit cleared, and returns the number of
+/// `sqlite_stat4` rows (0 when the build has no STAT4).
+pub async fn analyze_full(db: &sqlx::SqlitePool) -> i64 {
+    let mut conn = db.acquire().await.unwrap();
+    sqlx::query("PRAGMA analysis_limit = 0")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    sqlx::query("ANALYZE").execute(&mut *conn).await.unwrap();
+    let stat4: i64 = sqlx::query_scalar("SELECT sqlite_compileoption_used('ENABLE_STAT4')")
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    if stat4 == 0 {
+        return 0;
+    }
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_stat4")
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    assert!(n > 0, "full ANALYZE wrote no STAT4 samples");
+    n
+}
+
 /// Parent of every test directory: `%TEMP%/webgame-tests` (`$TMPDIR/webgame-tests`).
 fn tests_parent() -> std::path::PathBuf {
     std::env::temp_dir().join("webgame-tests")

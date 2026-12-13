@@ -603,8 +603,9 @@ pub fn list_order_with_binds(query: &ListQuery) -> AppResult<(&'static str, Vec<
 }
 
 /// `GET /api/games`. Review 14 H1: with a non-empty `q` this is a search, so it takes a
-/// `Limit::Search` token (the bucket shared with `/api/search*`) before anything else and
-/// runs its statements under a search permit ([`search::gated`]: 503 when busy).
+/// `Limit::Search` token (the buckets shared with `/api/search*`; review 15 M1: the user's and
+/// the IP's when signed in) before anything else and runs its statements under a search
+/// permit ([`search::gated`]: 503 when busy).
 pub async fn list_games(
     State(state): State<AppState>,
     viewer: MaybeAuthUser,
@@ -617,9 +618,7 @@ pub async fn list_games(
         .map(str::trim)
         .is_some_and(|q| !q.is_empty());
     let limit_key = if searching {
-        let key = key_for(viewer.id(), &ip);
-        state.limiter.check(Limit::Search, &key)?;
-        Some(key)
+        Some(search::check_limit(&state, &viewer, &ip)?)
     } else {
         None
     };

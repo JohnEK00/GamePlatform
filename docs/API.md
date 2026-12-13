@@ -2770,3 +2770,19 @@ The stored and returned alt is the result of step 1.
 ## Review-fix additions (REVIEW-2026-12-13-15)
 - **Client error handling:** `ApiError.fromResponse` reads `Retry-After` into `retryAfter` on 503 responses as well as 429s.
 - **Route focus (F048, L1):** a REPLACE that doesn't change the outlet key (for example the canonical-case redirect `/u/Mia` to `/u/mia`) counts as `"none"`: no announcement and no new focus routine.
+- **Search gate fairness (M1).** These rules apply to `/api/search*`, to `GET /api/games` with a `q`, and to `GET /api/tags/{tag}/collections`.
+  - **Keys:**
+    - An anonymous search uses one key, `ip:{bucket}`: the IPv4 address, or the IPv6 /64.
+    - A signed-in search uses two keys, `user:{id}` and `ip:{bucket}`.
+  - **Rate limit:** each search takes one `Limit::Search` token (120 per minute) from every key, all or nothing. A 429 takes nothing and carries the longest `Retry-After`. Accounts behind one address therefore share that address's 120 per minute.
+  - **Per-key cap:** each key has at most 2 searches in flight at once. That is enough for the Search page's counts request plus its list request.
+  - **Waiting:** a request over the per-key cap, or one that finds no permit free, waits up to 250 ms in arrival order. After that it gets 503 `unavailable` with "Search is busy; try again in a moment" and `Retry-After: 1`.
+  - **Refunds:** on a 503, each charged bucket is refunded at most once per second, so polling faster than `Retry-After` uses up the quota.
+  - **Gate size:** `SEARCH_CONCURRENCY` now defaults to 3, so one key can never hold every permit.
+- **Source maps (L4).** A path ending in `.map` returns 404 only in these cases:
+  - it is under `/assets/`;
+  - it is a single segment at the root;
+  - it is a real file under `WEB_DIST`;
+  - it is malformed.
+
+  Every other path is a client route and is served the page, for example `/tags/road.map`.

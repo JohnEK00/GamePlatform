@@ -918,6 +918,38 @@ async fn tag_previews() {
     w.assert_default("/tags").await;
 }
 
+/// Review 15 L4: a tag ending in `.map` is a tag page (with its preview), not a source map.
+#[tokio::test]
+async fn tag_ending_in_map_is_previewed() {
+    let w = web_app().await;
+    let (tok, _) = w.register("sam").await;
+    game(&w, &tok, "Atlas", "road.map, mind.map", true).await;
+    for (uri, tag) in [
+        ("/tags/road.map", "road.map"),
+        ("/tags/Mind.Map", "mind.map"),
+        ("/tags/road%2Emap", "road.map"),
+    ] {
+        let b = w.block(uri).await;
+        assert!(
+            b.contains(&format!("<title>#{tag} · Pixelforge Arcade</title>")),
+            "{b}"
+        );
+        assert!(
+            b.contains(&format!(
+                r#"<link rel="canonical" href="{ORIGIN}/tags/{tag}" />"#
+            )),
+            "{b}"
+        );
+    }
+    w.assert_default("/tags/nothing.map").await;
+    w.assert_default("/u/someone.map").await;
+    // Real source maps are still 404.
+    for uri in ["/assets/app.js.map", "/app.js.map"] {
+        let r = w.get(uri, None).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{uri}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Escaping and injection attempts
 // ---------------------------------------------------------------------------
@@ -1174,8 +1206,9 @@ async fn injected_headers_head_and_other_paths() {
     assert_eq!(r.header("cache-control"), "no-store");
     let r = w.get("/x.map", None).await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
-    let r = w.get(&format!("/games/{gid}.map"), None).await;
-    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    // Review 15 L4: below the root, a `.map` path that is no real file is a client route
+    // (`/games/{id}.map` resolves no game, so it is the plain page).
+    w.assert_default(&format!("/games/{gid}.map")).await;
     // Backend routes still win.
     let r = w.get(&format!("/games/{gid}/files/main.js"), None).await;
     assert_eq!(r.status, StatusCode::OK);
@@ -1374,7 +1407,7 @@ async fn populate(db: &sqlx::SqlitePool, sc: Scale) {
         ),
     )
     .await;
-    exec_db(db, "ANALYZE").await;
+    analyze_full(db).await;
 }
 
 async fn count(t: &TestApp, sql: &str) -> i64 {
