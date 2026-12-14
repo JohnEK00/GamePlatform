@@ -5,6 +5,7 @@ import { useApi, useConfig } from "../context/config";
 import { isSafeProfileUrl, linkHost, profilePath } from "../profile";
 import { profileShareUrl } from "../share";
 import { formatCount, formatMonthYear } from "../util";
+import { BlockControls, useProfileBlocked } from "./Block";
 import { Avatar, Skeleton } from "./common";
 import { CopyLinkButton } from "./CopyLinkButton";
 import { FollowButton, useFollows } from "./Follow";
@@ -17,6 +18,9 @@ export const PROFILE_COMPACT_QUERY = "(max-width: 640px)";
 export const PROFILE_BANNER_MEDIUM_QUERY = "(max-width: 860px)";
 
 export type ProfileHeaderProps = { profile: UserProfileResponse; isMe: boolean };
+
+/** The profile's Report button text (U+2691 flag). */
+const REPORT_TEXT = `${String.fromCodePoint(0x2691)} Report`;
 
 function plural(n: number, one: string, many: string) {
   return n === 1 ? one : many;
@@ -63,6 +67,9 @@ export function ProfileHeader({ profile, isMe }: ProfileHeaderProps) {
     }
   }, [profile, seed]);
 
+  // F042: seeds the block store from `profile.blocked`; true shows the blocked actions row.
+  const blocked = useProfileBlocked(profile, isMe);
+
   const gamesTotal = typeof profile.gamesTotal === "number" ? profile.gamesTotal : profile.games.length;
   const followState = follows?.get(user.username, { following: !!profile.isFollowing, followers: profile.followers }) ?? {
     following: !!profile.isFollowing,
@@ -73,6 +80,14 @@ export function ProfileHeader({ profile, isMe }: ProfileHeaderProps) {
   const links = displayableLinks(user.links);
   const base = profilePath(user.username);
   const avatarSize = compact ? 88 : 112;
+
+  const copyLink = <CopyLinkButton key="copy" url={profileShareUrl(config, user.username)} fallbackContainer={fallbackSlot} />;
+  const report = (
+    <ReportButton key="report" targetType="user" targetId={user.id} targetLabel={`@${user.username}`} className="pf-btn pf-btn--ghost pf-btn--sm">
+      {REPORT_TEXT}
+    </ReportButton>
+  );
+  const blockControls = <BlockControls key="block" user={user} blocked={blocked} followState={blocked ? undefined : followState} />;
 
   return (
     <section className="pf-profile">
@@ -148,13 +163,22 @@ export function ProfileHeader({ profile, isMe }: ProfileHeaderProps) {
                 <CopyLinkButton url={profileShareUrl(config, user.username)} fallbackContainer={fallbackSlot} />
               </>
             ) : (
-              <>
-                <FollowButton username={user.username} displayName={user.displayName} isFollowing={!!profile.isFollowing} followers={profile.followers} />
-                <CopyLinkButton url={profileShareUrl(config, user.username)} fallbackContainer={fallbackSlot} />
-                <ReportButton targetType="user" targetId={user.id} targetLabel={`@${user.username}`} className="pf-btn pf-btn--ghost pf-btn--sm">
-                  ⚑ Report
-                </ReportButton>
-              </>
+              // F042 section 0.12: Follow, Copy link, Report, Block; the blocked view is Unblock, Copy link, Report.
+              // Keyed, so the controls (and an open dialog) keep their state when the view switches.
+              (blocked
+                ? [blockControls, copyLink, report]
+                : [
+                    <FollowButton
+                      key="follow"
+                      username={user.username}
+                      displayName={user.displayName}
+                      isFollowing={!!profile.isFollowing}
+                      followers={profile.followers}
+                    />,
+                    copyLink,
+                    report,
+                    blockControls,
+                  ])
             )}
           </div>
         </div>

@@ -638,6 +638,62 @@ export { reportActions } from "./pages/AdminPage";
 export type { NotificationsFilter } from "./pages/NotificationsPage";
 export type { FollowListMode } from "./pages/FollowListPage";
 
+// F042a: block users
+export {
+  BlocksProvider,
+  useBlocks,
+  useBlocksStore,
+  BlockRevealProvider,
+  useBlockedCollapse,
+  BlockedItem,
+  BlockDialog,
+  BlockControls,
+  BlockedNotice,
+  useProfileBlocked,
+  BLOCKED_NOTICE_TITLE_ID,
+} from "./components/Block";
+export type { BlocksApi, BlockedCollapse, BlockedItemProps, BlockDialogProps, BlockControlsProps, BlockedNoticeProps } from "./components/Block";
+export { BlockedUsers, BLOCKED_USERS_SECTION_ID } from "./components/BlockedUsers";
+export {
+  BLOCKS_MAX,
+  BLOCKS_PER_PAGE,
+  BLOCKS_COUNT_FROM,
+  BLOCKED_SERVER_MESSAGE,
+  BLOCK_BUTTON_TEXT,
+  UNBLOCK_BUTTON_TEXT,
+  blockButtonLabel,
+  unblockButtonLabel,
+  blockDialogTitle,
+  BLOCK_DIALOG_POINTS,
+  BLOCK_DIALOG_NOTE,
+  BLOCK_DIALOG_CONFIRM,
+  BLOCK_DIALOG_CANCEL,
+  blockedToast,
+  unblockedToast,
+  UNBLOCK_ERROR_TITLE,
+  blockRateLimitText,
+  blockedNoticeTitle,
+  BLOCKED_NOTICE_TEXT,
+  VIEW_PROFILE_TEXT,
+  hiddenItemText,
+  showItemLabel,
+  showItemAriaLabel,
+  FOLLOW_BLOCKED_TEXT,
+  BLOCKED_USERS_TITLE,
+  BLOCKED_USERS_INTRO,
+  BLOCKED_USERS_EMPTY,
+  BLOCKED_USERS_ERROR,
+  BLOCKED_USERS_LOADING,
+  blocksCountText,
+  showBlocksCount,
+  HELP_BLOCK_HOW,
+  HELP_BLOCK_WHAT,
+  isValidBlockedUser,
+  blockedIdsOf,
+} from "./blocks";
+export type { BlockedItemKind } from "./blocks";
+export type { BlockResponse, BlockedUser, BlockedIds } from "./api/types";
+
 // Utils
 export {
   formatCount,

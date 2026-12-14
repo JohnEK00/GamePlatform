@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::AppState;
 use crate::auth::{AuthUser, MaybeAuthUser};
+use crate::blocks;
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiMultipart, ApiPath, ApiQuery};
 use crate::models::{
@@ -59,6 +60,9 @@ pub struct UserProfile {
     pub featured: Vec<GameSummary>,
     /// F045: the user's pinned post as this viewer sees it; `null` when none.
     pub pinned_post: Option<Post>,
+    /// F042: the viewer has blocked this user (false when anonymous or viewing yourself).
+    /// Never says whether this user blocked the viewer.
+    pub blocked: bool,
 }
 
 /// F029/F032: most games a user can feature on their profile.
@@ -211,9 +215,12 @@ pub async fn get_user(
     .fetch_one(&state.db)
     .await?;
     let (followers, following) = follow_counts(&state.db, &id).await?;
-    let is_following = match viewer.id() {
-        Some(v) if !is_me => is_following(&state.db, v, &id).await?,
-        _ => false,
+    let (is_following, blocked) = match viewer.id() {
+        Some(v) if !is_me => (
+            is_following(&state.db, v, &id).await?,
+            blocks::has_blocked(&state.db, v, &id).await?,
+        ),
+        _ => (false, false),
     };
     let stats = profile_stats(&state, &id, viewer.id(), filter).await?;
     let featured = load_featured(&state, &id).await?;
@@ -228,6 +235,7 @@ pub async fn get_user(
         stats,
         featured,
         pinned_post,
+        blocked,
     }))
 }
 

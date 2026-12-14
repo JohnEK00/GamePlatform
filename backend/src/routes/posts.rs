@@ -26,6 +26,7 @@ use sqlx::sqlite::SqliteRow;
 use crate::AppState;
 use crate::activity;
 use crate::auth::{AuthUser, MaybeAuthUser};
+use crate::blocks;
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::models::{
@@ -522,24 +523,28 @@ pub async fn create_post(
             "A post can have at most one attachment",
         ));
     }
-    let (attachment_type, game_id, collection_id) = if let Some(gid) = req.game_id.as_deref() {
-        let game = fetch_visible_game(&state, gid, Some(&user.id)).await?;
-        if !game.published {
-            return Err(AppError::validation("Only published games can be attached"));
-        }
-        (Some("game"), Some(game.id), None)
-    } else if let Some(cid) = req.collection_id.as_deref() {
-        let admin = is_admin(&state, Some(&user.id)).await?;
-        let c = load_collection(&state, cid, Some(&user.id), admin).await?;
-        if c.visibility != "public" {
-            return Err(AppError::validation(
-                "Only public collections can be attached",
-            ));
-        }
-        (Some("collection"), None, Some(c.id))
-    } else {
-        (None, None, None)
-    };
+    let (attachment_type, game_id, collection_id, attached_owner) =
+        if let Some(gid) = req.game_id.as_deref() {
+            let game = fetch_visible_game(&state, gid, Some(&user.id)).await?;
+            if !game.published {
+                return Err(AppError::validation("Only published games can be attached"));
+            }
+            (Some("game"), Some(game.id), None, Some(game.owner_id))
+        } else if let Some(cid) = req.collection_id.as_deref() {
+            let admin = is_admin(&state, Some(&user.id)).await?;
+            let c = load_collection(&state, cid, Some(&user.id), admin).await?;
+            if c.visibility != "public" {
+                return Err(AppError::validation(
+                    "Only public collections can be attached",
+                ));
+            }
+            (Some("collection"), None, Some(c.id), Some(c.owner_id))
+        } else {
+            (None, None, None, None)
+        };
+    // F042: 403 while a block exists either way with the attachment's owner (after the
+    // attachment's 404/422, before the F038 image rules).
+    blocks::ensure_can_interact(&state, &user.id, &[attached_owner.as_deref()]).await?;
 
     // F038 step 6: the image list rules, first failure wins.
     if image_refs.len() > POST_IMAGES_MAX {
@@ -844,6 +849,8 @@ pub async fn heart_post(
     if meta.author_id == user.id {
         return Err(AppError::validation("You can't heart your own post"));
     }
+    // F042: 403 while a block exists either way with the author.
+    blocks::ensure_can_interact(&state, &user.id, &[Some(&meta.author_id)]).await?;
     // Never INSERT OR REPLACE: its implicit delete would skip the counter trigger.
     let inserted = sqlx::query(
         "INSERT OR IGNORE INTO post_hearts (post_id, user_id, created_at) \

@@ -11,6 +11,7 @@ use sqlx::sqlite::SqliteRow;
 
 use crate::AppState;
 use crate::auth::{AuthUser, MaybeAuthUser};
+use crate::blocks;
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::models::{
@@ -453,30 +454,45 @@ pub async fn create_comment(
 
     // Reply target: normalise to its root; `replyTo` only when answering someone else's reply.
     // F017: `root_locked` is the root's lock state at lookup time.
-    let (root, reply_to, root_locked) = match parent_ref {
-        None => (None, None, false),
+    // F042: also the root's author and the parent's author (the block check below).
+    let (root, reply_to, root_locked, root_author, parent_author) = match parent_ref {
+        None => (None, None, false, None, None),
         Some(pid) => {
-            let row: Option<(String, Option<String>, String, bool)> = sqlx::query_as(
+            let row: Option<(String, Option<String>, String, bool, String)> = sqlx::query_as(
                 "SELECT c.game_id, c.parent_id, c.user_id, \
                  (CASE WHEN c.parent_id IS NULL THEN c.locked_at ELSE r.locked_at END) \
-                   IS NOT NULL \
+                   IS NOT NULL, \
+                 CASE WHEN c.parent_id IS NULL THEN c.user_id ELSE r.user_id END \
                  FROM comments c LEFT JOIN comments r ON r.id = c.parent_id WHERE c.id = ?",
             )
             .bind(&pid)
             .fetch_optional(&state.db)
             .await?;
-            let (_, p_parent, p_author, locked) = row
-                .filter(|(g, _, _, _)| *g == game_id)
+            let (_, p_parent, p_author, locked, r_author) = row
+                .filter(|(g, _, _, _, _)| *g == game_id)
                 .ok_or_else(|| AppError::not_found("Comment"))?;
             match p_parent {
-                None => (Some(pid), None, locked),
+                None => (Some(pid), None, locked, Some(r_author), Some(p_author)),
                 Some(root) => {
-                    let to = (p_author != user.id).then_some(p_author);
-                    (Some(root), to, locked)
+                    let to = (p_author != user.id).then(|| p_author.clone());
+                    (Some(root), to, locked, Some(r_author), Some(p_author))
                 }
             }
         }
     };
+    // F042: 403 while a block exists either way with the game's owner, the thread root's
+    // author or the parent's author (after the 404s and the F020 mode step, before the F017
+    // lock and F020 slow-mode steps).
+    blocks::ensure_can_interact(
+        &state,
+        &user.id,
+        &[
+            Some(&game.owner_id),
+            root_author.as_deref(),
+            parent_author.as_deref(),
+        ],
+    )
+    .await?;
     // F017: the game owner and admins bypass thread locks. `is_admin` is loaded only for a
     // reply by someone other than the owner (and at most once per request).
     let moderator = root.is_some() && exempt(&state, &user.id, &game, &mut admin).await?;
@@ -816,6 +832,8 @@ pub async fn heart(
     if meta.user_id == user.id {
         return Err(AppError::validation("You can't heart your own comment"));
     }
+    // F042: 403 while a block exists either way with the comment's author.
+    blocks::ensure_can_interact(&state, &user.id, &[Some(&meta.user_id)]).await?;
     let changed = sqlx::query(
         "INSERT OR IGNORE INTO comment_hearts (comment_id, user_id, created_at) \
          SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM comments WHERE id = ?1)",

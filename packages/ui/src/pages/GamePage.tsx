@@ -342,6 +342,7 @@ function OwnerFollow({ game }: { game: Game }) {
   return (
     <FollowButton
       username={owner.username}
+      userId={owner.id}
       displayName={owner.displayName}
       isFollowing={fallback.following}
       followers={fallback.followers}

@@ -48,7 +48,7 @@ export function CreatorCard({ creator, headingLevel = 2 }: { creator: Creator; /
               Your profile
             </Link>
           ) : (
-            <FollowButton username={user.username} isFollowing={creator.isFollowing} followers={creator.followers} displayName={name} variant="compact" />
+            <FollowButton username={user.username} userId={user.id} isFollowing={creator.isFollowing} followers={creator.followers} displayName={name} variant="compact" />
           )}
         </div>
       </div>

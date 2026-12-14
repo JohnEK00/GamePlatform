@@ -53,6 +53,9 @@ import type {
   RelatedGame,
   PageQuery,
   PlayHistoryItem,
+  BlockResponse,
+  BlockedIds,
+  BlockedUser,
   ThreadState,
   PlayResponse,
   PreviewTokenResponse,
@@ -881,6 +884,24 @@ export class ApiClient {
   /** Author or admin: turn replies on (idempotent). */
   unlockPost(id: string): Promise<Post> {
     return this.request(`/api/posts/${encodeURIComponent(id)}/lock`, { method: "DELETE" });
+  }
+
+  // ---------- F042: Blocks ----------
+  /** Idempotent. 404 unknown user, 422 yourself or the 1000 cap, 429 `Limit::Block`. */
+  blockUser(username: string): Promise<BlockResponse> {
+    return this.request(`/api/users/${encodeURIComponent(username)}/block`, { method: "PUT" });
+  }
+  /** Idempotent: `{ blocked: false }` whether or not a block existed. */
+  unblockUser(username: string): Promise<BlockResponse> {
+    return this.request(`/api/users/${encodeURIComponent(username)}/block`, { method: "DELETE" });
+  }
+  /** Private: the caller's blocks, newest first. perPage: default 20, 1-100. 404 on servers without F042. */
+  listBlockedUsers(query: PageQuery = {}, signal?: AbortSignal): Promise<Page<BlockedUser>> {
+    return this.request("/api/users/me/blocks", { query: { page: query.page, perPage: query.perPage }, signal });
+  }
+  /** Private: every user id the caller has blocked (newest first, at most 1000). 404 on servers without F042. */
+  listBlockedIds(signal?: AbortSignal): Promise<BlockedIds> {
+    return this.request("/api/users/me/blocks/ids", { signal });
   }
 
   // ---------- F043: Play history; F044: posts about a game or collection ----------

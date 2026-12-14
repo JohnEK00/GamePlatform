@@ -1175,18 +1175,29 @@ async fn search_query_plans_with_statistics() {
     assert!(stat1 > 0, "statistics present");
 
     for conn in [&mut fresh, &mut stale] {
-        // People: one scan of `users`, nothing joined.
+        // People: one scan of `users`, nothing joined. F042: apart from the viewer's block probe
+        // (`bl`, by primary key; `?6` on the page, `?4` on the total).
+        let viewer = B::S("u000001");
         let people = [
             B::S("user1"),
             B::S("user1%"),
             B::S("%user1%"),
             B::I(24),
             B::I(0),
+            viewer,
         ];
-        for sql in [people_page_sql(), people_total_sql()] {
-            let plan = plan_of(conn, &sql, &people).await;
+        let people_total = [B::S("user1"), B::S("user1%"), B::S("%user1%"), viewer];
+        for (sql, binds) in [
+            (people_page_sql(), &people[..]),
+            (people_total_sql(), &people_total[..]),
+        ] {
+            let plan = plan_of(conn, &sql, binds).await;
             assert!(has(&plan, |d| d.starts_with("SCAN u")), "{plan:?}");
-            assert!(!has(&plan, |d| d.starts_with("SEARCH")), "{plan:?}");
+            assert!(
+                !has(&plan, |d| d.starts_with("SEARCH")
+                    && !d.starts_with("SEARCH bl ")),
+                "{plan:?}"
+            );
         }
         // Games per person: the owner index, never the published walk.
         let ids = r#"["u000001","u000002","u000003"]"#;
@@ -1368,7 +1379,8 @@ async fn search_cost() {
     // The statements one by one (connection opened after ANALYZE), with their plans.
     let (games_zzzz, games_zzzz_binds) = games_capped_sql("zzzz").unwrap();
     let games_binds: Vec<B> = games_zzzz_binds.iter().map(|s| B::S(s)).collect();
-    let people = [B::S("user1"), B::S("user1%"), B::S("%user1%")];
+    // F042: `?4` is the viewer (anonymous here).
+    let people = [B::S("user1"), B::S("user1%"), B::S("%user1%"), B::Null];
     let cols = [
         B::S("collection"),
         B::S("collection%"),

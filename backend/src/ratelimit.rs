@@ -78,6 +78,8 @@ pub enum Limit {
     Search,
     /// F038 post image uploads (`POST /api/post-images`; own bucket, separate from `Image`): 30/hour, per user
     PostImage,
+    /// F042 block + unblock (`PUT`/`DELETE …/block`, shared): 60 per 10 min, per user
+    Block,
 }
 
 impl Limit {
@@ -109,6 +111,7 @@ impl Limit {
             Limit::PostReply => (30, Duration::from_secs(600)),
             Limit::Search => (120, Duration::from_secs(60)),
             Limit::PostImage => (30, Duration::from_secs(3600)),
+            Limit::Block => (60, Duration::from_secs(600)),
         }
     }
 }

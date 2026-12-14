@@ -8208,3 +8208,188 @@ a.pf-tag-tile:focus-visible {
     margin-left: 74px;
   }
 }
+
+/* ---------- F042: block users ---------- */
+/* Collapsed post, reply, comment or screenshot: one line at any width. */
+.pf-blocked-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 14px;
+  border: 1px dashed var(--pf-border-strong);
+  border-radius: var(--pf-radius-sm);
+  background: var(--pf-bg-2);
+}
+.pf-blocked-item > p {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pf-blocked-item > .pf-linkbtn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.pf-blocked-item[data-kind="post"] {
+  border-radius: var(--pf-radius);
+  padding: 14px 16px;
+}
+.pf-blocked-item[data-kind="reply"],
+.pf-blocked-item[data-kind="comment"] {
+  margin: 4px 0;
+}
+.pf-blocked-item:focus {
+  outline: none;
+}
+.pf-blocked-item:focus-visible {
+  outline: 2px solid var(--pf-focus);
+  outline-offset: 2px;
+}
+/* Screenshot tile: keeps the tile's 16:9 cell, centred. */
+.pf-blocked-item[data-kind="screenshot"] {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 8px;
+  text-align: center;
+}
+.pf-blocked-item[data-kind="screenshot"] > p {
+  max-width: 100%;
+}
+
+/* Blocked-profile notice, between the header and the sections. */
+.pf-blocked-notice {
+  margin: 16px 0;
+  padding: 16px 20px;
+  border: 1px solid var(--pf-border-strong);
+  border-left: 3px solid var(--pf-warning);
+  border-radius: var(--pf-radius);
+  background: var(--pf-surface);
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.pf-blocked-notice h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+.pf-blocked-notice h2:focus {
+  outline: none;
+}
+.pf-blocked-notice h2:focus-visible {
+  outline: 2px solid var(--pf-focus);
+  outline-offset: 2px;
+}
+.pf-blocked-notice p {
+  margin: 0 0 6px;
+  color: var(--pf-text-2);
+}
+
+/* Block dialog. */
+.pf-block-dialog__points {
+  margin: 0 0 12px;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+  color: var(--pf-text-2);
+  line-height: 1.45;
+}
+.pf-block-dialog__note {
+  margin: 0 0 16px;
+  line-height: 1.45;
+}
+.pf-block-dialog .pf-alert {
+  margin-bottom: 14px;
+}
+
+/* Follow buttons for a blocked user. */
+.pf-follow-blocked {
+  background: var(--pf-surface-3);
+  color: var(--pf-muted);
+  cursor: default;
+}
+
+/* Settings -> Blocked users. */
+.pf-blocked-users__intro {
+  margin: -6px 0 14px;
+  line-height: 1.45;
+}
+.pf-blocked-users__empty,
+.pf-blocked-users__count {
+  margin: 0 0 8px;
+}
+.pf-blocked-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.pf-blocked-list__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--pf-border);
+  border-radius: var(--pf-radius-sm);
+  background: var(--pf-bg-2);
+}
+.pf-blocked-list__avatar {
+  flex-shrink: 0;
+  display: inline-flex;
+}
+.pf-blocked-list__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 12px;
+  row-gap: 1px;
+  font-size: 0.9rem;
+  line-height: 1.35;
+}
+.pf-blocked-list__who {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pf-blocked-list__name {
+  color: var(--pf-text);
+  font-weight: 600;
+  text-decoration: none;
+}
+.pf-blocked-list__name:hover {
+  text-decoration: underline;
+}
+.pf-blocked-list__date {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.pf-blocked-list__unblock {
+  flex-shrink: 0;
+}
+.pf-blocked-users .pf-pagination {
+  margin-top: 12px;
+}
+/* Section 0.19: at 375 px the name and date stack under the avatar line, Unblock stays on the right. */
+@media (max-width: 480px) {
+  .pf-blocked-list__row {
+    align-items: flex-start;
+  }
+  .pf-blocked-list__text {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .pf-blocked-list__date {
+    margin-left: 0;
+  }
+  .pf-blocked-list__unblock {
+    align-self: center;
+  }
+}

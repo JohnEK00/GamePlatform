@@ -220,10 +220,17 @@ pub async fn notify_pool(pool: &SqlitePool, n: &NewNotification) {
 /// M1: `BEGIN IMMEDIATE` takes the write lock up front (waiting under `busy_timeout`), so no
 /// read snapshot can go stale before the first write; the dedupe check lives inside the
 /// upsert itself.
+///
+/// F042: the first statement is the block check (`blocks::BLOCKED_EITHER_SQL`): while a block
+/// exists in either direction between the recipient and the actor, nothing is written and no
+/// retracted event is restored. It runs before the settings and mute checks, for every kind.
 async fn try_notify(conn: &mut SqliteConnection, n: &NewNotification) -> sqlx::Result<()> {
     let kind = n.kind.as_str();
     let now = stamp(n.now);
     let mut tx = conn.begin_with("BEGIN IMMEDIATE").await?;
+    if crate::blocks::blocked_either(&mut tx, &n.recipient_id, &n.actor_id).await? {
+        return tx.commit().await;
+    }
     // `{col}` is a fixed column name from `Kind::setting_column`.
     let col = n.kind.setting_column();
     let dedupe = n.dedupe.code();

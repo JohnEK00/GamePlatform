@@ -7,6 +7,7 @@ import { useAuth } from "../context/auth";
 import { useToast } from "../context/toast";
 import { isValidPostReply, normalizePostBody, POST_BODY_MAX, POST_REPLY_CAP, postLength, REPLY_LINES_MESSAGE, validatePostBody } from "../posts";
 import { errorMessage, formatDate, timeAgo } from "../util";
+import { BlockedItem, useBlockedCollapse } from "./Block";
 import { Alert, Avatar, ConfirmDialog, LoadError, Spinner } from "./common";
 import { PostBody } from "./PostCard";
 import { ReportButton } from "./Report";
@@ -57,8 +58,24 @@ export type PostReplyItemProps = {
   onDeleted?: (reply: PostReply) => void;
 };
 
-/** F031 § 0.13: one reply in a post's thread (author, "Author" badge, time link, "Replying to", body, actions). */
-export function PostReplyItem({ reply, highlighted = false, canReply = false, onReply, onDeleted }: PostReplyItemProps) {
+/**
+ * F031 section 0.13: one reply in a post's thread (author, "Author" badge, time link, "Replying to", body, actions). F042
+ * section 0.13: a reply by a user the viewer blocked is collapsed to a placeholder with `Show reply`.
+ */
+export function PostReplyItem(props: PostReplyItemProps) {
+  const { collapsed, show, focusRef } = useBlockedCollapse(props.reply.author.id);
+  if (collapsed) return <BlockedItem kind="reply" username={props.reply.author.username} onShow={show} id={`reply-${props.reply.id}`} />;
+  return <PostReplyView {...props} rootRef={focusRef} />;
+}
+
+function PostReplyView({
+  reply,
+  highlighted = false,
+  canReply = false,
+  onReply,
+  onDeleted,
+  rootRef,
+}: PostReplyItemProps & { rootRef?: (el: HTMLElement | null) => void }) {
   const api = useApi();
   const toast = useToast();
   const { user } = useAuth();
@@ -87,6 +104,7 @@ export function PostReplyItem({ reply, highlighted = false, canReply = false, on
 
   return (
     <article
+      ref={rootRef}
       id={`reply-${reply.id}`}
       className={`pf-post-reply${highlighted ? " pf-post-reply--highlight" : ""}`}
       tabIndex={-1}

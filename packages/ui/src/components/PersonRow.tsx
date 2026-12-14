@@ -46,7 +46,7 @@ export function PersonRow({ person }: { person: PersonResult }) {
             Your profile
           </Link>
         ) : (
-          <FollowButton username={user.username} isFollowing={person.isFollowing === true} followers={serverFollowers} displayName={name} variant="compact" />
+          <FollowButton username={user.username} userId={user.id} isFollowing={person.isFollowing === true} followers={serverFollowers} displayName={name} variant="compact" />
         )}
       </div>
     </article>

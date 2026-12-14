@@ -3,6 +3,7 @@
 pub mod activity;
 pub mod auth;
 pub mod bests;
+pub mod blocks;
 pub mod bundle;
 pub mod collections_snapshot;
 pub mod config;

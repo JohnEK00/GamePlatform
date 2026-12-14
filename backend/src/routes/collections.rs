@@ -30,6 +30,7 @@ use sqlx::{Row, SqliteConnection};
 use crate::AppState;
 use crate::activity;
 use crate::auth::{AuthUser, MaybeAuthUser};
+use crate::blocks;
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiPath, ApiQuery};
 use crate::models::{
@@ -276,18 +277,20 @@ async fn bump(conn: &mut SqliteConnection, id: &str, now: &str) -> AppResult<()>
 
 /// Inside a write transaction: the game is visible to `user_id` (`GET /api/games/{id}` rule),
 /// else 404 "Game not found".
+/// 404 `Game not found` unless the game is published or the user's own; else its owner id.
 async fn ensure_game_visible(
     conn: &mut SqliteConnection,
     game_id: &str,
     user_id: &str,
-) -> AppResult<()> {
-    let found: Option<i64> =
-        sqlx::query_scalar("SELECT 1 FROM games WHERE id = ? AND (published = 1 OR owner_id = ?)")
-            .bind(game_id)
-            .bind(user_id)
-            .fetch_optional(&mut *conn)
-            .await?;
-    found.map(|_| ()).ok_or_else(|| AppError::not_found("Game"))
+) -> AppResult<String> {
+    let found: Option<String> = sqlx::query_scalar(
+        "SELECT owner_id FROM games WHERE id = ? AND (published = 1 OR owner_id = ?)",
+    )
+    .bind(game_id)
+    .bind(user_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    found.ok_or_else(|| AppError::not_found("Game"))
 }
 
 // ---------------------------------------------------------------------------
@@ -516,7 +519,9 @@ pub async fn create_collection(
     let now = now_rfc3339();
     let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
     if let Some(gid) = &game_id {
-        ensure_game_visible(&mut tx, gid, &user.id).await?;
+        let owner = ensure_game_visible(&mut tx, gid, &user.id).await?;
+        // F042: 403 while a block exists either way with the game's owner.
+        blocks::ensure_can_interact_conn(&mut tx, &user.id, &[Some(&owner)]).await?;
     }
     let inserted = sqlx::query(
         "INSERT INTO collections (id, owner_id, title, description, visibility, created_at, \
@@ -678,7 +683,10 @@ pub async fn put_collection_game(
             false
         }
         None => {
-            ensure_game_visible(&mut tx, &game_id, &user.id).await?;
+            let owner = ensure_game_visible(&mut tx, &game_id, &user.id).await?;
+            // F042: 403 while a block exists either way with the game's owner (adding only;
+            // a note edit on an entry already present is not a new interaction).
+            blocks::ensure_can_interact_conn(&mut tx, &user.id, &[Some(&owner)]).await?;
             let inserted = sqlx::query(
                 "INSERT INTO collection_games (collection_id, game_id, position, note, added_at) \
                  SELECT ?1, ?2, COALESCE((SELECT MAX(position) FROM collection_games \

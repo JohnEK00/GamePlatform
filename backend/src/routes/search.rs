@@ -21,6 +21,7 @@ use sqlx::Row;
 
 use crate::AppState;
 use crate::auth::MaybeAuthUser;
+use crate::blocks;
 use crate::error::{AppError, AppResult};
 use crate::extract::ApiQuery;
 use crate::models::{CollectionSummary, Page, TagCount, UserRef, user_ref_from_row};
@@ -114,19 +115,26 @@ pub fn games_capped_sql(q: &str) -> AppResult<(String, Vec<String>)> {
     Ok((capped(&format!("SELECT 1 FROM games g {where_sql}")), binds))
 }
 
-/// People match (alias `u`); `?3` = `like_contains(q')`.
-const PEOPLE_WHERE: &str =
-    "(u.username_lower LIKE ?3 ESCAPE '\\' OR u.display_name LIKE ?3 ESCAPE '\\')";
+/// People match (alias `u`); `?3` = `like_contains(q')`. F042: and not blocked by the viewer
+/// bound at `viewer_param` (`NULL` when anonymous: no filter).
+fn people_where(viewer_param: &str) -> String {
+    format!(
+        "(u.username_lower LIKE ?3 ESCAPE '\\' OR u.display_name LIKE ?3 ESCAPE '\\') AND {}",
+        blocks::not_blocked_by(viewer_param, "u.id")
+    )
+}
 
 /// One page of people. `?1` = `like_escape(q')`, `?2` = `like_prefix(q')`,
-/// `?3` = `like_contains(q')`, `?4` = limit, `?5` = offset. A single-table scan of `users`.
+/// `?3` = `like_contains(q')`, `?4` = limit, `?5` = offset, `?6` = viewer id or `NULL` (F042).
+/// A single-table scan of `users`, with one `user_blocks` primary-key probe per match.
 pub fn people_page_sql() -> String {
+    let filter = people_where("?6");
     format!(
         "SELECT u.id AS u_id, u.username AS u_username, u.display_name AS u_display_name, \
                 u.avatar_ext AS u_avatar_ext, u.avatar_version AS u_avatar_version, \
                 substr(u.bio, 1, {BIO_EXCERPT_CHARS}) AS bio_excerpt, u.followers_count \
          FROM users u \
-         WHERE {PEOPLE_WHERE} \
+         WHERE {filter} \
          ORDER BY CASE WHEN u.username_lower LIKE ?1 ESCAPE '\\' THEN 0 \
                        WHEN u.username_lower LIKE ?2 ESCAPE '\\' THEN 1 \
                        WHEN u.display_name   LIKE ?2 ESCAPE '\\' THEN 2 \
@@ -136,14 +144,18 @@ pub fn people_page_sql() -> String {
     )
 }
 
-/// People `total` (binds `?1`–`?3` as for the page; only `?3` is used).
+/// People `total` (binds `?1`–`?3` as for the page, only `?3` is used; `?4` = viewer id or
+/// `NULL`, F042).
 pub fn people_total_sql() -> String {
-    format!("SELECT COUNT(*) FROM users u WHERE {PEOPLE_WHERE}")
+    format!("SELECT COUNT(*) FROM users u WHERE {}", people_where("?4"))
 }
 
 /// `GET /api/search` people count (binds as [`people_total_sql`]).
 pub fn people_capped_sql() -> String {
-    capped(&format!("SELECT 1 FROM users u WHERE {PEOPLE_WHERE}"))
+    capped(&format!(
+        "SELECT 1 FROM users u WHERE {}",
+        people_where("?4")
+    ))
 }
 
 /// Published games per user for one page (`idx_games_owner_pub_new`); `?1` = JSON array of ids.
@@ -535,10 +547,12 @@ pub async fn search_counts(
     let key = check_limit(&state, &viewer, &ip)?;
     let q = parse_q(query.q.as_deref(), true)?;
     let st = state.clone();
-    Ok(Json(gated(&state, &key, counts(st, q)).await?))
+    let viewer_id = viewer.id().map(str::to_string);
+    Ok(Json(gated(&state, &key, counts(st, q, viewer_id)).await?))
 }
 
-async fn counts(state: AppState, q: String) -> AppResult<SearchCounts> {
+/// F042: `viewer_id` drops the users the viewer blocked from the people count.
+async fn counts(state: AppState, q: String, viewer_id: Option<String>) -> AppResult<SearchCounts> {
     // Games: the `GET /api/games?q=` filter (published only, no owner).
     let (games_sql, binds) = games_capped_sql(&q)?;
     let mut gq = sqlx::query_scalar::<_, i64>(&games_sql);
@@ -555,6 +569,7 @@ async fn counts(state: AppState, q: String) -> AppResult<SearchCounts> {
             .bind(like_escape(person))
             .bind(like_prefix(person))
             .bind(like_contains(person))
+            .bind(&viewer_id)
             .fetch_one(&state.db)
             .await?
     };
@@ -644,6 +659,7 @@ async fn people(
         .bind(&contains)
         .bind(per_page)
         .bind(offset)
+        .bind(&viewer_id)
         .fetch_all(&state.db)
         .await?;
     let total = match total_from_page(page, per_page, offset, rows.len()) {
@@ -653,6 +669,7 @@ async fn people(
                 .bind(&exact)
                 .bind(&prefix)
                 .bind(&contains)
+                .bind(&viewer_id)
                 .fetch_one(&state.db)
                 .await?
         }

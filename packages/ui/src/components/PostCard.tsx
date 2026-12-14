@@ -6,6 +6,7 @@ import { useAuth } from "../context/auth";
 import { useToast } from "../context/toast";
 import { hasPostSocial, linkifyPost, postPath, repliesLinkLabel, repliesLinkText } from "../posts";
 import { errorMessage, formatDate, timeAgo } from "../util";
+import { BlockedItem, useBlockedCollapse } from "./Block";
 import { Avatar, ConfirmDialog, Skeleton } from "./common";
 import { HeartButton, type HeartState } from "./HeartButton";
 import { PostAttachmentCard } from "./PostAttachmentCard";
@@ -55,9 +56,26 @@ const PIN = String.fromCodePoint(0x1f4cc);
 
 /**
  * F030 § 0.13: one post (head, body, attachment, Delete or Report). F031 § 0.11: with the server's F031 fields the
- * actions row always shows the heart and (outside the thread) a replies link before Delete / Report.
+ * actions row always shows the heart and (outside the thread) a replies link before Delete / Report. F042 section
+ * 0.13: a post by a user the viewer blocked is collapsed to a placeholder with `Show post`.
  */
-export function PostCard({ post, onDeleted, feedId, inThread = false, hideAttachment = false, authorBadge, pinned = false, pinControl }: PostCardProps) {
+export function PostCard(props: PostCardProps) {
+  const { collapsed, show, focusRef } = useBlockedCollapse(props.post.author.id);
+  if (collapsed) return <BlockedItem kind="post" username={props.post.author.username} onShow={show} />;
+  return <PostCardView {...props} rootRef={focusRef} />;
+}
+
+function PostCardView({
+  post,
+  onDeleted,
+  feedId,
+  inThread = false,
+  hideAttachment = false,
+  authorBadge,
+  pinned = false,
+  pinControl,
+  rootRef,
+}: PostCardProps & { rootRef?: (el: HTMLElement | null) => void }) {
   const api = useApi();
   const toast = useToast();
   const { user } = useAuth();
@@ -128,7 +146,7 @@ export function PostCard({ post, onDeleted, feedId, inThread = false, hideAttach
   const feedAttrs = feedId !== undefined ? { "data-kind": "postCreated", "data-feed-id": feedId } : {};
 
   return (
-    <article className={`pf-post${pinned ? " pf-post--pinned" : ""}`} tabIndex={-1} aria-labelledby={whoId} data-post-id={post.id} {...feedAttrs}>
+    <article ref={rootRef} className={`pf-post${pinned ? " pf-post--pinned" : ""}`} tabIndex={-1} aria-labelledby={whoId} data-post-id={post.id} {...feedAttrs}>
       {pinned && (
         <p className="pf-post__pinned pf-muted pf-small">
           <span aria-hidden="true">{PIN}</span> Pinned

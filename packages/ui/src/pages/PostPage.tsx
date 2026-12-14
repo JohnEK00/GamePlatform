@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { Post } from "../api/types";
 import { useApi, useConfig } from "../context/config";
 import { PageError } from "../components/PageStates";
+import { BlockedItem, BlockRevealProvider, useBlockedCollapse } from "../components/Block";
 import { CopyLinkButton } from "../components/CopyLinkButton";
 import { PostCard, PostCardSkeleton } from "../components/PostCard";
 import { PostThread } from "../components/PostThread";
@@ -20,8 +21,6 @@ export function PostPage() {
   const { id = "" } = useParams();
   const [searchParams] = useSearchParams();
   const replyId = searchParams.get("reply") || null;
-  // F048: PostThread focuses the reply itself.
-  useRouteFocusOptOut(replyId !== null);
   const api = useApi();
   const config = useConfig();
   const navigate = useNavigate();
@@ -31,6 +30,21 @@ export function PostPage() {
   const fetched = data && data.id === id ? data : undefined;
   if (fetched && local?.from !== fetched) setLocal({ from: fetched, post: fetched });
   const post = fetched ? (local?.from === fetched ? local.post : fetched) : undefined;
+  // F042 section 0.13: a post by a user the viewer blocked is one placeholder for the post and its thread.
+  // Keyed by the post id: a `Show post` here doesn't carry over to another permalink.
+  const { collapsed, show } = useBlockedCollapse(post?.author.id, id);
+  // F048: PostThread focuses the reply itself (only once the post is shown).
+  useRouteFocusOptOut(replyId !== null && !collapsed);
+  // After `Show post`: focus the post's article.
+  const focusPost = useRef(false);
+  useEffect(() => {
+    if (collapsed || !focusPost.current || !post) return;
+    focusPost.current = false;
+    const cards = document.querySelectorAll<HTMLElement>(".pf-post-page article.pf-post");
+    Array.from(cards)
+      .find((c) => c.getAttribute("data-post-id") === post.id)
+      ?.focus();
+  }, [collapsed, post]);
   const name = post ? post.author.displayName || post.author.username : "";
   useDocumentTitle(post ? `Post by ${name}` : undefined);
 
@@ -48,19 +62,38 @@ export function PostPage() {
     navigate(postsPath, { replace: true, state });
   };
 
+  if (collapsed)
+    return (
+      <div className="pf-container pf-page pf-post-page">
+        <h1 className="pf-sr-only">Post by {name}</h1>
+        <BlockedItem
+          kind="post"
+          username={post.author.username}
+          onShow={() => {
+            // A `?reply=` target is focused by the thread instead.
+            focusPost.current = replyId === null;
+            show();
+          }}
+        />
+      </div>
+    );
+
   return (
     <div className="pf-container pf-page pf-post-page">
       <h1 className="pf-sr-only">Post by {name}</h1>
-      <PostCard post={post} onDeleted={onDeleted} inThread />
-      <div className="pf-post-page__actions">
-        <CopyLinkButton url={postShareUrl(config, post.id)} />
-        <Link to={postsPath} className="pf-small">
-          More posts by {name} →
-        </Link>
-      </div>
-      {typeof post.replyCount === "number" && (
-        <PostThread post={post} replyId={replyId} onPostChange={(next) => setLocal((l) => (l && l.post.id === next.id ? { ...l, post: next } : l))} />
-      )}
+      {/* After `Show post` the author's post and their replies in the thread stay revealed here. */}
+      <BlockRevealProvider userId={post.author.id}>
+        <PostCard post={post} onDeleted={onDeleted} inThread />
+        <div className="pf-post-page__actions">
+          <CopyLinkButton url={postShareUrl(config, post.id)} />
+          <Link to={postsPath} className="pf-small">
+            More posts by {name} {String.fromCharCode(0x2192)}
+          </Link>
+        </div>
+        {typeof post.replyCount === "number" && (
+          <PostThread post={post} replyId={replyId} onPostChange={(next) => setLocal((l) => (l && l.post.id === next.id ? { ...l, post: next } : l))} />
+        )}
+      </BlockRevealProvider>
     </div>
   );
 }

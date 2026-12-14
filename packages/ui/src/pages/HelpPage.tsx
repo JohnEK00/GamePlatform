@@ -2,6 +2,7 @@ import { Fragment, useEffect, type ReactNode } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { PageHeader } from "../components/PageHeader";
 import { useRouteFocusOptOut } from "../components/RouteFocus";
+import { HELP_BLOCK_HOW, HELP_BLOCK_WHAT } from "../blocks";
 import { helpPath, isHelpTopicId, type HelpTopicId } from "../nav";
 import { useDocumentTitle } from "../util";
 
@@ -183,6 +184,9 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
         q: "Is it safe to play games here?",
         a: "Games run in sandboxed frames that can't reach your account, cookies or other pages.",
       },
+      // F042 section 0.16.
+      { q: HELP_BLOCK_HOW.q, a: HELP_BLOCK_HOW.a },
+      { q: HELP_BLOCK_WHAT.q, a: HELP_BLOCK_WHAT.a },
     ],
   },
   {

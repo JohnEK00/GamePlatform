@@ -78,6 +78,20 @@ describe("HelpPage (F037)", () => {
     }
   });
 
+  it("F042: the two block entries close the reporting topic, verbatim", async () => {
+    await setup();
+    const section = document.querySelector<HTMLElement>('section[aria-labelledby="help-reporting"]')!;
+    const text = section.textContent!;
+    const how = `Open their profile and choose Block. You can see and unblock everyone you've blocked in Settings ${String.fromCharCode(0x2192)} Blocked users.`;
+    const what =
+      "You stop following each other, and neither of you can follow, reply to, heart or comment on the other's posts, comments and games. Their posts, replies and comments are hidden from you (you can still choose Show), and you won't get notifications from them. They aren't notified. Blocking doesn't remove anything they already posted; report it if it breaks the rules.";
+    expect(within(section).getByText(how)).toBeTruthy();
+    expect(within(section).getByText(what)).toBeTruthy();
+    expect(text.indexOf("How do I block someone?")).toBeLessThan(text.indexOf(how));
+    expect(text.indexOf(how)).toBeLessThan(text.indexOf("What happens when I block someone?"));
+    expect(text.indexOf("What happens when I block someone?")).toBeLessThan(text.indexOf(what));
+  });
+
   it("questions per topic", async () => {
     await setup();
     const qs = (id: string) => Array.from(document.querySelectorAll(`section[aria-labelledby="help-${id}"] h3`)).map((h) => h.textContent);
@@ -101,7 +115,13 @@ describe("HelpPage (F037)", () => {
       "What shows when I share a link?",
       "How do I control notifications?",
     ]);
-    expect(qs("reporting")).toEqual(["How do I report something?", "Is it safe to play games here?"]);
+    // F042 section 0.16: the two block entries after the existing ones.
+    expect(qs("reporting")).toEqual([
+      "How do I report something?",
+      "Is it safe to play games here?",
+      "How do I block someone?",
+      "What happens when I block someone?",
+    ]);
     expect(qs("desktop")).toEqual(["What does the desktop app add?", "How do I connect to a different server?"]);
   });
 

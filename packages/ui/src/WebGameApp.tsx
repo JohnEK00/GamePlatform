@@ -9,6 +9,7 @@ import type { TabDeps } from "./notificationsTabs";
 import { Layout, RequireAuth } from "./components/Layout";
 import { FavoritesProvider } from "./components/Favorite";
 import { FollowProvider } from "./components/Follow";
+import { BlocksProvider } from "./components/Block";
 import { HomePage } from "./pages/HomePage";
 import { BrowsePage } from "./pages/BrowsePage";
 import { SearchPage } from "./pages/SearchPage";
@@ -60,7 +61,9 @@ export function WebGameProviders({
         <ToastProvider>
           <NotificationsProvider tabs={notificationTabs}>
             <FavoritesProvider>
-              <FollowProvider>{children}</FollowProvider>
+              <FollowProvider>
+                <BlocksProvider>{children}</BlocksProvider>
+              </FollowProvider>
             </FavoritesProvider>
           </NotificationsProvider>
         </ToastProvider>

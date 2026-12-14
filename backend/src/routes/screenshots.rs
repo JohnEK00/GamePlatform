@@ -11,6 +11,7 @@ use sqlx::sqlite::SqliteRow;
 
 use crate::AppState;
 use crate::auth::{AuthUser, MaybeAuthUser};
+use crate::blocks;
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiMultipart, ApiPath, ApiQuery};
 use crate::models::{Page, UserRef, now_rfc3339, user_ref_from_row};
@@ -299,6 +300,8 @@ pub async fn create_screenshot(
     // 2-3: visibility, then the rate limit (before the body is read).
     let game = fetch_visible_game(&state, &game_id, Some(&user.id)).await?;
     limit_user(&state, Limit::Screenshot, &user.id)?;
+    // F042: 403 while a block exists either way with the game's owner (before the body).
+    blocks::ensure_can_interact(&state, &user.id, &[Some(&game.owner_id)]).await?;
 
     // 4: multipart.
     let mut image = None;

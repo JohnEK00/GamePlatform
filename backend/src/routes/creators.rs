@@ -7,12 +7,15 @@
 //! F032 adds `GET /api/creators/spotlight`. Review 12 M1: both endpoints read the periodic
 //! [`crate::creators_snapshot`] instead of aggregating every published game per request.
 
+use std::collections::HashSet;
+
 use axum::Json;
 use axum::extract::State;
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::MaybeAuthUser;
+use crate::blocks;
 use crate::error::{AppError, AppResult};
 use crate::extract::ApiQuery;
 use crate::models::{GAME_SELECT, GameSummary, Page, UserRef, game_row_from_row};
@@ -157,9 +160,24 @@ pub async fn list_creators(
     let per_page = per_page.clamp(1, CREATORS_PER_PAGE_MAX);
     let offset = page_offset(page, per_page);
 
+    // F042: a signed-in viewer's blocked creators are skipped (the snapshot stays
+    // viewer-independent; `total` drops by the blocked creators in it).
+    let excluded: HashSet<String> = match viewer.id() {
+        Some(v) => blocks::blocked_ids(&state.db, v)
+            .await?
+            .into_iter()
+            .collect(),
+        None => HashSet::new(),
+    };
     let snap = creators_snapshot::snapshot(&state).await?;
-    let total = snap.len() as i64;
-    let mut items = snap.page(sort, offset, per_page);
+    let (total, mut items) = if excluded.is_empty() {
+        (snap.len() as i64, snap.page(sort, offset, per_page))
+    } else {
+        (
+            (snap.len() - snap.count_present(&excluded)) as i64,
+            snap.page_excluding(sort, offset, per_page, &excluded),
+        )
+    };
     drop(snap);
     apply_is_following(&state, viewer.id(), &mut items).await?;
 
@@ -227,6 +245,16 @@ pub async fn get_spotlight(
             games: Vec::new(),
         }));
     };
+    // F042: a viewer who blocked the day's pick gets no spotlight (the memo is unchanged).
+    if let Some(v) = viewer.id()
+        && blocks::has_blocked(&state.db, v, &creator.user.id).await?
+    {
+        return Ok(Json(CreatorSpotlight {
+            day,
+            creator: None,
+            games: Vec::new(),
+        }));
+    }
     let rows = sqlx::query(&spotlight_games_sql())
         .bind(&creator.user.id)
         .fetch_all(&state.db)

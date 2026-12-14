@@ -17,6 +17,7 @@ import { Alert, Avatar, ProgressBar, Spinner } from "../components/common";
 import { FileDrop } from "../components/FileDrop";
 import { PageHeader } from "../components/PageHeader";
 import { NotificationSettingsSection } from "../components/NotificationSettings";
+import { BlockedUsers } from "../components/BlockedUsers";
 import { validateBio, validateDisplayName } from "../profile";
 import { errorMessage, useDocumentTitle } from "../util";
 import { IMAGE_ACCEPT } from "./UploadPage";
@@ -216,6 +217,8 @@ export function SettingsPage() {
       <BannerSettings />
 
       <NotificationSettingsSection />
+
+      <BlockedUsers />
 
       {platform.extraSettings && <section className="pf-panel pf-extra-settings">{platform.extraSettings}</section>}
 

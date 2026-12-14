@@ -6,6 +6,8 @@ import { useApi } from "../context/config";
 import { useAuth } from "../context/auth";
 import { useToast, type ToastApi } from "../context/toast";
 import { errorMessage } from "../util";
+import { FOLLOW_BLOCKED_TEXT } from "../blocks";
+import { useBlocks } from "./Block";
 
 /** Follow state for one user. `followers` is undefined when the count is unknown (e.g. a game page). */
 export type FollowState = { following: boolean; followers?: number };
@@ -128,14 +130,17 @@ export type FollowButtonProps = {
   variant?: "default" | "compact";
   /** Called with the server's response after a successful follow / unfollow. */
   onChange?: (r: FollowResponse) => void;
+  /** F042: the target's user id. When the viewer blocked them, a `Blocked` badge shows instead of the button. */
+  userId?: string;
 };
 
 /**
  * Follow / Following toggle with optimistic updates. "Following" turns into "Unfollow" on hover/focus.
  * Anonymous viewers are sent to the login page; hidden when the viewer is that user.
  */
-export function FollowButton({ username, isFollowing, followers, displayName, variant = "default", onChange }: FollowButtonProps) {
+export function FollowButton({ username, isFollowing, followers, displayName, variant = "default", onChange, userId }: FollowButtonProps) {
   const store = useFollows();
+  const blocks = useBlocks();
   const api = useApi();
   const toast = useToast();
   const { user } = useAuth();
@@ -150,6 +155,8 @@ export function FollowButton({ username, isFollowing, followers, displayName, va
   const busy = store ? store.isPending(username) : localBusy;
 
   if (user && user.username.toLowerCase() === username.toLowerCase()) return null;
+  // F042 section 0.15: not focusable; lists are server-filtered, this covers blocks made in this session.
+  if (userId && blocks.isBlocked(userId)) return <span className={`pf-badge pf-follow-blocked${variant === "compact" ? " pf-follow-blocked--compact" : ""}`}>{FOLLOW_BLOCKED_TEXT}</span>;
 
   const onClick = async () => {
     if (!user) {

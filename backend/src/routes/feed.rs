@@ -174,7 +174,10 @@ fn json_list<T: Serialize>(v: &[T]) -> AppResult<String> {
 ///       F015 `screenshotPosted` rows additionally probe `idx_screenshots_author_game
 ///       (author_id, game_id)` (at most 20 rows per pair) for a shot still on the row's day;
 ///   (b) favorited games' publish/update events: `idx_favorites_user_game` →
-///       `idx_activity_game_kind (game_id, kind, id DESC)`;
+///       `idx_activity_game_kind (game_id, kind, id DESC)`; F042: events by a user the viewer
+///       blocked are dropped (one `user_blocks` primary-key probe per candidate). The other
+///       branches need no block filter: they go through `follows`, which a block empties in
+///       both directions;
 ///   (c) F021 followed curators' `collectionUpdated` events: `follows` PK →
 ///       `idx_activity_actor_id`, then primary-key probes of `collections` (public, still the
 ///       actor's) and an `EXISTS` over the row's `game_ids` (still in the collection, added
@@ -218,6 +221,8 @@ pub const FEED_SQL: &str = "\
           AND e.kind IN ('gamePublished', 'gameUpdated') \
           AND e.id < COALESCE(?2, 9223372036854775807) \
           AND e.actor_id <> ?1 \
+          AND NOT EXISTS (SELECT 1 FROM user_blocks bl INDEXED BY sqlite_autoindex_user_blocks_1 \
+                          WHERE bl.blocker_id = ?1 AND bl.blocked_id = e.actor_id) \
           AND e.kind IN (SELECT value FROM json_each(?4)) \
           AND g.id = e.game_id AND g.published = 1 \
         ORDER BY e.id DESC LIMIT ?3) \
@@ -649,6 +654,45 @@ const SUGGEST_USER_COLS: &str = "u.id AS u_id, u.username AS u_username, \
      u.avatar_version AS u_avatar_version, \
      (SELECT COUNT(*) FROM games pg WHERE pg.owner_id = u.id AND pg.published = 1) AS n_games";
 
+/// F042: never a user the viewer blocked, nor a user who blocked the viewer (both
+/// suggestion queries).
+const SUGGEST_NOT_BLOCKED: &str = "\
+    AND g.owner_id NOT IN (SELECT blocked_id FROM user_blocks INDEXED BY sqlite_autoindex_user_blocks_1 \
+                           WHERE blocker_id = ?1) \
+    AND g.owner_id NOT IN (SELECT blocker_id FROM user_blocks INDEXED BY idx_user_blocks_blocked \
+                           WHERE blocked_id = ?1)";
+
+/// Suggestions, first query (`?1` viewer, `?2` limit): owners of games the viewer favorited.
+pub fn suggestions_favored_sql() -> String {
+    format!(
+        "SELECT {SUGGEST_USER_COLS} FROM ( \
+           SELECT g.owner_id, COUNT(*) AS n, MAX(f.created_at) AS last, MAX(f.rowid) AS last_rid \
+           FROM favorites f JOIN games g ON g.id = f.game_id \
+           WHERE f.user_id = ?1 AND g.published = 1 AND g.owner_id <> ?1 \
+             AND g.owner_id NOT IN (SELECT followee_id FROM follows WHERE follower_id = ?1) \
+             {SUGGEST_NOT_BLOCKED} \
+           GROUP BY g.owner_id \
+         ) fo JOIN users u ON u.id = fo.owner_id \
+         ORDER BY fo.n DESC, fo.last DESC, fo.last_rid DESC LIMIT ?2"
+    )
+}
+
+/// Suggestions, second query (`?1` viewer, `?2` JSON list of already picked ids, `?3`
+/// limit): owners by total plays.
+pub fn suggestions_popular_sql() -> String {
+    format!(
+        "SELECT {SUGGEST_USER_COLS} FROM ( \
+           SELECT g.owner_id, SUM(g.plays) AS plays FROM games g \
+           WHERE g.published = 1 AND g.owner_id <> ?1 \
+             AND g.owner_id NOT IN (SELECT followee_id FROM follows WHERE follower_id = ?1) \
+             {SUGGEST_NOT_BLOCKED} \
+             AND g.owner_id NOT IN (SELECT value FROM json_each(?2)) \
+           GROUP BY g.owner_id \
+         ) po JOIN users u ON u.id = po.owner_id \
+         ORDER BY po.plays DESC, u.username_lower ASC LIMIT ?3"
+    )
+}
+
 /// GET /api/feed/suggestions (🔒, `Limit::Feed`): up to 6 creators to follow.
 /// 1. Owners of published games the viewer favorited (by number of such favorites, then most
 ///    recent favorite). 2. Filled up with owners by total plays of their published games.
@@ -660,20 +704,11 @@ pub async fn get_suggestions(
     limit_user(&state, Limit::Feed, &user.id)?;
     let mut out: Vec<SuggestedCreator> = Vec::new();
 
-    let favored = sqlx::query(&format!(
-        "SELECT {SUGGEST_USER_COLS} FROM ( \
-           SELECT g.owner_id, COUNT(*) AS n, MAX(f.created_at) AS last, MAX(f.rowid) AS last_rid \
-           FROM favorites f JOIN games g ON g.id = f.game_id \
-           WHERE f.user_id = ?1 AND g.published = 1 AND g.owner_id <> ?1 \
-             AND g.owner_id NOT IN (SELECT followee_id FROM follows WHERE follower_id = ?1) \
-           GROUP BY g.owner_id \
-         ) fo JOIN users u ON u.id = fo.owner_id \
-         ORDER BY fo.n DESC, fo.last DESC, fo.last_rid DESC LIMIT ?2"
-    ))
-    .bind(&user.id)
-    .bind(SUGGESTIONS_MAX)
-    .fetch_all(&state.db)
-    .await?;
+    let favored = sqlx::query(&suggestions_favored_sql())
+        .bind(&user.id)
+        .bind(SUGGESTIONS_MAX)
+        .fetch_all(&state.db)
+        .await?;
     for r in &favored {
         out.push(SuggestedCreator {
             user: user_ref_from_row(r, "u_")?,
@@ -685,21 +720,12 @@ pub async fn get_suggestions(
     let missing = SUGGESTIONS_MAX - out.len() as i64;
     if missing > 0 {
         let picked: Vec<&str> = out.iter().map(|s| s.user.id.as_str()).collect();
-        let popular = sqlx::query(&format!(
-            "SELECT {SUGGEST_USER_COLS} FROM ( \
-               SELECT g.owner_id, SUM(g.plays) AS plays FROM games g \
-               WHERE g.published = 1 AND g.owner_id <> ?1 \
-                 AND g.owner_id NOT IN (SELECT followee_id FROM follows WHERE follower_id = ?1) \
-                 AND g.owner_id NOT IN (SELECT value FROM json_each(?2)) \
-               GROUP BY g.owner_id \
-             ) po JOIN users u ON u.id = po.owner_id \
-             ORDER BY po.plays DESC, u.username_lower ASC LIMIT ?3"
-        ))
-        .bind(&user.id)
-        .bind(json_list(&picked)?)
-        .bind(missing)
-        .fetch_all(&state.db)
-        .await?;
+        let popular = sqlx::query(&suggestions_popular_sql())
+            .bind(&user.id)
+            .bind(json_list(&picked)?)
+            .bind(missing)
+            .fetch_all(&state.db)
+            .await?;
         for r in &popular {
             out.push(SuggestedCreator {
                 user: user_ref_from_row(r, "u_")?,

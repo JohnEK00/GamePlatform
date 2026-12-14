@@ -17,6 +17,7 @@ use sqlx::sqlite::SqliteRow;
 
 use crate::AppState;
 use crate::auth::{AuthUser, MaybeAuthUser};
+use crate::blocks;
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::models::{Page, UserRef, now_rfc3339, user_ref_from_row};
@@ -223,7 +224,8 @@ pub async fn create_post_reply(
     limit_user(&state, Limit::PostReply, &user.id)?;
     let body = validate_post_body(&req.body)?;
 
-    let reply_to_user: Option<String> = match req.reply_to_id.as_deref() {
+    // The replied-to reply's author, also when it is the caller (F042 skips the caller).
+    let reply_to_author: Option<String> = match req.reply_to_id.as_deref() {
         None => None,
         Some(rid) => {
             let row: Option<(String, String)> =
@@ -232,11 +234,20 @@ pub async fn create_post_reply(
                     .fetch_optional(&state.db)
                     .await?;
             match row {
-                Some((pid, author)) if pid == post_id => (author != user.id).then_some(author),
+                Some((pid, author)) if pid == post_id => Some(author),
                 _ => return Err(AppError::not_found(REPLY)),
             }
         }
     };
+    // F042: 403 while a block exists either way with the post's author or the replied-to
+    // author (after the 404s, before the lock check).
+    blocks::ensure_can_interact(
+        &state,
+        &user.id,
+        &[Some(&meta.author_id), reply_to_author.as_deref()],
+    )
+    .await?;
+    let reply_to_user: Option<String> = reply_to_author.filter(|a| *a != user.id);
 
     // Looked up even when the post is unlocked now: it may be locked before the guarded insert
     // re-checks, and an admin must still get through then (`?8`).

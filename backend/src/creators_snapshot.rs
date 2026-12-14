@@ -18,6 +18,7 @@
 //! Review 13 L1: the spotlight pick is memoised per UTC day ([`CreatorsCache::spotlight_pick`]).
 
 use std::cmp::Ordering as CmpOrdering;
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use sqlx::{Row, SqlitePool};
@@ -98,11 +99,7 @@ impl CreatorsSnapshot {
 
     /// One page in `sort` order (`offset` and `limit` are clamped to the snapshot).
     pub fn page(&self, sort: CreatorSort, offset: i64, limit: i64) -> Vec<Creator> {
-        let idx = match sort {
-            CreatorSort::Popular => &self.popular,
-            CreatorSort::Active => &self.active,
-            CreatorSort::New => &self.new,
-        };
+        let idx = self.order(sort);
         let start = usize::try_from(offset.max(0))
             .unwrap_or(usize::MAX)
             .min(idx.len());
@@ -112,6 +109,42 @@ impl CreatorsSnapshot {
             .take(len)
             .map(|&i| self.rows[i].creator.clone())
             .collect()
+    }
+
+    /// F042: like [`Self::page`], but walking the `sort` order without the creators in
+    /// `excluded` (the viewer's blocks), so `offset` counts only the rows the viewer sees. One
+    /// pass over the order; nothing is allocated beyond the page.
+    pub fn page_excluding(
+        &self,
+        sort: CreatorSort,
+        offset: i64,
+        limit: i64,
+        excluded: &HashSet<String>,
+    ) -> Vec<Creator> {
+        let start = usize::try_from(offset.max(0)).unwrap_or(usize::MAX);
+        let len = usize::try_from(limit.max(0)).unwrap_or(usize::MAX);
+        self.order(sort)
+            .iter()
+            .map(|&i| &self.rows[i].creator)
+            .filter(|c| !excluded.contains(&c.user.id))
+            .skip(start)
+            .take(len)
+            .cloned()
+            .collect()
+    }
+
+    /// F042: how many of `ids` are creators in this snapshot (the creators `total` is
+    /// `len() - count_present(blocked)`). Each id counts once.
+    pub fn count_present(&self, ids: &HashSet<String>) -> usize {
+        ids.iter().filter(|id| self.position(id).is_some()).count()
+    }
+
+    fn order(&self, sort: CreatorSort) -> &[usize] {
+        match sort {
+            CreatorSort::Popular => &self.popular,
+            CreatorSort::Active => &self.active,
+            CreatorSort::New => &self.new,
+        }
     }
 
     /// The creator at `index` in user-id order (F032 spotlight).
@@ -382,6 +415,47 @@ mod tests {
         // No creators: nothing, and the next non-empty read picks.
         assert_eq!(pick(&c, &CreatorsSnapshot::default(), 20_799), None);
         assert_eq!(pick(&c, &three, 20_799).as_deref(), Some("d"));
+    }
+
+    /// F042: paging over an order while skipping excluded creators.
+    #[test]
+    fn page_excluding_and_count_present() {
+        // Popular order is by name here (equal followers and plays): a b c d e f g.
+        let s = snap(&["a", "b", "c", "d", "e", "f", "g"]);
+        let set = |ids: &[&str]| -> HashSet<String> { ids.iter().map(|s| s.to_string()).collect() };
+        let ex = set(&["b", "e", "zz"]);
+        assert_eq!(s.count_present(&ex), 2);
+        assert_eq!(s.len() - s.count_present(&ex), 5);
+        let all = s.page_excluding(CreatorSort::Popular, 0, 10, &ex);
+        assert_eq!(names(&all), ["a", "c", "d", "f", "g"]);
+        // Pages of 2: offsets count only visible rows, across the excluded ones.
+        assert_eq!(
+            names(&s.page_excluding(CreatorSort::Popular, 0, 2, &ex)),
+            ["a", "c"]
+        );
+        assert_eq!(
+            names(&s.page_excluding(CreatorSort::Popular, 2, 2, &ex)),
+            ["d", "f"]
+        );
+        // The last page is short.
+        assert_eq!(
+            names(&s.page_excluding(CreatorSort::Popular, 4, 2, &ex)),
+            ["g"]
+        );
+        assert!(s.page_excluding(CreatorSort::Popular, 5, 2, &ex).is_empty());
+        assert!(
+            s.page_excluding(CreatorSort::Popular, i64::MAX, 2, &ex)
+                .is_empty()
+        );
+        // Everything excluded.
+        let every = set(&["a", "b", "c", "d", "e", "f", "g"]);
+        assert_eq!(s.count_present(&every), 7);
+        assert!(s.page_excluding(CreatorSort::New, 0, 10, &every).is_empty());
+        // Nothing excluded matches `page`.
+        assert_eq!(
+            names(&s.page_excluding(CreatorSort::Active, 1, 3, &HashSet::new())),
+            names(&s.page(CreatorSort::Active, 1, 3))
+        );
     }
 
     /// Review 13 L2: the moderation patch clears only the profile fields of one row.

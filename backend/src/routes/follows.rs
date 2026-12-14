@@ -7,6 +7,7 @@ use sqlx::SqlitePool;
 
 use crate::AppState;
 use crate::auth::AuthUser;
+use crate::blocks;
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiPath, ApiQuery};
 use crate::models::{Page, UserRef, now_rfc3339, user_ref_from_row};
@@ -81,6 +82,8 @@ pub async fn put_follow(
     ApiPath(username): ApiPath<String>,
 ) -> AppResult<Json<FollowResponse>> {
     let target = target_for(&state, &user, &username).await?;
+    // F042: 403 while a block exists either way (after the 429/404/422 steps).
+    blocks::ensure_can_interact(&state, &user.id, &[Some(&target)]).await?;
     if !is_following(&state.db, &user.id, &target).await? {
         let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM follows WHERE follower_id = ?")
             .bind(&user.id)
@@ -91,17 +94,19 @@ pub async fn put_follow(
                 "You can follow at most {FOLLOW_CAP} users"
             )));
         }
-        let inserted = sqlx::query(
-            "INSERT INTO follows (follower_id, followee_id, created_at) VALUES (?, ?, ?) \
-             ON CONFLICT (follower_id, followee_id) DO NOTHING",
-        )
-        .bind(&user.id)
-        .bind(&target)
-        .bind(now_rfc3339())
-        .execute(&state.db)
-        .await?
-        .rows_affected()
+        // F042: guarded by blocks in the same statement, so a block committed after the
+        // pre-check still wins (both take the write lock).
+        let inserted = sqlx::query(blocks::FOLLOW_INSERT_SQL)
+            .bind(&user.id)
+            .bind(&target)
+            .bind(now_rfc3339())
+            .execute(&state.db)
+            .await?
+            .rows_affected()
             > 0;
+        if !inserted && !is_following(&state.db, &user.id, &target).await? {
+            return Err(AppError::Forbidden(blocks::BLOCKED_MESSAGE.into()));
+        }
         if inserted {
             // F007: once per follower while an earlier event of theirs is kept.
             let n = NewNotification {

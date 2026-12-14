@@ -1,9 +1,10 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Navigate, NavLink, Outlet, useLocation, useMatch, useNavigate, useOutletContext, useParams } from "react-router-dom";
 import type { UserProfileResponse } from "../api/types";
 import { useApi } from "../context/config";
 import { useAuth } from "../context/auth";
 import { PageError } from "../components/PageStates";
+import { BLOCKED_NOTICE_TITLE_ID, BlockedNotice, BlockRevealProvider, useProfileBlocked } from "../components/Block";
 import { useCollectionsSupported } from "../components/collectionsSupport";
 import { ProfileHeader, ProfileHeaderSkeleton } from "../components/ProfileHeader";
 import { profilePath } from "../profile";
@@ -139,12 +140,53 @@ export function ProfilePage() {
     );
 
   const isMe = !!me && me.id === data.user.id;
-  const ctx: ProfileOutletContext = { profile: data, isMe, reload };
+  return <ProfileShell key={key} profile={data} isMe={isMe} reload={reload} />;
+}
+
+/**
+ * The loaded profile: header, then (F042 section 0.12) the blocked notice, and the section strip and outlet. For a
+ * blocked user the sections wait for `View profile` and then render inside `BlockRevealProvider`. Keyed by the
+ * username, so the `View profile` choice lasts until another profile is shown.
+ */
+function ProfileShell({ profile, isMe, reload }: { profile: UserProfileResponse; isMe: boolean; reload: () => void }) {
+  const blocked = useProfileBlocked(profile, isMe);
+  const [revealed, setRevealed] = useState(false);
+  // A new block on this profile hides the sections again.
+  const [prevBlocked, setPrevBlocked] = useState(blocked);
+  if (prevBlocked !== blocked) {
+    setPrevBlocked(blocked);
+    if (blocked) setRevealed(false);
+  }
+  // `View profile` goes away when pressed: focus the current section link instead.
+  const focusSections = useRef(false);
+  useEffect(() => {
+    if (!revealed || !focusSections.current) return;
+    focusSections.current = false;
+    const nav = document.querySelector<HTMLElement>(".pf-profile-page .pf-profile-tabs");
+    const target = nav?.querySelector<HTMLElement>('[aria-current="page"]') ?? nav?.querySelector<HTMLElement>("a[href]");
+    (target ?? document.getElementById(BLOCKED_NOTICE_TITLE_ID))?.focus();
+  }, [revealed]);
+
+  const ctx: ProfileOutletContext = { profile, isMe, reload };
+  const showSections = !blocked || revealed;
   return (
     <div className="pf-container pf-page pf-profile-page">
-      <ProfileHeader profile={data} isMe={isMe} />
-      <ProfileTabs profile={data} />
-      <Outlet context={ctx} />
+      <ProfileHeader profile={profile} isMe={isMe} />
+      {blocked && (
+        <BlockedNotice
+          username={profile.user.username}
+          revealed={revealed}
+          onView={() => {
+            focusSections.current = true;
+            setRevealed(true);
+          }}
+        />
+      )}
+      {/* Always the same tree, so an unblock doesn't remount the open section. */}
+      <BlockRevealProvider enabled={blocked && revealed}>
+        {showSections && <ProfileTabs profile={profile} />}
+        {showSections && <Outlet context={ctx} />}
+      </BlockRevealProvider>
     </div>
   );
 }

@@ -2,6 +2,7 @@
 
 pub mod achievements;
 pub mod auth;
+pub mod blocks;
 pub mod collections;
 pub mod comments;
 pub mod controls;
@@ -99,6 +100,9 @@ pub fn api_router() -> Router<AppState> {
             "/users/me/history/{gameId}",
             delete(history::remove_history_item),
         )
+        // F042: the caller's own blocks (static, so they win over `/users/{username}/…`).
+        .route("/users/me/blocks", get(blocks::list_blocks))
+        .route("/users/me/blocks/ids", get(blocks::list_block_ids))
         .route("/users/{username}", get(users::get_user))
         .route(
             "/users/{username}/collections",
@@ -152,6 +156,11 @@ pub fn api_router() -> Router<AppState> {
         .route(
             "/users/{username}/follow",
             put(follows::put_follow).delete(follows::delete_follow),
+        )
+        // F042 block users
+        .route(
+            "/users/{username}/block",
+            put(blocks::put_block).delete(blocks::delete_block),
         )
         .route("/users/{username}/followers", get(follows::list_followers))
         .route("/users/{username}/following", get(follows::list_following))

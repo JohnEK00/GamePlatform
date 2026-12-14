@@ -142,6 +142,7 @@ function SuggestedCreators({ onFollowed }: { onFollowed: () => void }) {
                 </Link>
                 <FollowButton
                   username={s.user.username}
+                  userId={s.user.id}
                   displayName={s.user.displayName}
                   isFollowing={false}
                   variant="compact"

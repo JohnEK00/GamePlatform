@@ -199,7 +199,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F048 | Route-change focus and page announcements (folded into F041) | S | shipped (folded into F041) |
 | F038 | Images in posts (up to 4, with alt text), with composer 2 (F039): attachment picker and drafts | M | shipped |
 | F039 | Post composer 2: attachment picker and drafts (folded into F038) | S | shipped (folded into F038) |
-| F042 | Block users, part 1 (F042a): block and unblock, no interaction both ways, follow and notification cleanup, filtered feed and discovery, collapsed posts and comments, Settings → Blocked users | M | specced |
+| F042 | Block users, part 1 (F042a): block and unblock, no interaction both ways, follow and notification cleanup, filtered feed and discovery, collapsed posts and comments, Settings → Blocked users | M | shipped (F042a) |
 | F046 | @mentions in posts, replies and comments | M | proposed |
 | F049 | Full-text search: FTS5 trigram indexes for games and collections (removes the remaining full scans in search; review 14) | S | proposed |
 | F050 | Tag collections cost: explain the pool-connection slowdown of the top-tag total (about 265 ms per request) or serve it from a snapshot (F036 follow-up) | S | proposed |
@@ -660,7 +660,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: every Copy link and Share button added in F008/F028/F030 produces a rich card in chat apps and social sites instead of a bare URL, which is the main way a small platform grows.
 - **Areas**: backend (an SPA fallback handler with per-route lookups, config, tests). There are no API endpoints, no frontend changes beyond a static default `og:` set in `apps/web/index.html`, and no desktop changes (desktop share links already point at the server).
 
-### F042: Block users (M as F042a, specced → [spec](features/F042-block-users.md); added 2026-11-19; after F031)
+### F042: Block users (M as F042a, shipped → [spec](features/F042-block-users.md); added 2026-11-19; after F031)
 - **Specced 2026-12-14, split into F042a (this round) and F042b.** The F042a shape:
   - `PUT`/`DELETE /api/users/{username}/block`, `GET /api/users/me/blocks` (20 per page) and `GET /api/users/me/blocks/ids`, plus `UserProfileResponse.blocked`. Migration `0033_f042.sql` (`user_blocks`).
   - **No interaction, both ways:** follow, post and comment hearts, post replies, comments on the other's games or in their threads, screenshots to their games, collection adds, and post attachments. All get 403 `You can't interact with this user`. No notifications of any kind are written either way.

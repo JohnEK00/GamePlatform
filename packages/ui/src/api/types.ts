@@ -354,6 +354,11 @@ export type UserProfileResponse = {
    * Pin buttons).
    */
   pinnedPost?: Post | null;
+  /**
+   * F042. The viewer has blocked this user; false when anonymous or viewing yourself. Never says whether this user
+   * blocked the viewer. Older servers omit it: not blocked.
+   */
+  blocked?: boolean;
 };
 export type UpdateMeRequest = {
   displayName?: string;
@@ -1191,3 +1196,18 @@ export type PlayHistoryItem = {
   /** `game.lastUpdatedAt` is set and later than `lastPlayedAt`. Clients read a missing or non-boolean value as false. */
   updatedSincePlayed: boolean;
 };
+
+// ---------- F042: Blocks ----------
+
+/** F042: the caller's block of that user after `PUT`/`DELETE /api/users/{username}/block`. */
+export type BlockResponse = { blocked: boolean };
+
+/** F042: one item of `GET /api/users/me/blocks` (newest block first). */
+export type BlockedUser = {
+  user: UserRef;
+  /** RFC3339 millis Z. */
+  blockedAt: string;
+};
+
+/** F042: `GET /api/users/me/blocks/ids`: every user id the caller has blocked, newest first (at most 1000). */
+export type BlockedIds = { ids: string[] };

@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import { commentPermalink } from "../api/comments";
 import type { Comment } from "../api/types";
 import { formatDate, timeAgo } from "../util";
+import { BlockedItem, useBlockedCollapse } from "./Block";
 import { Avatar } from "./common";
 import { HeartButton, type HeartState } from "./HeartButton";
 import { ReportButton } from "./Report";
@@ -44,8 +45,19 @@ export function displayName(u: { displayName?: string; username: string }): stri
   return u.displayName || u.username;
 }
 
-/** One comment or reply (F006 spec § 2.1, § 2.6): an <article> labelled by its author, with its action row. */
-export function CommentItem({
+/**
+ * One comment or reply (F006 spec sections 2.1 and 2.6): an <article> labelled by its author, with its action row. F042
+ * section 0.13: a comment by a user the viewer blocked is collapsed to a placeholder with `Show comment` (a top-level
+ * comment's replies are rendered by the thread, so other people's replies stay visible).
+ */
+export function CommentItem(props: CommentItemProps) {
+  const { collapsed, show, focusRef } = useBlockedCollapse(props.comment.author.id);
+  if (collapsed) return <BlockedItem kind="comment" username={props.comment.author.username} onShow={show} id={`comment-${props.comment.id}`} />;
+  return <CommentItemView {...props} rootRef={focusRef} />;
+}
+
+function CommentItemView({
+  rootRef,
   comment: c,
   gameId,
   viewerId,
@@ -63,7 +75,7 @@ export function CommentItem({
   pinBusy = false,
   lockBusy = false,
   repliesLocked = false,
-}: CommentItemProps) {
+}: CommentItemProps & { rootRef?: (el: HTMLElement | null) => void }) {
   const name = displayName(c.author);
   const profile = `/u/${encodeURIComponent(c.author.username)}`;
   const authorId = `comment-${c.id}-author`;
@@ -74,7 +86,7 @@ export function CommentItem({
   const canMute = !!viewerId && !isReply && !legacy && typeof c.threadMuted === "boolean" && notificationsSupported;
   const className = `pf-comment${isReply ? " pf-comment--reply" : ""}${highlighted ? " pf-comment--highlight" : ""}`;
   return (
-    <article id={`comment-${c.id}`} className={className} aria-labelledby={authorId} tabIndex={-1}>
+    <article ref={rootRef} id={`comment-${c.id}`} className={className} aria-labelledby={authorId} tabIndex={-1}>
       <Link to={profile} className="pf-comment__avatar" tabIndex={-1} aria-hidden="true">
         <Avatar user={c.author} size={isReply ? 28 : 32} />
       </Link>

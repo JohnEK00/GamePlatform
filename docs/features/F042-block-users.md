@@ -1,6 +1,6 @@
 # F042a: Block users
 
-Status: **specced**. Size: **M**. Areas: backend, frontend, desktop (verification only). Engine: none.
+Status: **shipped**. Size: **M**. Areas: backend, frontend, desktop (verification only). Engine: none.
 
 F042 as pitched (block, plus hiding the blocked user everywhere they appear) is **L**: every list on the platform shows authored content. It is split in two:
 - **F042a (this spec):** the block itself, every write it refuses (both directions), follow and notification cleanup, server-side filtering of what the platform *pushes or recommends* to the blocker (feed, notifications, people search, Explore creators, the spotlight, feed suggestions), and client-side collapsing of what the blocker *reads in threads and galleries* (posts, post replies, game comments, screenshots), a blocked-profile view, and Settings → Blocked users.
@@ -487,3 +487,26 @@ As listed in § 4 desktop-dev.
 6. Settings → Blocked users lists Sam; Unblock; Sam can follow again, and nothing comes back.
 7. At 375 px: the dialog is full width, and the Blocked users rows stack.
 8. On desktop, repeat steps 1, 3 and 6 against a LAN server.
+
+## Implementation notes (as shipped)
+- **Backend:**
+  - **Collection notes:** only adding a new collection entry for a blocked user's game is refused. Editing the note on an entry that existed before the block is allowed, consistent with "existing entries stay".
+  - **Collection checks:** `put_collection_game` and `create_collection` run the block check (`blocks::ensure_can_interact_conn`) inside their existing `BEGIN IMMEDIATE`, so the check and the insert are atomic.
+  - **Check order:** each endpoint keeps its existing validation order. A malformed post or reply body, or a comment-mode 422, can therefore come before the 403.
+  - **Follow race:** if the guarded follow insert writes 0 rows while not already following, the response is 403. A concurrent follow-versus-block race test (25 rounds) shows no follow row survives a block.
+  - **Suggestion SQL:** it moved into `suggestions_favored_sql()` and `suggestions_popular_sql()` so the plan test can check it.
+  - **Cost:** release build, 100,000 blocks, viewer with 1,000 blocks:
+
+    | Request | Time |
+    |---|---|
+    | Feed page | 23 ms (17 ms with no blocks) |
+    | People search | 14 ms |
+    | Search counts | 19 ms |
+    | Explore page | about 1 ms |
+    | Block (including the inbox purge) | 1.3 ms |
+- **Frontend:**
+  - **Blocked list count line:** uses `toLocaleString("en-US")`, so it reads `1,000 of 1,000`.
+  - **Screenshot lightbox:** only steps through visible screenshots. Collapsed ones are skipped, and the position counts only visible items. A tile revealed with Show becomes navigable.
+  - **Collapsed `PostCard`:** doesn't mount `PostImages`.
+  - **Placeholder ids:** reply and comment placeholders keep the real item's `id`, with `tabIndex=-1`, so deep links still land.
+  - **Known gap:** after Load more in a game's screenshot gallery, focus can land on the wrong tile when some are collapsed. Nothing hidden is revealed; left for review 16.
