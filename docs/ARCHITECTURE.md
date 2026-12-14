@@ -2727,3 +2727,164 @@ Images in posts, with F039 composer 2 folded in (spec: `docs/features/F038-image
   - backend-dev: `migrations/0032_f038.sql` (new), `src/storage.rs`, `src/screenshots.rs`, `src/ratelimit.rs`, `src/routes/post_images.rs` (new), `src/routes/posts.rs`, `src/routes/reports.rs`, `src/routes/mod.rs`, `src/previews.rs`, `src/lib.rs`, `tests/f038.rs` (new), whole-`Post` comparisons in existing suites, `backend/README.md`.
   - frontend-dev: `api/types.ts`, `api/client.ts`, `posts.ts`, `postDraft.ts` (new), `components/PostImages.tsx` (new), `components/AltTextDialog.tsx` (new), `components/AttachDialog.tsx` (new), `components/PostComposer.tsx`, `components/PostCard.tsx`, `context/auth.tsx`, `pages/AdminPage.tsx`, `pages/HelpPage.tsx`, `styles.css`, `index.ts`, `packages/ui/README.md` and tests.
   - desktop-dev: `src/__tests__/f038.desktop.test.tsx` (new).
+
+## F042 additions
+Block users, first half (F042a; spec: `docs/features/F042-block-users.md`; contract: API § F042). There is one migration, `0033_f042.sql`, after which the next free number becomes `0034`. One new rate-limit bucket (`Limit::Block`). No new crates, no engine changes and no Tauri capability changes.
+
+- **Migration `0033_f042.sql`** (verbatim):
+  ```sql
+  -- F042: block users (docs/ARCHITECTURE.md § F042 additions). Private: nothing outside the
+  -- blocker's own requests reads a row of another user.
+
+  -- 1. One row per (blocker, blocked). The primary key (sqlite_autoindex_user_blocks_1) answers
+  --    "did A block B" and the blocker's count. The app never uses INSERT OR REPLACE here.
+  CREATE TABLE user_blocks (
+      blocker_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      blocked_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,                                          -- RFC3339 millis Z
+      PRIMARY KEY (blocker_id, blocked_id),
+      CHECK (blocker_id <> blocked_id)
+  );
+  -- 2. The blocker's list, newest first (Settings and the ids endpoint), with no sort step.
+  CREATE INDEX idx_user_blocks_blocker_created ON user_blocks(blocker_id, created_at DESC, blocked_id);
+  -- 3. The other direction: "who blocked this user" (feed suggestions) and the blocked-side cascade.
+  CREATE INDEX idx_user_blocks_blocked ON user_blocks(blocked_id, blocker_id);
+  ```
+  No triggers, and no changes to other tables.
+- **`src/blocks.rs`** (new) holds the statements below, `not_blocked_by`, `blocked_either`, `has_blocked`, `blocked_ids`, `ensure_can_interact` (403 `forbidden` `You can't interact with this user`) and `block` (the transaction). **`src/routes/blocks.rs`** (new) holds the four handlers.
+- **Statements** (verbatim; the review-13 forms: every `user_blocks` access names its index with `INDEXED BY`, and joins are `CROSS JOIN`):
+  ```sql
+  -- BLOCKED_EITHER_SQL (?1, ?2 = two user ids): 1 when either has blocked the other.
+  -- Write checks (ensure_can_interact) and the first statement of notifications::try_notify.
+  SELECT EXISTS (SELECT 1 FROM user_blocks INDEXED BY sqlite_autoindex_user_blocks_1
+                 WHERE blocker_id = ?1 AND blocked_id = ?2)
+      OR EXISTS (SELECT 1 FROM user_blocks INDEXED BY sqlite_autoindex_user_blocks_1
+                 WHERE blocker_id = ?2 AND blocked_id = ?1);
+
+  -- BLOCKED_ONE_SQL (?1 blocker, ?2 blocked): profile `blocked`, the spotlight, the idempotent PUT
+  SELECT 1 FROM user_blocks INDEXED BY sqlite_autoindex_user_blocks_1
+  WHERE blocker_id = ?1 AND blocked_id = ?2;
+
+  -- BLOCK_COUNT_SQL (?1 blocker): the list total
+  SELECT COUNT(*) FROM user_blocks INDEXED BY sqlite_autoindex_user_blocks_1 WHERE blocker_id = ?1;
+
+  -- BLOCK_INSERT_SQL (?1 blocker, ?2 blocked, ?3 now, ?4 cap = 1000); 0 rows → 422 (step 1 ruled out "already")
+  INSERT INTO user_blocks (blocker_id, blocked_id, created_at)
+  SELECT ?1, ?2, ?3
+  WHERE (SELECT COUNT(*) FROM user_blocks INDEXED BY sqlite_autoindex_user_blocks_1
+         WHERE blocker_id = ?1) < ?4
+  ON CONFLICT (blocker_id, blocked_id) DO NOTHING;
+
+  -- UNBLOCK_SQL (?1 blocker, ?2 blocked)
+  DELETE FROM user_blocks WHERE blocker_id = ?1 AND blocked_id = ?2;
+
+  -- UNFOLLOW_PAIR_SQL (?1 follower, ?2 followee): run for (A, B) and (B, A); rows_affected says which existed
+  DELETE FROM follows INDEXED BY sqlite_autoindex_follows_1
+  WHERE follower_id = ?1 AND followee_id = ?2;
+
+  -- PURGE_EVENTS_SQL (?1 recipient = blocker, ?2 actor = blocked): every event of B in A's notifications,
+  -- read or unread. notification_events_last_gone deletes notifications left empty.
+  DELETE FROM notification_events WHERE id IN (
+    SELECT e.id
+    FROM notifications n INDEXED BY idx_notifications_recipient_updated
+    CROSS JOIN notification_events e INDEXED BY idx_notification_events_dedupe
+      ON e.notification_id = n.id AND e.actor_id = ?2
+    WHERE n.recipient_id = ?1);
+
+  -- BLOCKS_PAGE_SQL (?1 blocker, ?2 limit, ?3 offset)
+  SELECT b.created_at AS blocked_at,
+         u.id AS u_id, u.username AS u_username, u.display_name AS u_display_name,
+         u.avatar_ext AS u_avatar_ext, u.avatar_version AS u_avatar_version
+  FROM user_blocks b INDEXED BY idx_user_blocks_blocker_created
+  CROSS JOIN users u ON u.id = b.blocked_id
+  WHERE b.blocker_id = ?1
+  ORDER BY b.created_at DESC, b.blocked_id
+  LIMIT ?2 OFFSET ?3;
+
+  -- BLOCKED_IDS_SQL (?1 blocker): GET …/blocks/ids and the Explore creators exclusion (≤ 1000 rows)
+  SELECT blocked_id FROM user_blocks INDEXED BY idx_user_blocks_blocker_created
+  WHERE blocker_id = ?1
+  ORDER BY created_at DESC, blocked_id;
+
+  -- FOLLOW_INSERT_SQL (?1 follower, ?2 followee, ?3 now): replaces the F002 follow insert.
+  -- 0 rows = already following, or blocked (put_follow tells them apart with is_following).
+  INSERT INTO follows (follower_id, followee_id, created_at)
+  SELECT ?1, ?2, ?3
+  WHERE NOT EXISTS (SELECT 1 FROM user_blocks INDEXED BY sqlite_autoindex_user_blocks_1
+                    WHERE blocker_id = ?1 AND blocked_id = ?2)
+    AND NOT EXISTS (SELECT 1 FROM user_blocks INDEXED BY sqlite_autoindex_user_blocks_1
+                    WHERE blocker_id = ?2 AND blocked_id = ?1)
+  ON CONFLICT (follower_id, followee_id) DO NOTHING;
+  ```
+  - `not_blocked_by(p, col)` returns `NOT EXISTS (SELECT 1 FROM user_blocks bl INDEXED BY sqlite_autoindex_user_blocks_1 WHERE bl.blocker_id = {p} AND bl.blocked_id = {col})`. `p` and `col` are fixed strings from Rust, never input. Binding `NULL` as `p` (anonymous) makes it always true.
+  - `sqlite_autoindex_user_blocks_1` is the composite primary key and `sqlite_autoindex_follows_1` the F002 one. A migration that rebuilds either table must update these statements; the plan test fails loudly if it doesn't.
+- **The block transaction** (`blocks::block`, one `BEGIN IMMEDIATE`):
+  1. `BLOCKED_ONE_SQL` → already blocked: commit, done;
+  2. `BLOCK_INSERT_SQL` → 0 rows: rollback, 422;
+  3. `UNFOLLOW_PAIR_SQL` (A, B) and (B, A). When (A, B) deleted a row, `notif::retract(&mut tx, B, Kind::Follow, FOLLOW_GROUP, A)`. The F033 follower-count triggers fire;
+  4. `PURGE_EVENTS_SQL` (A, B);
+  5. commit.
+
+  Because the guarded follow insert takes the same write lock, no follow exists in either direction while a block exists. Feed branches (a), (c), (d) and the `gamePublished` fan-out rely on this and need no block filter.
+- **Write checks.** `ensure_can_interact` runs `BLOCKED_EITHER_SQL` (two primary-key probes) once per distinct other user (at most three per request). It is called from:
+  - `put_follow`, `heart_post`, `comments::heart`;
+  - `create_post_reply`, `create_comment`, `create_screenshot`;
+  - `create_post` (attachment owner), `put_collection_game`, `create_collection` (`gameId`).
+
+  Positions are in the spec, § 0.3.
+- **Notifications.** `try_notify` runs `BLOCKED_EITHER_SQL(recipient, actor)` first inside its `BEGIN IMMEDIATE`. When blocked, it commits and returns before the restore and the insert. Every kind goes through it, and F046 `mention` must too.
+- **Changed reads** (fragments verbatim):
+  ```sql
+  -- FEED_SQL branch (b), after `AND e.actor_id <> ?1`:
+  AND NOT EXISTS (SELECT 1 FROM user_blocks bl INDEXED BY sqlite_autoindex_user_blocks_1
+                  WHERE bl.blocker_id = ?1 AND bl.blocked_id = e.actor_id)
+
+  -- get_suggestions, both inner queries, after the `follows` NOT IN:
+  AND g.owner_id NOT IN (SELECT blocked_id FROM user_blocks INDEXED BY sqlite_autoindex_user_blocks_1
+                         WHERE blocker_id = ?1)
+  AND g.owner_id NOT IN (SELECT blocker_id FROM user_blocks INDEXED BY idx_user_blocks_blocked
+                         WHERE blocked_id = ?1)
+
+  -- people search: people_where(p) = PEOPLE_WHERE AND not_blocked_by(p, "u.id")
+  --   people_page_sql(): p = ?6 (binds ?1–?5 unchanged, ?6 = viewer id or NULL)
+  --   people_total_sql(), people_capped_sql(): p = ?4 (binds ?1–?3 unchanged, ?4 = viewer id or NULL)
+  (u.username_lower LIKE ?3 ESCAPE '\' OR u.display_name LIKE ?3 ESCAPE '\')
+  AND NOT EXISTS (SELECT 1 FROM user_blocks bl INDEXED BY sqlite_autoindex_user_blocks_1
+                  WHERE bl.blocker_id = ?6 AND bl.blocked_id = u.id)
+  ```
+  - **Explore creators:** the snapshot is unchanged and viewer-independent. A signed-in viewer with blocks gets `CreatorsSnapshot::page_excluding(sort, offset, limit, &HashSet)`, which walks the sort order skipping excluded ids. `total` = `len − count_present(&set)`. Anonymous and block-free viewers take the existing path.
+  - **Spotlight:** the per-day memo is unchanged. `BLOCKED_ONE_SQL(viewer, pick)` → `creator: null`.
+  - **Profile:** `BLOCKED_ONE_SQL(viewer, user)` → `UserProfileResponse.blocked`.
+  - **Not changed:** every post, reply, comment, screenshot, collection, tag and follower list statement. Their results stay viewer-independent (apart from the existing `myHeart`/`isFollowing`), and the client collapses blocked authors (spec § 0.13). The tags and explore collections snapshots and F041 previews are untouched, and previews never depend on a viewer.
+- **Cost.**
+  - Each write check is at most six primary-key probes.
+  - A block is a few primary-key writes plus a purge bounded by the recipient's notifications (the F007 cap: 200 per user, plus unread).
+  - Feed branch (b) and people search add one primary-key probe per candidate row.
+  - Suggestions add two small `NOT IN` lists, of at most 1,000 rows each for the viewer's own blocks.
+  - The creators exclusion is one walk of the snapshot per request, only for viewers with blocks.
+- **Plan test** `tests/f042.rs` `f042_query_plans_with_statistics`. It follows `f038`: it populates the tables, runs `analyze_full`, and uses connections opened before and after `ANALYZE` with real binds.
+  - **Primary key `(blocker_id=? AND blocked_id=?)`:** `BLOCKED_EITHER_SQL`, `BLOCKED_ONE_SQL`, `FOLLOW_INSERT_SQL`, feed branch (b) and the people statements.
+  - **Primary key `(blocker_id=?)`:** `BLOCK_COUNT_SQL` and the insert's subquery.
+  - **`idx_user_blocks_blocker_created`:** the page (with `u` by primary key) and the ids, with no temp B-tree.
+  - **Suggestions:** `sqlite_autoindex_user_blocks_1 (blocker_id=?)` and `idx_user_blocks_blocked (blocked_id=?)`.
+  - **Unfollow:** `sqlite_autoindex_follows_1`.
+  - **Purge:** `idx_notifications_recipient_updated (recipient_id=?)` then `idx_notification_events_dedupe (notification_id=? AND actor_id=?)`.
+  - There is no `SCAN` of `user_blocks`, `follows`, `notifications` or `notification_events`, and the review-2 feed assertions still hold.
+- **Cost test** `f042_cost` (`#[ignore]`): the F036 scale plus 100,000 blocks and a viewer with 1,000. It measures the feed, people search and counts, creators first and last page, spotlight, blocks page and ids, a block with a 200-notification purge, and a comment post. Each must be under 1 s.
+- **UI** (`@webgame/ui`):
+  - `blocks.ts` (new, pure): limits, texts, `blocksCountText`, `isValidBlockedUser`.
+  - `components/Block.tsx` (new):
+    - `BlocksProvider`, which loads `GET /api/users/me/blocks/ids` once per user (404 → unsupported);
+    - `useBlocks`, `BlockRevealProvider`, `useBlockedCollapse`;
+    - `BlockedItem` (the placeholder), `BlockDialog`, `BlockControls`.
+  - `components/BlockedUsers.tsx` (new): the Settings section, 20 per page with `Pagination`.
+  - `WebGameApp.tsx`: `BlocksProvider` inside `FollowProvider`.
+  - `ProfileHeader` (Block/Unblock) and `ProfilePage` (the notice and the `View profile` gate).
+  - Collapsing in `PostCard`, `PostReplyItem`, `CommentItem`, `ScreenshotGallery` and `PostPage`.
+  - `FollowButton` gains `userId` and the `Blocked` badge.
+  - `SettingsPage` and `HelpPage` (two entries in `reporting`).
+- **Desktop.** No source changes. OS notifications follow from the server.
+- **Ownership:**
+  - backend-dev: `migrations/0033_f042.sql` (new), `src/blocks.rs` (new), `src/lib.rs`, `src/ratelimit.rs`, `src/notifications.rs`, `src/creators_snapshot.rs`, `src/routes/blocks.rs` (new), `src/routes/mod.rs`, `src/routes/follows.rs`, `src/routes/posts.rs`, `src/routes/post_replies.rs`, `src/routes/comments.rs`, `src/routes/screenshots.rs`, `src/routes/collections.rs`, `src/routes/feed.rs`, `src/routes/search.rs`, `src/routes/creators.rs`, `src/routes/users.rs`, `tests/f042.rs` (new), whole-profile comparisons in existing suites, `backend/README.md`.
+  - frontend-dev: `api/types.ts`, `api/client.ts`, `blocks.ts` (new), `components/Block.tsx` (new), `components/BlockedUsers.tsx` (new), `components/ProfileHeader.tsx`, `pages/ProfilePage.tsx`, `components/PostCard.tsx`, `components/PostThread.tsx`, `components/CommentItem.tsx`, `components/ScreenshotGallery.tsx`, `pages/PostPage.tsx`, `components/Follow.tsx`, `components/PersonRow.tsx`, `components/CreatorCard.tsx`, `pages/FeedPage.tsx`, `pages/GamePage.tsx`, `pages/SettingsPage.tsx`, `pages/HelpPage.tsx`, `WebGameApp.tsx`, `styles.css`, `index.ts`, `packages/ui/README.md` and tests.
+  - desktop-dev: `src/__tests__/f042.desktop.test.tsx` (new).

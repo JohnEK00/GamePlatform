@@ -2786,3 +2786,104 @@ The stored and returned alt is the result of step 1.
   - it is malformed.
 
   Every other path is a client route and is served the page, for example `/tags/road.map`.
+
+## F042 additions
+Block users, first half (F042a; spec: `docs/features/F042-block-users.md`; § 0 there settles every ambiguity). All earlier rules apply. There are four new endpoints, one new response field, one new rate-limit bucket, a 403 rule on nine write endpoints, and filters on five read endpoints. "A" is the blocker and "B" the blocked user.
+
+### Types
+```ts
+type BlockResponse = { blocked: boolean }     // the caller's block of that user after the request
+
+type BlockedUser = {
+  user: UserRef;
+  blockedAt: string;                         // RFC3339 millis Z
+}
+
+type BlockedIds = {
+  ids: string[];                             // every user id the caller has blocked, newest first; at most 1000
+}
+
+type UserProfileResponse = {
+  ...F036,
+  blocked: boolean;                          // 🔓 the viewer has blocked this user; false when anonymous or viewing yourself.
+                                             // Never says whether this user blocked the viewer. Older servers omit it (treat as false).
+}
+```
+
+### Endpoints
+| Method | Path | Body / Query | Response |
+|---|---|---|---|
+| PUT 🔒 | /api/users/{username}/block | – | `BlockResponse` (`blocked: true`) |
+| DELETE 🔒 | /api/users/{username}/block | – | `BlockResponse` (`blocked: false`) |
+| GET 🔒 | /api/users/me/blocks | `page`, `perPage` (default 20, 1–100) | `Page<BlockedUser>` |
+| GET 🔒 | /api/users/me/blocks/ids | – | `BlockedIds` |
+
+**`PUT /api/users/{username}/block`**, checked in this order:
+1. Auth → 401.
+2. `Limit::Block` → 429 `rate_limited` with `Retry-After`.
+3. Unknown username (case-insensitive) → 404 `not_found` `User not found`.
+4. Yourself → 422 `validation` `You can't block yourself`.
+5. Already blocked → 200 `{ blocked: true }`, and nothing changes.
+6. The caller already has **1,000** blocks → 422 `validation` `You can block at most 1000 users`.
+7. In one transaction:
+   - the block is stored;
+   - the follows in **both** directions are removed (`followers`/`following` counts change). A's follow notification in B's unread inbox is retracted, as an unfollow does;
+   - every notification event caused by B in A's notifications is deleted, read or unread. Notifications left with no event are deleted. Coalesced ones keep their other actors.
+8. 200 `{ blocked: true }`.
+
+Hearts, heart counts, reply counts, posts, replies, comments, screenshots, collections, ratings, favorites, scores and F018 mutes are not changed. B isn't notified.
+
+**`DELETE /api/users/{username}/block`:** steps 1–4 as above, then 200 `{ blocked: false }`, whether or not a block existed. Nothing is restored: no follows, no notifications.
+
+**`GET /api/users/me/blocks`:** auth → 401. `page`/`perPage` are parsed with the shared paging rules (400 `bad_request` on garbage; `perPage` clamped to 1–100). Items are newest block first, with `total`.
+
+**`GET /api/users/me/blocks/ids`:** auth → 401. Returns all of the caller's blocked ids, newest first.
+
+### Interaction rule (403)
+While a block exists **in either direction** between the caller and another user, the endpoints below answer **403 `forbidden` `You can't interact with this user`**. The message is identical in every case and never says who blocked whom. The check comes after the endpoint's existing 401, 404 and 429 checks (so it reveals nothing about targets that don't exist) and before body validation and any write.
+
+| Endpoint | The other user(s) checked |
+|---|---|
+| `PUT /api/users/{username}/follow` | the target |
+| `PUT /api/posts/{id}/heart` | the post's author |
+| `PUT /api/comments/{id}/heart` | the comment's author |
+| `POST /api/posts/{id}/replies` | the post's author, and the author of `replyToId` |
+| `POST /api/games/{id}/comments` | the game's owner; for a reply also the thread root's author and the parent comment's author |
+| `POST /api/games/{id}/screenshots` | the game's owner |
+| `POST /api/posts` with `gameId` or `collectionId` | the attached game's or collection's owner |
+| `PUT /api/collections/{id}/games/{gameId}` | the game's owner |
+| `POST /api/collections` with `gameId` | the game's owner |
+
+- **Never refused by a block:**
+  - `DELETE …/follow`, `DELETE …/heart`, deleting your own content, and `POST /api/reports`;
+  - ratings, favorites, plays, scores, and `PUT /api/users/me/featured`;
+  - every read;
+  - every owner and admin moderation tool (comment delete, pin, unpin, lock, unlock, comment settings, post lock, admin deletes and clears).
+- Admins can block and be blocked. Their own follows, replies, hearts and comments follow this rule like anyone's.
+- **Notifications:** no notification of any kind is written while a block exists in either direction between the recipient and the actor. This includes F046 `mention` when it ships. Unblocking doesn't bring back skipped or deleted notifications.
+
+### Changed endpoints (read side)
+These apply only to a signed-in viewer A, for users A has blocked. Anonymous requests are unchanged.
+- **`GET /api/feed`:** `gamePublished`/`gameUpdated` items shown because A favorited one of B's games are left out. Other kinds already come only from followed users, and a block removes the follow.
+- **`GET /api/feed/suggestions`:** never suggests a user A has blocked, nor a user who has blocked A.
+- **`GET /api/search/people`** and the `people` count of **`GET /api/search`:** B is left out, and `total` and the count agree.
+- **`GET /api/creators`:** B is left out, and `total` is reduced by the number of left-out creators, so pages stay consistent.
+- **`GET /api/creators/spotlight`:** when the day's creator is B, the response is `{ day, creator: null, games: [] }` for A.
+- **`GET /api/users/{username}`:** gains `blocked`.
+- **Unchanged:** every post, reply, comment, screenshot, collection, tag and follower list. They return B's content to A as before, and clients collapse it (see "Web clients"). F041 link previews never depend on a viewer and are unchanged.
+
+### Rate limits
+- `PUT` and `DELETE /api/users/{username}/block`: **`Limit::Block`, 60 per 10 minutes, per user**, shared.
+- `GET /api/users/me/blocks` and `…/ids`: no limit.
+
+### Web clients
+- **Profiles:** `/u/{username}` has `Block`/`Unblock` controls in the header for signed-in visitors other than the user. Blocking asks for confirmation first.
+- **Blocked profile view:** a blocked profile shows a notice with `View profile` before its sections.
+- **Collapsed items:** posts, post replies, comments and screenshot tiles by a blocked user are collapsed to `Hidden: you blocked @{username}.` with a `Show` button. They are never removed from a list.
+- **Settings:** Settings has a **Blocked users** section, 20 per page, with `Unblock`. There are no new routes.
+- **Desktop:** the same UI. No desktop-specific behaviour.
+
+### Privacy
+- Blocks are private to the blocker. No endpoint returns who blocked a user, including to admins. `blocked` and both list endpoints describe only the caller's own blocks.
+- The blocked user isn't notified. They can notice that interactions fail with the 403 above, and that the follows between them are gone.
+- Blocks never appear in reports, admin rows, link previews or the feed.

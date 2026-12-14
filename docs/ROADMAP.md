@@ -5,7 +5,30 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 
 **Direction (2026-11-17, set by the user):** new work should improve the **platform itself**: more pages, UI improvements, public profile pages, and letting people post. Platform items (profiles, posts, home and discovery, navigation and search, new pages) come first. Engine-only and notification-plumbing items (F025, F026) move to the bottom. Creation tools (F011, F014) and the desktop library (F010) sit in between.
 
-**Cycle plan (2026-12-13, second update):** F041 (with F048) shipped. This round ships **F038** (S) with **F039** (S) folded in, as one M round ([spec](features/F038-images-in-posts-and-composer-2.md)).
+**Cycle plan (2026-12-14):** F038 (with F039) shipped. This round ships **F042a**, the first half of F042 (block users), as one M round ([spec](features/F042-block-users.md)).
+- **Why F042 now:**
+  - Posts, replies, hearts and image posts (F030/F031/F038) let players reach each other directly, and the only defence today is a report that waits for an admin. A personal block is the basic safety tool every social platform needs.
+  - It must land before F046, so mentions are covered by blocks from their first day.
+- **Why it is split:** blocking plus hiding the user on every surface is L. Every list on the platform shows authored content.
+  - **F042a (this round):** the block; every refused write, in both directions; follow and notification cleanup; server filters on what is pushed or recommended (feed, notifications, people search, Explore creators, spotlight, suggestions); client-side collapsing in threads and galleries; the blocked profile view; Settings → Blocked users.
+  - **F042b (S, later):** blocking from content, hiding blocked curators' collections, and a `Blocked` state on follower lists.
+- **Decisions:**
+  - **Two rules.** No interaction **both ways** (follow, reply, heart, comment on the other's games, screenshots to them, collection adds, post attachments, notifications, F046 mentions). Hiding **one way**: only the blocker's view changes.
+  - **At block time:** follows are removed both ways, and the blocked user's events in the blocker's inbox are deleted (read or unread). Hearts, counts and existing content are kept. Unblock restores nothing.
+  - **One generic 403**, `You can't interact with this user`, the same for both directions and every endpoint, after the 404 and 429 checks. The blocked user is never notified, and nothing exposes "blocked by", admins included.
+  - **Where hiding happens:**
+    - The server filters what it pushes or ranks for the blocker. The creators snapshot stays viewer-independent, with the exclusion applied per request and a correct `total`.
+    - The client collapses posts, replies, comments and screenshot tiles (`Hidden: you blocked @sam.` with `Show`), so thread and list statements, plans and paging are untouched.
+    - F041 previews never depend on a viewer.
+  - **Admins** can block and be blocked, and blocks never limit moderation. Owners keep their F017/F020 tools.
+  - **Limits:** 1,000 blocks per user and `Limit::Block` (60 per 10 minutes, shared by block and unblock). The two reads have no limit.
+  - **Profile flow:** a `Block` button, a confirm dialog that states both directions honestly, then a notice with `View profile`. Unblock needs no confirmation.
+  - **Desktop:** a verification test only.
+- **Query plans:** ten new statements and three changed read statements (feed branch (b), suggestions, people search), all in the review-13 forms (`INDEXED BY` on the primary key or the two new indexes, `CROSS JOIN`). The plan test uses `analyze_full`, and an ignored `f042_cost` test runs at the F036 scale plus 100,000 blocks.
+- **Migration:** `0033_f042.sql`. The next free number becomes `0034`.
+- **Next after this cycle:** F046 (@mentions, with the F042 rules in spec § 0.18), then F049 with F050 as one quality round, then F042b.
+
+**Earlier cycle (2026-12-13, second update):** F041 (with F048) shipped. That round shipped **F038** (S) with **F039** (S) folded in, as one M round ([spec](features/F038-images-in-posts-and-composer-2.md)).
 - **Why F038 now:** posts are the platform's main way to talk, but they're text only. Creators can't show work in progress, and players can't share a moment. The image pipeline (F005 re-encode, decode budget, image slots, busy refund, sandboxed media) already exists, so images cost one table, two endpoints and a card grid. F041 previews immediately make an image post's link show its image.
 - **Why F039 folds in:** both change the same form. F038 adds `Add images`, and F039 adds `Attach` and drafts. Doing them apart would rewrite `PostComposer` twice. F039 needs no server change, so the backend round stays the F038 work.
 - **Why not F042 or F046 first:** F042 (block users) touches every social write path and read filter, and F046 (@mentions) should follow it, so blocks apply to mentions from day one. Both are M on their own. F038 + F039 is what players will see most.
@@ -176,10 +199,11 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F048 | Route-change focus and page announcements (folded into F041) | S | shipped (folded into F041) |
 | F038 | Images in posts (up to 4, with alt text), with composer 2 (F039): attachment picker and drafts | M | shipped |
 | F039 | Post composer 2: attachment picker and drafts (folded into F038) | S | shipped (folded into F038) |
-| F042 | Block users | M | proposed |
+| F042 | Block users, part 1 (F042a): block and unblock, no interaction both ways, follow and notification cleanup, filtered feed and discovery, collapsed posts and comments, Settings → Blocked users | M | specced |
 | F046 | @mentions in posts, replies and comments | M | proposed |
 | F049 | Full-text search: FTS5 trigram indexes for games and collections (removes the remaining full scans in search; review 14) | S | proposed |
 | F050 | Tag collections cost: explain the pool-connection slowdown of the top-tag total (about 265 ms per request) or serve it from a snapshot (F036 follow-up) | S | proposed |
+| F042b | Block users, part 2: block from posts, replies and comments; hide blocked curators' collections; `Blocked` on follower lists (F042 follow-up) | S | proposed |
 | F051 | Share a screenshot as a post: pick one of your F015 screenshots in the composer (F038 follow-up) | S | proposed |
 | F047 | Curated home picks: admin-chosen Featured games on the home page | S | proposed |
 | F040 | Post threads 2: mute a post's notifications and hearts on replies | S | proposed |
@@ -636,8 +660,21 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: every Copy link and Share button added in F008/F028/F030 produces a rich card in chat apps and social sites instead of a bare URL, which is the main way a small platform grows.
 - **Areas**: backend (an SPA fallback handler with per-route lookups, config, tests). There are no API endpoints, no frontend changes beyond a static default `og:` set in `apps/web/index.html`, and no desktop changes (desktop share links already point at the server).
 
-### F042: Block users (M, proposed; added 2026-11-19; after F031)
-- **Pitch**:
+### F042: Block users (M as F042a, specced → [spec](features/F042-block-users.md); added 2026-11-19; after F031)
+- **Specced 2026-12-14, split into F042a (this round) and F042b.** The F042a shape:
+  - `PUT`/`DELETE /api/users/{username}/block`, `GET /api/users/me/blocks` (20 per page) and `GET /api/users/me/blocks/ids`, plus `UserProfileResponse.blocked`. Migration `0033_f042.sql` (`user_blocks`).
+  - **No interaction, both ways:** follow, post and comment hearts, post replies, comments on the other's games or in their threads, screenshots to their games, collection adds, and post attachments. All get 403 `You can't interact with this user`. No notifications of any kind are written either way.
+  - **At block time:** follows are removed both ways, and the blocked user's events are purged from the blocker's inbox. Hearts and counts are kept. Unblock restores nothing.
+  - **Hiding, one way:**
+    - the server filters feed branch (b), suggestions (both ways), people search, Explore creators (with a correct `total`) and the spotlight;
+    - the client collapses posts, replies, comments and screenshot tiles with `Show`, and a blocked profile sits behind `View profile`.
+  - Admins can block and be blocked, and moderation is never limited. 1,000 blocks at most, with `Limit::Block` (60 per 10 minutes).
+  - **Changed from the pitch:**
+    - blocking from post, reply and comment menus moves to F042b;
+    - followers lists aren't filtered (F042b shows `Blocked` there);
+    - the cap of 1,000 is kept;
+    - the 403 is one shared message instead of per-endpoint texts.
+- **Original pitch** (kept for history):
   - **Block** on any profile, or from a post, reply or comment menu. While A has blocked B:
     - B can't follow A (an existing follow is removed);
     - B can't reply to A's posts or comment threads, or heart A's posts and comments;
@@ -648,6 +685,15 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
   - Settings → Blocked lists blocked users (cap 1,000) with Unblock. Blocking is private: B is never told and sees generic 403 `forbidden` texts.
 - **User value**: with posts and replies (F030/F031) players talk to each other directly. A personal block is the basic safety tool every social platform needs, and it doesn't wait for an admin.
 - **Areas**: backend (`user_blocks` table, `PUT`/`DELETE /api/users/{u}/block`, `GET /api/users/me/blocks`; checks in the follow, reply, comment, heart and notification write paths and read-time filters), frontend (block buttons, collapsed items, Settings list), desktop (verification). No engine changes.
+
+### F042b: Block users, part 2 (S, proposed; added 2026-12-14; split out of F042)
+- **Pitch:**
+  - A `Block @name` action next to `Report` on posts, post replies and comments (the F042a dialog; hidden on your own items).
+  - Blocked curators' collections are left out of Explore collections (a per-request exclusion over the snapshot, like F042a creators), collection search, tag pages and the game page "Featured in collections" shelf, with correct totals.
+  - Rows for blocked users in follower and following lists show `Blocked` instead of `Follow`.
+- **User value:** you can block straight from the reply that upset you, and a blocked user's lists stop appearing next to your games.
+- **Areas:** backend (three collection read filters in the review-13 forms, the explore exclusion, a plan test), frontend (an action on three item components, the follow list rows), desktop (verification). No engine changes.
+- **Depends on:** F042a.
 
 ### F043: Continue playing and play history (M, shipped → [spec](features/F043-continue-playing-and-game-posts.md); F044 folded in)
 - **Specced 2026-12-11.** The final shape:
@@ -694,6 +740,10 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **Pitch**:
   - `@username` in post bodies, F031 replies and F006 comments is linked to the profile when the user exists. The client parses it, and the server returns the resolved `mentions: UserRef[]`, so renamed or deleted users stay plain text.
   - Mentioned users get a `mention` notification ("Mia mentioned you in a post"), at most 5 per item, never for edits (there are none), with a `mentions` setting. F042 blocks and F018 mutes apply.
+  - **F042 rules (fixed by the F042 spec § 0.18):**
+    - mentions go through `try_notify`, so no `mention` is written when a block exists either way;
+    - text mentioning a blocked user is still accepted and still links;
+    - the autocomplete leaves out users the author blocked and users who blocked the author.
   - The composer suggests usernames after `@` (people you follow first).
 - **User value**: people can pull a friend or a creator into a conversation, which makes posts and threads social rather than broadcast.
 - **Areas**: backend (a mention parser shared by three write paths, `post_mentions`/`comment_mentions` tables, a notification kind and setting), frontend (linkify extension, notification text, autocomplete), desktop (verification). No engine changes.

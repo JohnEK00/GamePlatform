@@ -1088,3 +1088,6 @@ None. Link previews and route-change focus (F048, folded in) are platform-only: 
 
 ## F038 additions
 None. Images in posts and the composer's attachment picker and drafts (F039, folded in) are platform-only: there are no engine, message, game.json, bundle or player page changes. Games can't post images or read posts. A screenshot a player saves with the F005 tray (Download) can be added to a post like any other PNG, up to 2 MB.
+
+## F042 additions
+None. Blocking users is platform-only: there are no engine, message, game.json, bundle or player page changes. Games can't read or change blocks. Leaderboards, achievements, cloud saves and plays are not affected by blocks. A blocked player can still play, rate, favorite and score on the blocker's games, but can't comment on them or post screenshots to them.
