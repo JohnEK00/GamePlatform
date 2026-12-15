@@ -358,42 +358,141 @@ async fn upload_strips_metadata_and_applies_the_orientation() {
     }
 }
 
+/// The user's unexpired pending image ids, oldest first.
+async fn pending_ids(t: &TestApp, uid: &str) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT id FROM post_images WHERE uploader_id = ? AND post_id IS NULL \
+         AND created_at > ? ORDER BY created_at, rowid",
+    )
+    .bind(uid)
+    .bind(webgame_server::routes::post_images::pending_cutoff(
+        Utc::now(),
+    ))
+    .fetch_all(&t.state.db)
+    .await
+    .unwrap()
+}
+
+/// Make `ids` strictly increasing in upload time (one second apart, oldest first, all within
+/// the last hour), so "oldest" doesn't depend on millisecond ties.
+async fn spread(t: &TestApp, ids: &[String]) {
+    let base = Utc::now() - chrono::Duration::hours(1);
+    for (i, id) in ids.iter().enumerate() {
+        let at = (base + chrono::Duration::seconds(i as i64))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        sqlx::query("UPDATE post_images SET created_at = ? WHERE id = ?")
+            .bind(at)
+            .bind(id)
+            .execute(&t.state.db)
+            .await
+            .unwrap();
+    }
+}
+
+/// Review 16 M1: at 8 unexpired pending images an upload succeeds and evicts the oldest one
+/// (row and files); the user never holds more than 8.
 #[tokio::test]
-async fn pending_cap_is_eight() {
+async fn pending_cap_evicts_the_oldest() {
     let t = setup().await;
-    let (tok, _) = t.register("sam").await;
+    let (tok, uid) = t.register("sam").await;
     let (other, _) = t.register("leo").await;
     let mut ids = Vec::new();
     for _ in 0..8 {
         ids.push(image_id(&t, &tok).await);
     }
-    let msg = "You have 8 images waiting to be posted; post or remove some first";
-    assert_422(&upload(&t, Some(&tok), &png(80, 64)).await, msg);
-    // Other users have their own cap.
-    image_id(&t, &other).await;
-    // Expired uploads don't count.
-    backdate(&t, &ids[7], 1).await;
-    let again = image_id(&t, &tok).await;
-    assert_422(&upload(&t, Some(&tok), &png(80, 64)).await, msg);
-    // Posting one frees a slot.
-    post_ok(
+    spread(&t, &ids).await;
+    let theirs = image_id(&t, &other).await;
+
+    // The 9th upload is a 201 and evicts ids[0]: row, full image and thumbnail.
+    assert_eq!(files_of(&t, &ids[0]).len(), 2);
+    let ninth = image_id(&t, &tok).await;
+    assert_eq!(pending_of(&t, &ids[0]).await, None);
+    assert!(files_of(&t, &ids[0]).is_empty());
+    let mut want: Vec<String> = ids[1..].to_vec();
+    want.push(ninth.clone());
+    assert_eq!(pending_ids(&t, &uid).await, want);
+    assert_eq!(files_of(&t, &ninth).len(), 2);
+    // An evicted id is gone for good: attaching it is the unknown-image 422, deleting a 404.
+    let r = post(
         &t,
         &tok,
         json!({ "body": "", "images": [{ "id": ids[0] }] }),
     )
     .await;
-    image_id(&t, &tok).await;
-    assert_422(&upload(&t, Some(&tok), &png(80, 64)).await, msg);
-    // Deleting one frees a slot too.
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.text());
     let r = empty(
         &t,
         Method::DELETE,
-        &format!("/api/post-images/{again}"),
+        &format!("/api/post-images/{}", ids[0]),
         Some(&tok),
     )
     .await;
-    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    // Other users' images are never evicted.
+    assert_eq!(pending_of(&t, &theirs).await, Some(None));
+
+    // Next oldest goes next.
     image_id(&t, &tok).await;
+    assert_eq!(pending_of(&t, &ids[1]).await, None);
+    assert_eq!(pending_ids(&t, &uid).await.len(), 8);
+
+    // Expired uploads don't count (and are swept, not evicted): with one expired, the user is
+    // at 7, so the next upload evicts nothing.
+    backdate(&t, &ids[7], 1).await;
+    let before = pending_ids(&t, &uid).await;
+    assert_eq!(before.len(), 7);
+    image_id(&t, &tok).await;
+    let after = pending_ids(&t, &uid).await;
+    assert_eq!(after.len(), 8);
+    assert!(before.iter().all(|id| after.contains(id)));
+
+    // Posted images are never evicted: posting one frees a slot.
+    let oldest = after[0].clone();
+    post_ok(
+        &t,
+        &tok,
+        json!({ "body": "", "images": [{ "id": oldest }] }),
+    )
+    .await;
+    image_id(&t, &tok).await;
+    assert_eq!(
+        pending_of(&t, &oldest).await.map(|p| p.is_some()),
+        Some(true)
+    );
+    assert_eq!(files_of(&t, &oldest).len(), 2);
+    assert_eq!(pending_ids(&t, &uid).await.len(), 8);
+
+    // A failed upload (undecodable) at the cap evicts nothing.
+    let before = pending_ids(&t, &uid).await;
+    let r = upload(&t, Some(&tok), b"\x89PNG\r\n\x1a\nbroken").await;
+    assert_422(&r, "image could not be decoded");
+    assert_eq!(pending_ids(&t, &uid).await, before);
+}
+
+/// Review 16 M1: two uploads racing at the cap both succeed and the user ends with exactly 8.
+#[tokio::test]
+async fn pending_cap_eviction_races() {
+    let t = setup().await;
+    let (tok, uid) = t.register("sam").await;
+    let mut ids = Vec::new();
+    for _ in 0..8 {
+        ids.push(image_id(&t, &tok).await);
+    }
+    spread(&t, &ids).await;
+    let bytes = png(80, 64);
+    let (a, b) = tokio::join!(
+        upload(&t, Some(&tok), &bytes),
+        upload(&t, Some(&tok), &bytes)
+    );
+    assert_eq!(a.status, StatusCode::CREATED, "{}", a.text());
+    assert_eq!(b.status, StatusCode::CREATED, "{}", b.text());
+    let now = pending_ids(&t, &uid).await;
+    assert_eq!(now.len(), 8);
+    assert!(now.contains(&s(&a.json()["id"])) && now.contains(&s(&b.json()["id"])));
+    for old in &ids[..2] {
+        assert_eq!(pending_of(&t, old).await, None);
+        assert!(files_of(&t, old).is_empty());
+    }
 }
 
 #[tokio::test]
@@ -419,17 +518,18 @@ async fn rate_limit_refunds_and_busy() {
     assert_eq!(count(&t, "SELECT COUNT(*) FROM post_images").await, 0);
     drop(permits);
 
-    // 30 per hour: an undecodable image (422, charged), 8 uploads, then 21 cap 422s (charged).
-    // Had the 503 kept its token, the 30th of these would be the 429.
+    // 30 per hour: an undecodable image (422, charged), then 29 uploads; past the 8th each
+    // evicts the oldest (review 16 M1) but still spends a token. Had the 503 kept its token,
+    // the 30th of these would be the 429.
     let r = upload(&t, Some(&tok), b"\x89PNG\r\n\x1a\nbroken").await;
     assert_422(&r, "image could not be decoded");
-    for _ in 0..8 {
+    for _ in 0..29 {
         image_id(&t, &tok).await;
     }
-    for _ in 0..21 {
-        let r = upload(&t, Some(&tok), &png(80, 64)).await;
-        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.text());
-    }
+    assert_eq!(
+        count(&t, "SELECT COUNT(*) FROM post_images WHERE post_id IS NULL").await,
+        8
+    );
     let r = upload(&t, Some(&tok), &png(80, 64)).await;
     assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS, "{}", r.text());
     assert_eq!(r.error_code(), "rate_limited");
@@ -440,9 +540,14 @@ async fn rate_limit_refunds_and_busy() {
     assert_eq!(r.status, StatusCode::CREATED);
     t.clock.advance(Duration::from_secs(120));
     let r = upload(&t, Some(&tok), &png(80, 64)).await;
-    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.text());
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.text());
     let r = upload(&t, Some(&tok), &png(80, 64)).await;
     assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
+    // A 429 evicts nothing.
+    assert_eq!(
+        count(&t, "SELECT COUNT(*) FROM post_images WHERE post_id IS NULL").await,
+        8
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1400,7 +1505,6 @@ async fn f038_query_plans_with_statistics() {
     assert!(stat1 > 0, "statistics present");
 
     let cutoff = cutoff_now();
-    let now = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let page_ids =
         serde_json::to_string(&(0..20).map(|i| format!("p{}", i * 3)).collect::<Vec<_>>()).unwrap();
     // Not a covering index: `post_id IS NULL` is the index's own WHERE, but `post_id` isn't one
@@ -1414,30 +1518,17 @@ async fn f038_query_plans_with_statistics() {
 
     for (when, conn) in [("after", &mut fresh), ("before", &mut stale)] {
         for uploader in ["u000007", "u000000", "nobody"] {
-            let label = format!("pending count {uploader}, opened {when}");
-            let plan = plan_of(conn, PENDING_COUNT_SQL, &[B::S(uploader), B::S(&cutoff)]).await;
-            assert!(has(&plan, pending_search), "{label}: {plan:?}");
-            no_image_scan(&plan, &label);
-
-            let label = format!("pending insert {uploader}, opened {when}");
+            // Review 16 M1: the eviction pick walks the same range backwards, with no sort.
+            let label = format!("pending evict {uploader}, opened {when}");
             let plan = plan_of(
                 conn,
-                PENDING_INSERT_SQL,
-                &[
-                    B::S("new"),
-                    B::S(uploader),
-                    B::S("png"),
-                    B::I(64),
-                    B::I(64),
-                    B::I(10),
-                    B::S(&now),
-                    B::S(&cutoff),
-                    B::I(8),
-                ],
+                PENDING_EVICT_SQL,
+                &[B::S(uploader), B::S(&cutoff), B::I(PENDING_MAX - 1)],
             )
             .await;
             assert!(has(&plan, pending_search), "{label}: {plan:?}");
             no_image_scan(&plan, &label);
+            temp_free(&plan, &label);
         }
         for limit in [20, -1] {
             let label = format!("expired {limit}, opened {when}");
@@ -1545,22 +1636,26 @@ async fn f038_query_plans_with_statistics() {
 
     // The statements agree with a plain reading of the rules.
     let mut conn = stats_conn(&t).await;
-    let got: i64 = sqlx::query_scalar(PENDING_COUNT_SQL)
+    for keep in [0, PENDING_MAX - 1] {
+        let got: Vec<String> = sqlx::query_scalar(PENDING_EVICT_SQL)
+            .bind("u000007")
+            .bind(&cutoff)
+            .bind(keep)
+            .fetch_all(&mut conn)
+            .await
+            .unwrap();
+        let want: Vec<String> = sqlx::query_scalar(
+            "SELECT id FROM post_images WHERE uploader_id = ? AND post_id IS NULL \
+             AND created_at > ? ORDER BY created_at DESC, rowid DESC",
+        )
         .bind("u000007")
         .bind(&cutoff)
-        .fetch_one(&mut conn)
+        .fetch_all(&mut conn)
         .await
         .unwrap();
-    let want: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM post_images WHERE uploader_id = ? AND post_id IS NULL \
-         AND created_at > ?",
-    )
-    .bind("u000007")
-    .bind(&cutoff)
-    .fetch_one(&mut conn)
-    .await
-    .unwrap();
-    assert_eq!(got, want);
+        let want: Vec<String> = want.into_iter().skip(keep as usize).collect();
+        assert_eq!(got, want, "keep {keep}");
+    }
     let expired: Vec<String> = sqlx::query_scalar(EXPIRED_PENDING_SQL)
         .bind(&cutoff)
         .bind(-1)

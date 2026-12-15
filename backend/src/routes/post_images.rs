@@ -3,9 +3,10 @@
 //! one of your pending images), plus the expiry sweep for unposted uploads.
 //!
 //! An upload is **pending** (`post_id` and `position` NULL) until `POST /api/posts` attaches it
-//! (`routes::posts`). Pending images expire [`PENDING_TTL_HOURS`] after upload; each user has at
-//! most [`PENDING_MAX`] unexpired ones. There is no background task: every upload sweeps up to
-//! [`EXPIRED_SWEEP_BATCH`] expired images, and the startup sweep removes the rest.
+//! (`routes::posts`). Pending images expire [`PENDING_TTL_HOURS`] after upload; each user keeps
+//! at most [`PENDING_MAX`] unexpired ones: an upload beyond that evicts the user's oldest pending
+//! image (review 16 M1) instead of failing. There is no background task: every upload sweeps up
+//! to [`EXPIRED_SWEEP_BATCH`] expired images, and the startup sweep removes the rest.
 
 use axum::Json;
 use axum::extract::State;
@@ -22,7 +23,8 @@ use crate::ratelimit::Limit;
 use crate::routes::games::limit_user;
 use crate::routes::screenshots::busy;
 use crate::screenshots::{
-    post_image_url, post_thumb_url, process_post_image, remove_image_set, write_image_set,
+    Processed, post_image_url, post_thumb_url, process_post_image, remove_image_set,
+    write_image_set,
 };
 use crate::storage::validate_image;
 
@@ -33,18 +35,20 @@ pub const PENDING_TTL_HOURS: i64 = 24;
 /// Expired pending images (anyone's) deleted by each upload.
 pub const EXPIRED_SWEEP_BATCH: i64 = 20;
 
-/// The pending-cap pre-check (`?1` uploader id, `?2` cutoff = now − 24 h).
-pub const PENDING_COUNT_SQL: &str = "\
-SELECT COUNT(*) FROM post_images INDEXED BY idx_post_images_pending
-WHERE uploader_id = ?1 AND post_id IS NULL AND created_at > ?2";
+/// Review 16 M1, the eviction pick (`?1` uploader id, `?2` cutoff = now − 24 h, `?3` keep =
+/// [`PENDING_MAX`] − 1): the user's unexpired pending images except the newest `?3`, i.e. the
+/// oldest ones that must go so the new upload fits under the cap (normally none or one).
+pub const PENDING_EVICT_SQL: &str = "\
+SELECT id FROM post_images INDEXED BY idx_post_images_pending
+WHERE uploader_id = ?1 AND post_id IS NULL AND created_at > ?2
+ORDER BY created_at DESC, rowid DESC
+LIMIT -1 OFFSET ?3";
 
-/// The guarded insert (`?1` id, `?2` uploader id, `?3` ext, `?4` width, `?5` height, `?6`
-/// bytes, `?7` now, `?8` cutoff = now − 24 h, `?9` cap = 8); 0 rows → the cap 422.
+/// The pending insert (`?1` id, `?2` uploader id, `?3` ext, `?4` width, `?5` height, `?6`
+/// bytes, `?7` now), after the eviction in the same `BEGIN IMMEDIATE` transaction.
 pub const PENDING_INSERT_SQL: &str = "\
 INSERT INTO post_images (id, uploader_id, ext, width, height, bytes, created_at)
-SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
-WHERE (SELECT COUNT(*) FROM post_images INDEXED BY idx_post_images_pending
-       WHERE uploader_id = ?2 AND post_id IS NULL AND created_at > ?8) < ?9";
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
 
 /// Expired pending images, oldest first (`?1` cutoff, `?2` limit; -1 = all).
 pub const EXPIRED_PENDING_SQL: &str = "\
@@ -83,12 +87,6 @@ pub fn pending_cutoff(now: chrono::DateTime<Utc>) -> String {
     rfc3339(now - Duration::hours(PENDING_TTL_HOURS))
 }
 
-fn cap_error() -> AppError {
-    AppError::validation(format!(
-        "You have {PENDING_MAX} images waiting to be posted; post or remove some first"
-    ))
-}
-
 /// Delete up to `limit` expired pending images (`-1` = all), oldest first: each row, then its
 /// files (only when the row was still pending and got deleted). Returns how many were deleted.
 pub async fn sweep_expired_pending(state: &AppState, limit: i64) -> AppResult<usize> {
@@ -114,10 +112,57 @@ pub async fn sweep_expired_pending(state: &AppState, limit: i64) -> AppResult<us
     Ok(removed)
 }
 
+/// Review 16 M1: one `BEGIN IMMEDIATE` transaction (the write lock up front, like the other
+/// capped writes, so a concurrent write can't fail it with a stale snapshot): delete the
+/// uploader's pending images beyond the newest [`PENDING_MAX`] − 1, then insert `id`. Returns
+/// the evicted ids, whose files the caller removes after the commit.
+async fn insert_evicting(
+    state: &AppState,
+    uploader: &str,
+    id: &str,
+    processed: &Processed,
+    now: chrono::DateTime<Utc>,
+) -> AppResult<Vec<String>> {
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+    let candidates: Vec<String> = sqlx::query_scalar(PENDING_EVICT_SQL)
+        .bind(uploader)
+        .bind(pending_cutoff(now))
+        .bind(PENDING_MAX - 1)
+        .fetch_all(&mut *tx)
+        .await?;
+    let mut evicted = Vec::with_capacity(candidates.len());
+    for old in candidates {
+        let gone = sqlx::query(SWEEP_DELETE_SQL)
+            .bind(&old)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        if gone > 0 {
+            evicted.push(old);
+        }
+    }
+    sqlx::query(PENDING_INSERT_SQL)
+        .bind(id)
+        .bind(uploader)
+        .bind(processed.ext)
+        .bind(processed.width)
+        .bind(processed.height)
+        .bind(processed.full.len() as i64)
+        .bind(rfc3339(now))
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(evicted)
+}
+
 /// `POST /api/post-images` (🔒), spec § 4 backend-dev 5: auth → `Limit::PostImage` (429) →
-/// multipart field `image` (422) → size and type (413 / 422) → sweep 20 expired → pending cap
-/// (422) → image slot (503, refunded) → decode and re-encode (422 charged, 5xx refunded) → files
-/// (5xx refunded) → guarded insert (5xx refunded; 0 rows → the cap 422, charged) → 201.
+/// multipart field `image` (422) → size and type (413 / 422) → sweep 20 expired → image slot
+/// (503, refunded) → decode and re-encode (422 charged, 5xx refunded) → files (5xx refunded) →
+/// one `BEGIN IMMEDIATE` transaction: evict the oldest pending images beyond the newest 7, then
+/// insert (5xx refunded) → the evicted images' files are removed → 201.
+///
+/// Review 16 M1: the pending cap never rejects an upload. Only a successful upload evicts, so a
+/// failed one (429, 413, 422, 503, 5xx) leaves the user's pending images alone.
 pub async fn upload_post_image(
     State(state): State<AppState>,
     user: AuthUser,
@@ -145,17 +190,7 @@ pub async fn upload_post_image(
         tracing::warn!(error = %e, "post image expiry sweep failed");
     }
 
-    // 6: the pending cap (re-checked by the guarded insert).
-    let pending: i64 = sqlx::query_scalar(PENDING_COUNT_SQL)
-        .bind(&user.id)
-        .bind(pending_cutoff(Utc::now()))
-        .fetch_one(&state.db)
-        .await?;
-    if pending >= PENDING_MAX {
-        return Err(cap_error());
-    }
-
-    // 7-8: a decode slot, then decode and re-encode off the async runtime. The token is
+    // 6-7: a decode slot, then decode and re-encode off the async runtime. The token is
     // refunded on a busy 503 and on any server-side failure; a 422 stays charged.
     let refund = || {
         state
@@ -185,7 +220,7 @@ pub async fn upload_post_image(
         }
     };
 
-    // 9: files.
+    // 8: files.
     let id = uuid::Uuid::new_v4().to_string();
     let dir = state.storage.post_images_dir();
     if let Err(e) = write_image_set(&dir, &id, &processed).await {
@@ -193,31 +228,19 @@ pub async fn upload_post_image(
         return Err(e.into());
     }
 
-    // 10: the guarded insert.
+    // 9: evict and insert under the write lock, so two uploads can't both keep 8 others.
     let now = Utc::now();
-    let inserted = sqlx::query(PENDING_INSERT_SQL)
-        .bind(&id)
-        .bind(&user.id)
-        .bind(processed.ext)
-        .bind(processed.width)
-        .bind(processed.height)
-        .bind(processed.full.len() as i64)
-        .bind(rfc3339(now))
-        .bind(pending_cutoff(now))
-        .bind(PENDING_MAX)
-        .execute(&state.db)
-        .await;
-    let rows = match inserted {
-        Ok(r) => r.rows_affected(),
+    let evicted = match insert_evicting(&state, &user.id, &id, &processed, now).await {
+        Ok(evicted) => evicted,
         Err(e) => {
             remove_image_set(&dir, &id).await;
             refund();
-            return Err(e.into());
+            return Err(e);
         }
     };
-    if rows == 0 {
-        remove_image_set(&dir, &id).await;
-        return Err(cap_error());
+    // 10: the evicted rows are gone; their files follow (best effort, like `remove_post`).
+    for old in &evicted {
+        remove_image_set(&dir, old).await;
     }
 
     // 11.

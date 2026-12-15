@@ -55,8 +55,15 @@ export function BlockedUsers() {
   const pendingFocus = useRef<PendingFocus | null>(null);
   const latest = useRef(list);
   latest.current = list;
+  /** Bumped by every full page load: a refill started before it is dropped. */
+  const loadGen = useRef(0);
+  /** Bumped by every refill: only the latest one is applied. */
+  const refillGen = useRef(0);
+  /** Users unblocked here: a refill answered before a later unblock must not bring them back. */
+  const unblockedIds = useRef(new Set<string>());
 
   useEffect(() => {
+    loadGen.current++;
     const ctrl = new AbortController();
     setError(null);
     setList((l) => (l && l.page === page ? l : null));
@@ -96,27 +103,70 @@ export function BlockedUsers() {
   // Only the list endpoint's own 404 hides the section (the store may not have loaded yet).
   if (unsupported) return null;
 
+  /**
+   * Quietly reloads the current page after an Unblock (review 16, L3, as PlayHistoryPage since review 14): the row
+   * that moved up from the next page comes in, so nobody drops out of the list. No spinner; rows are keyed by user id,
+   * so the focused Unblock button keeps focus, and if its user is gone the one now at its place gets it. Only the
+   * latest refill of the current page load is applied, users unblocked meanwhile are filtered out, and a failure (or
+   * an empty answer) keeps the local page.
+   */
+  const refill = (lg: number, p: number) => {
+    if (lg !== loadGen.current) return;
+    const rg = ++refillGen.current;
+    api.listBlockedUsers({ page: p, perPage: BLOCKS_PER_PAGE }).then(
+      (r) => {
+        if (lg !== loadGen.current || rg !== refillGen.current) return;
+        const items = (Array.isArray(r?.items) ? r.items.filter(isValidBlockedUser) : []).filter((x) => !unblockedIds.current.has(x.user.id));
+        const cur = latest.current;
+        if (items.length === 0 || !cur || cur.page !== p) return;
+        const total = typeof r?.total === "number" && Number.isFinite(r.total) ? Math.max(r.total, items.length) : items.length;
+        if (!pendingFocus.current) {
+          const buttons = Array.from(listRef.current?.querySelectorAll<HTMLElement>("button.pf-blocked-list__unblock") ?? []);
+          const fi = buttons.indexOf(document.activeElement as HTMLElement);
+          const focusedId = fi >= 0 ? cur.items[fi]?.user.id : undefined;
+          if (focusedId !== undefined && !items.some((x) => x.user.id === focusedId)) pendingFocus.current = { kind: "row", index: fi };
+        }
+        const next = { page: p, items, total };
+        latest.current = next;
+        setList(next);
+      },
+      (e: unknown) => {
+        console.warn("Couldn't refill the blocked users page", e);
+      },
+    );
+  };
+
   const unblock = async (b: BlockedUser) => {
     const key = b.user.id;
     if (busyRef.current.has(key)) return;
     busyRef.current.add(key);
     setBusy(new Set(busyRef.current));
+    // The page load this Unblock belongs to (a refill is dropped if the page changed meanwhile).
+    const lg = loadGen.current;
     try {
       if (store) await store.unblock(b.user);
       else await api.unblockUser(b.user.username);
+      unblockedIds.current.add(key);
       const l = latest.current;
       const i = l ? l.items.findIndex((x) => x.user.id === key) : -1;
       if (l && i >= 0) {
         const items = l.items.filter((_, j) => j !== i);
-        const total = Math.max(0, l.total - 1);
+        const total = Math.max(items.length, l.total - 1);
         const el = document.activeElement;
         const hadFocus = !!el && !!listRef.current?.contains(el);
-        setList({ ...l, items, total });
+        const next = { ...l, items, total };
+        latest.current = next;
+        setList(next);
         if (items.length === 0 && l.page > 1) {
           // The page emptied: load the previous one (focus its last Unblock).
           if (hadFocus) pendingFocus.current = { kind: "last" };
           setPage(l.page - 1);
-        } else if (hadFocus) pendingFocus.current = items.length ? { kind: "row", index: i } : { kind: "heading" };
+        } else {
+          // The same index (the next row), else the previous one, else the heading.
+          if (hadFocus) pendingFocus.current = items.length ? { kind: "row", index: i } : { kind: "heading" };
+          // Later pages have shifted up by one: bring in the row that moved onto this page.
+          if (total > (l.page - 1) * BLOCKS_PER_PAGE + items.length) refill(lg, l.page);
+        }
       }
       toast.success(unblockedToast(b.user.username));
     } catch (e) {

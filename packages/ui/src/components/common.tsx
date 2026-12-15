@@ -114,19 +114,39 @@ export type LoadMoreFocus = { kind: "retry" } | { kind: "more" } | { kind: "item
 /** Applies a {@link LoadMoreFocus} after the render; never moves focus off a load-more button that is still there. */
 export function applyLoadMoreFocus(
   f: LoadMoreFocus,
-  els: { retry: HTMLElement | null; more: HTMLElement | null; items: ArrayLike<HTMLElement> | null | undefined; fallback?: HTMLElement | null },
+  els: { retry: HTMLElement | null; more: HTMLElement | null; items: ArrayLike<HTMLElement | null> | null | undefined; fallback?: HTMLElement | null },
 ): void {
   if (f.kind === "retry" && els.retry) return els.retry.focus();
   if (els.more) {
     if (f.kind !== "item") els.more.focus();
     return;
   }
-  const items = els.items;
-  if (items && items.length) {
-    items[Math.min(f.kind === "item" ? f.index : items.length - 1, items.length - 1)].focus();
-    return;
-  }
+  const items = els.items ? Array.from(els.items) : [];
+  const target = cellFocusTarget(items, f.kind === "item" ? f.index : items.length - 1);
+  if (target) return target.focus();
   els.fallback?.focus();
+}
+
+/**
+ * Review 16, L2: the focus target of each cell of a grid or list whose items can be collapsed (F042): the cell itself
+ * when it matches `primary`, else its `primary` descendant, else its placeholder's Show button. One entry per cell, so
+ * an index into the items is an index here (null where a cell has nothing focusable).
+ */
+export function cellFocusTargets(container: Element | null | undefined, primary: string): (HTMLElement | null)[] {
+  if (!container) return [];
+  return Array.from(container.children, (cell) => {
+    if (cell.matches(primary)) return cell as HTMLElement;
+    const item = cell.querySelector<HTMLElement>(primary);
+    if (item) return item;
+    const placeholder = cell.matches(".pf-blocked-item") ? cell : cell.querySelector(".pf-blocked-item");
+    return placeholder?.querySelector<HTMLElement>("button") ?? null;
+  });
+}
+
+/** The target at `index` (clamped to the last cell); a cell without one falls back to the nearest one before it. */
+export function cellFocusTarget(targets: readonly (HTMLElement | null)[], index: number): HTMLElement | null {
+  for (let i = Math.min(index, targets.length - 1); i >= 0; i--) if (targets[i]) return targets[i];
+  return null;
 }
 
 export function Alert({ kind = "error", children }: { kind?: "error" | "info" | "success"; children: ReactNode }) {

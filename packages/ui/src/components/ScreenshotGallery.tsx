@@ -3,7 +3,7 @@ import type { Game, Screenshot } from "../api/types";
 import { useApi } from "../context/config";
 import { useAuth } from "../context/auth";
 import { errorMessage } from "../util";
-import { applyLoadMoreFocus, LoadError, loadMoreHasFocus, LoadMoreStatus, Skeleton, Spinner, type LoadMoreFocus } from "./common";
+import { applyLoadMoreFocus, cellFocusTarget, cellFocusTargets, LoadError, loadMoreHasFocus, LoadMoreStatus, Skeleton, Spinner, type LoadMoreFocus } from "./common";
 import { BlockedItem, useBlockedCheck } from "./Block";
 import { SCREENSHOTS_CHANGED_EVENT, SCREENSHOTS_SECTION_ID } from "./ScreenshotDialog";
 import { ScreenshotLightbox } from "./ScreenshotLightbox";
@@ -166,24 +166,11 @@ export function ScreenshotGallery({ game, onGameUpdated }: ScreenshotGalleryProp
   };
 
   // After a delete, focus the item that took its place, else the previous one, else the section heading.
-  // F042: positions are grid cells; a collapsed cell has no tile button, so the nearest visible tile after (else
-  // before) that cell is used.
-  const returnFocus = () => {
-    const cells = Array.from(gridRef.current?.children ?? []);
-    const at = Math.min(lastOpen.current, cells.length - 1);
-    const tileIn = (i: number) => cells[i]?.querySelector<HTMLElement>(".pf-shots__item") ?? null;
-    for (let i = at; i >= 0 && i < cells.length; i++) {
-      const t = tileIn(i);
-      if (t) return t;
-    }
-    for (let i = at - 1; i >= 0; i--) {
-      const t = tileIn(i);
-      if (t) return t;
-    }
-    return headingRef.current;
-  };
+  // F042 (review 16, L2): positions are grid cells; a collapsed cell's target is its placeholder's Show button.
+  const returnFocus = () => cellFocusTarget(cellFocusTargets(gridRef.current, ".pf-shots__item"), lastOpen.current) ?? headingRef.current;
 
   // After a Load more or a Retry (see PendingFocus); never moves focus off a Load more button that is still there.
+  // The item index is a grid cell (review 16, L2).
   useEffect(() => {
     const f = pendingFocus.current;
     if (!f) return;
@@ -191,7 +178,7 @@ export function ScreenshotGallery({ game, onGameUpdated }: ScreenshotGalleryProp
     applyLoadMoreFocus(f, {
       retry: retryRef.current,
       more: moreRef.current,
-      items: gridRef.current?.querySelectorAll<HTMLElement>(".pf-shots__item"),
+      items: cellFocusTargets(gridRef.current, ".pf-shots__item"),
       fallback: headingRef.current,
     });
   }, [st]);

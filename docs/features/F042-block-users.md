@@ -510,3 +510,6 @@ As listed in § 4 desktop-dev.
   - **Collapsed `PostCard`:** doesn't mount `PostImages`.
   - **Placeholder ids:** reply and comment placeholders keep the real item's `id`, with `tabIndex=-1`, so deep links still land.
   - **Known gap:** after Load more in a game's screenshot gallery, focus can land on the wrong tile when some are collapsed. Nothing hidden is revealed; left for review 16.
+
+## Review-fix additions (REVIEW-2026-12-14-16)
+- **L3 (amends § 0.14): Settings › Blocked users.** After an unblock, the current page quietly refills when more rows exist past it, so no blocked user is skipped or hidden. Focus stays on the same index, then falls back to the previous row, then to the heading.

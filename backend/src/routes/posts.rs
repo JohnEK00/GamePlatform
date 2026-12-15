@@ -755,8 +755,13 @@ pub async fn list_collection_posts(
 /// F038: the post's image ids are read in the transaction (the rows cascade with the post), and
 /// their files are removed after the commit (best effort; a crash in between leaves orphans for
 /// the startup sweep).
+///
+/// Review 16 L1: `BEGIN IMMEDIATE` takes the write lock before the image-id read. A deferred
+/// `BEGIN` would start a read snapshot there, and a write committed by another connection
+/// before the `UPDATE` would then fail it at once with `SQLITE_BUSY_SNAPSHOT` (a 500; the busy
+/// timeout doesn't apply). Now a concurrent writer just makes it wait under `busy_timeout`.
 pub async fn remove_post(state: &AppState, id: &str) -> AppResult<()> {
-    let mut tx = state.db.begin().await?;
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
     let image_ids: Vec<String> = sqlx::query_scalar(POST_IMAGE_IDS_SQL)
         .bind(id)
         .fetch_all(&mut *tx)

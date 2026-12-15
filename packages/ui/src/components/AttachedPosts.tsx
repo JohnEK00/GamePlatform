@@ -7,7 +7,7 @@ import { useApi } from "../context/config";
 import { useAuth } from "../context/auth";
 import { ATTACHED_POSTS_PER_PAGE, attachedPostsEmptyText, attachedPostsTitle, isValidPost, ownerBadgeLabel } from "../posts";
 import { errorMessage, formatCount } from "../util";
-import { loadMoreHasFocus, LoadMoreStatus, Spinner } from "./common";
+import { cellFocusTarget, cellFocusTargets, loadMoreHasFocus, LoadMoreStatus, Spinner } from "./common";
 import { PostCard } from "./PostCard";
 import { pagesForOffset } from "./ScreenshotGallery";
 
@@ -154,21 +154,24 @@ export function AttachedPosts({ target, ownerId }: AttachedPostsProps) {
     const f = pendingFocus.current;
     if (!f) return;
     pendingFocus.current = null;
+    // Review 16, L2: one target per list item (a collapsed post's is its placeholder's Show button), so the index is
+    // the item's.
+    const cards = cellFocusTargets(listRef.current, "article.pf-post");
     if (f.kind === "retry" || f.kind === "more") {
       const el = f.kind === "retry" ? retryRef.current : moreRef.current;
       if (el) {
         el.focus();
         return;
       }
-      const cards = listRef.current?.querySelectorAll<HTMLElement>("article.pf-post");
-      if (cards && cards.length) {
-        cards[cards.length - 1].focus();
+      const last = cellFocusTarget(cards, cards.length - 1);
+      if (last) {
+        last.focus();
         return;
       }
     } else if (f.kind === "card") {
-      const cards = listRef.current?.querySelectorAll<HTMLElement>("article.pf-post");
-      if (cards && cards.length) {
-        cards[Math.min(f.index, cards.length - 1)].focus();
+      const card = cellFocusTarget(cards, f.index);
+      if (card) {
+        card.focus();
         return;
       }
     }

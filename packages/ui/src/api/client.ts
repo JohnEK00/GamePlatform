@@ -829,9 +829,13 @@ export class ApiClient {
     form.append("image", file, fileName(file, "image"));
     return this.upload("POST", "/api/post-images", form, onProgress);
   }
-  /** F038: DELETE /api/post-images/{id}: the caller's own pending image. 204; 404 `Image not found`. */
-  deletePostImage(id: string): Promise<void> {
-    return this.request(`/api/post-images/${encodeURIComponent(id)}`, { method: "DELETE" });
+  /**
+   * F038: DELETE /api/post-images/{id}: the caller's own pending image. 204; 404 `Image not found`.
+   * `opts.keepalive` (review 16, M1): send with `fetch(…, { keepalive: true })` so it survives the page closing (the
+   * composer's pagehide cleanup).
+   */
+  deletePostImage(id: string, opts: { keepalive?: boolean } = {}): Promise<void> {
+    return this.request(`/api/post-images/${encodeURIComponent(id)}`, { method: "DELETE", keepalive: opts.keepalive });
   }
   /** Public; 404 `Post not found`. */
   getPost(id: string, signal?: AbortSignal): Promise<Post> {

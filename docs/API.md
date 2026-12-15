@@ -3015,3 +3015,18 @@ type MentionSuggestions = { items: MentionSuggestion[] }   // at most 8
 - No endpoint lists the items that mention a user.
 - Suggestions are signed-in only and return no counts or emails.
 - F041 link previews are unchanged: a post's description shows `@name` as typed.
+
+## Review-fix additions (REVIEW-2026-12-14-16)
+- **Pending post images (M1).** This replaces the "8 pending images → 422" rule in § F038.
+  - **Uploads are never refused for the cap.** `POST /api/post-images` keeps at most 8 unexpired pending images per user. On a successful upload, the user's oldest pending images (by `created_at`, then insertion order) are deleted so that, with the new one, there are 8. The evicted rows are deleted in the same `BEGIN IMMEDIATE` as the insert, and their files are removed after commit.
+  - **The response is the normal 201.** It doesn't say that anything was evicted.
+  - **Never evicted:** expired pending images (swept as before), posted images, and other users' images.
+  - **Only on success:** any 401, 413, 422, 429, 503 or 5xx leaves the user's pending images untouched. Every upload still spends a rate-limit token.
+  - **An evicted id behaves like an unknown one:**
+    - `DELETE /api/post-images/{id}` returns 404 `Image not found`.
+    - Attaching it to a post returns the existing `Image {k} is no longer available; upload it again` 422. The web composer marks that tile as failed with Retry.
+- **Client cleanup of pending images.**
+  - The web composer records its unposted upload ids in `localStorage["webgame.posts.pending.{userId}"]`.
+  - On `pagehide` it deletes them with `fetch` keepalive. On its next mount it deletes leftovers older than 90 s that belong to other page loads.
+  - While a post is in flight, its images are deleted only if the post fails.
+- **Deleting a post.** `remove_post` (author or admin delete, and the report `delete` action) runs in `BEGIN IMMEDIATE`, so a concurrent write can no longer cause a 500 (L1).

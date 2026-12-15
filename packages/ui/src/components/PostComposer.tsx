@@ -23,6 +23,14 @@ import { useApi } from "../context/config";
 import { useToast } from "../context/toast";
 import { clearPostDraft, readPostDraft, writePostDraft, type PostDraft } from "../postDraft";
 import {
+  addPendingImage,
+  pendingLeftovers,
+  POST_PENDING_HEARTBEAT_MS,
+  readPendingImages,
+  removePendingImages,
+  touchPendingImages,
+} from "../postPending";
+import {
   canSubmitPost,
   checkPostImageFile,
   normalizePostBody,
@@ -108,9 +116,32 @@ export type PostImageUploads = {
   setAlt: (key: string, alt: string) => void;
   /** Forgets every tile without server deletes (after a successful post). */
   clear: () => void;
+  /**
+   * Review 16, L4: the ready uploads are being posted by `p`. Until it settles, unmount and pagehide leave them alone;
+   * then they are forgotten (success) or deleted if the composer has gone meanwhile (failure). Returns `p`.
+   */
+  track: <T>(p: Promise<T>) => Promise<T>;
+  /** The server no longer has this tile's upload (expired or evicted): it becomes `failed` with `message` and Retry. */
+  expire: (key: string, message: string) => void;
 };
 
 let tileSeq = 0;
+
+/**
+ * Upload ids of this page that must not be swept as leftovers: held by a mounted composer's tiles, or by a post in
+ * flight (review 16, M1/L4). Shared by every composer of the page.
+ */
+const heldIds = new Set<string>();
+
+/** The old 8-pending cap answer (`You have 8 images waiting to be posted; ...`). */
+const isPendingCapError = (e: unknown) => isApiError(e) && e.status === 422 && /waiting to be posted/i.test(e.message);
+
+/** `Image {k} is no longer available; upload it again` (POST /api/posts step 8): k, else null. */
+export function unavailableImageIndex(e: unknown): number | null {
+  if (!isApiError(e) || e.status !== 422) return null;
+  const m = /^Image (\d+) is no longer available/.exec(e.message);
+  return m ? Number(m[1]) : null;
+}
 
 function createObjectUrl(file: Blob): string | null {
   try {
@@ -131,43 +162,153 @@ function revokeObjectUrl(url: string | null) {
 
 /**
  * The composer's image tiles. Uploads run one at a time in the order added. On unmount every tile that has, or later
- * gets, a server id is deleted (best effort) and object URLs are revoked.
+ * gets, a server id is deleted (best effort) and object URLs are revoked; uploads being posted wait for the post
+ * (review 16, L4).
+ *
+ * Review 16, M1: with `opts.userId`, upload ids are also kept in `localStorage` (`postPending.ts`) until deleted or
+ * posted. On pagehide the unposted ones are deleted with `keepalive` (and re-uploaded should the page come back from
+ * the back/forward cache); on mount the leftovers of an earlier page (reload, closed tab, crash) are deleted.
  */
 export function usePostImageUploads(
   api: ApiClient,
   events: { onUploaded?: (k: number) => void; onFailed?: (k: number, message: string) => void } = {},
+  opts: { userId?: string } = {},
 ): PostImageUploads {
   const [tiles, setTiles] = useState<PostImageTile[]>([]);
   const tilesRef = useRef<PostImageTile[]>([]);
   tilesRef.current = tiles;
   const eventsRef = useRef(events);
   eventsRef.current = events;
+  const userId = opts.userId ?? "";
+  const userRef = useRef(userId);
+  userRef.current = userId;
   const running = useRef<string | null>(null);
   const removed = useRef(new Set<string>());
   const mounted = useRef(true);
   const [kick, setKick] = useState(0);
+  /** The upload ids of the post in flight (see `track`). */
+  const posting = useRef<ReadonlySet<string> | null>(null);
+  /** Between pagehide and pageshow. */
+  const hidden = useRef(false);
+  /** Tiles whose upload was deleted on pagehide: re-uploaded if the page is restored. */
+  const requeue = useRef(new Set<string>());
+  const sweepRef = useRef<(() => void) | null>(null);
 
   const update = useCallback((key: string, patch: Partial<PostImageTile>) => {
     setTiles((list) => list.map((t) => (t.key === key ? { ...t, ...patch } : t)));
   }, []);
 
+  /** Deletes an upload on the server; its pending entry goes once the server confirms (204) or doesn't know it (404). */
   const dropServer = useCallback(
-    (id: string) => {
-      api.deletePostImage(id).catch(() => {});
+    (id: string, keepalive = false) => {
+      heldIds.delete(id);
+      const uid = userRef.current;
+      try {
+        Promise.resolve(keepalive ? api.deletePostImage(id, { keepalive: true }) : api.deletePostImage(id)).then(
+          () => removePendingImages(uid, [id]),
+          (e: unknown) => {
+            if (isApiError(e) && e.status === 404) removePendingImages(uid, [id]);
+          },
+        );
+      } catch {
+        /* best effort */
+      }
     },
     [api],
+  );
+
+  /** Pagehide: the ids are deleted now (keepalive), marked as leftovers, and their tiles re-uploaded on a restore. */
+  const dropOnHide = useCallback(
+    (ids: ReadonlySet<string>) => {
+      const gone: string[] = [];
+      for (const t of tilesRef.current)
+        if (t.upload && ids.has(t.upload.id)) {
+          gone.push(t.upload.id);
+          requeue.current.add(t.key);
+        }
+      touchPendingImages(userRef.current, gone, 0);
+      for (const id of gone) dropServer(id, true);
+    },
+    [dropServer],
   );
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      const inFlight = posting.current;
       for (const t of tilesRef.current) {
-        if (t.upload) dropServer(t.upload.id);
+        // A post in flight settles these (L4).
+        if (t.upload && !inFlight?.has(t.upload.id)) dropServer(t.upload.id);
         revokeObjectUrl(t.objectUrl);
       }
     };
   }, [dropServer]);
+
+  // M1: delete the leftovers of earlier pages (and of this page's earlier composers) on mount. Another tab's uploads
+  // are left alone while it keeps them fresh; look again once they would be stale.
+  useEffect(() => {
+    if (!userId) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const sweep = () => {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      const { ids, recheckIn } = pendingLeftovers(readPendingImages(userId), heldIds);
+      for (const id of ids) dropServer(id);
+      if (recheckIn !== null) timer = setTimeout(sweep, recheckIn + 1000);
+    };
+    sweepRef.current = sweep;
+    sweep();
+    return () => {
+      if (timer) clearTimeout(timer);
+      if (sweepRef.current === sweep) sweepRef.current = null;
+    };
+  }, [userId, dropServer]);
+
+  // M1: keep this page's pending entries fresh while the tiles hold them.
+  const heldKey = tiles
+    .map((t) => t.upload?.id ?? "")
+    .filter(Boolean)
+    .join(" ");
+  useEffect(() => {
+    if (!heldKey) return;
+    const ids = heldKey.split(" ");
+    const timer = setInterval(() => {
+      if (!hidden.current) touchPendingImages(userRef.current, ids);
+    }, POST_PENDING_HEARTBEAT_MS);
+    return () => clearInterval(timer);
+  }, [heldKey]);
+
+  // M1: pagehide deletes the unposted uploads (React runs no unmount cleanup on a reload or a tab close). A post in
+  // flight keeps its uploads until it settles (L4). A page restored from the back/forward cache uploads them again.
+  useEffect(() => {
+    const onHide = () => {
+      hidden.current = true;
+      const inFlight = posting.current;
+      const ids = new Set<string>();
+      for (const t of tilesRef.current) if (t.state === "ready" && t.upload && !inFlight?.has(t.upload.id)) ids.add(t.upload.id);
+      dropOnHide(ids);
+    };
+    const onShow = (e: PageTransitionEvent) => {
+      hidden.current = false;
+      const keys = requeue.current;
+      requeue.current = new Set();
+      if (!e.persisted || !keys.size) return;
+      setTiles((list) =>
+        list.map((t) =>
+          keys.has(t.key) && t.upload
+            ? { ...t, state: "queued", progress: 0, upload: null, error: "", objectUrl: t.objectUrl ?? createObjectUrl(t.file) }
+            : t,
+        ),
+      );
+    };
+    window.addEventListener("pagehide", onHide);
+    window.addEventListener("pageshow", onShow);
+    return () => {
+      window.removeEventListener("pagehide", onHide);
+      window.removeEventListener("pageshow", onShow);
+    };
+  }, [dropOnHide]);
 
   // The upload queue: start the first queued tile when nothing is uploading.
   useEffect(() => {
@@ -187,15 +328,24 @@ export function usePostImageUploads(
       .then(
         (res) => {
           running.current = null;
+          const id = res && typeof res.id === "string" ? res.id : null;
+          if (id) addPendingImage(userRef.current, id);
           if (removed.current.has(key) || !mounted.current) {
-            if (res && typeof res.id === "string") dropServer(res.id);
+            if (id) dropServer(id);
             if (mounted.current) setKick((n) => n + 1);
             return;
           }
+          if (id) heldIds.add(id);
           const tile = tilesRef.current.find((t) => t.key === key);
           revokeObjectUrl(tile?.objectUrl ?? null);
           update(key, { state: "ready", progress: 100, upload: res, objectUrl: null });
           eventsRef.current.onUploaded?.(position());
+          // Finished while the page was hidden: treat it as the pagehide would have.
+          if (id && hidden.current) {
+            requeue.current.add(key);
+            touchPendingImages(userRef.current, [id], 0);
+            dropServer(id, true);
+          }
         },
         (err) => {
           running.current = null;
@@ -203,6 +353,8 @@ export function usePostImageUploads(
             if (mounted.current) setKick((n) => n + 1);
             return;
           }
+          // The old pending cap (an older server): free what earlier pages left behind, so Retry can work.
+          if (isPendingCapError(err)) sweepRef.current?.();
           const message = errorMessage(err);
           update(key, { state: "failed", error: message });
           eventsRef.current.onFailed?.(position(), message);
@@ -252,12 +404,52 @@ export function usePostImageUploads(
   const setAlt = useCallback((key: string, alt: string) => update(key, { alt }), [update]);
 
   const clear = useCallback(() => {
-    for (const t of tilesRef.current) revokeObjectUrl(t.objectUrl);
+    for (const t of tilesRef.current) {
+      revokeObjectUrl(t.objectUrl);
+      if (t.upload) heldIds.delete(t.upload.id);
+    }
     tilesRef.current = [];
     setTiles([]);
   }, []);
 
-  return { tiles, add, remove, retry, setAlt, clear };
+  const track = useCallback(
+    <T,>(p: Promise<T>): Promise<T> => {
+      const ids = new Set<string>();
+      for (const t of tilesRef.current) if (t.state === "ready" && t.upload) ids.add(t.upload.id);
+      posting.current = ids;
+      const settle = () => {
+        if (posting.current === ids) posting.current = null;
+      };
+      p.then(
+        () => {
+          settle();
+          // Posted: no longer pending (the key goes once nothing else is in it).
+          for (const id of ids) heldIds.delete(id);
+          removePendingImages(userRef.current, [...ids]);
+        },
+        () => {
+          settle();
+          // Failed: the tiles keep their uploads, unless the composer or the page has gone meanwhile.
+          if (!mounted.current) for (const id of ids) dropServer(id);
+          else if (hidden.current) dropOnHide(ids);
+        },
+      );
+      return p;
+    },
+    [dropServer, dropOnHide],
+  );
+
+  const expire = useCallback(
+    (key: string, message: string) => {
+      const tile = tilesRef.current.find((t) => t.key === key);
+      if (!tile) return;
+      if (tile.upload) dropServer(tile.upload.id);
+      update(key, { state: "failed", error: message, progress: 0, upload: null, objectUrl: tile.objectUrl ?? createObjectUrl(tile.file) });
+    },
+    [dropServer, update],
+  );
+
+  return { tiles, add, remove, retry, setAlt, clear, track, expire };
 }
 
 // ---------- The composer ----------
@@ -289,10 +481,14 @@ export function PostComposer({ onPosted, initialAttach = null, textareaRef }: Po
   const attachSeq = useRef(0);
 
   const announce = (t: string) => setStatus((s) => ({ text: t, seq: s.seq + 1 }));
-  const images = usePostImageUploads(api, {
-    onUploaded: (k) => announce(`Image ${k} uploaded.`),
-    onFailed: (k, message) => announce(`Image ${k} didn't upload: ${message}`),
-  });
+  const images = usePostImageUploads(
+    api,
+    {
+      onUploaded: (k) => announce(`Image ${k} uploaded.`),
+      onFailed: (k, message) => announce(`Image ${k} didn't upload: ${message}`),
+    },
+    { userId },
+  );
   const tiles = images.tiles;
 
   const n = postLength(text);
@@ -475,10 +671,12 @@ export function PostComposer({ onPosted, initialAttach = null, textareaRef }: Po
     const req: CreatePostRequest = { body: normalizePostBody(text) };
     if (attached?.type === "game") req.gameId = attached.game.id;
     else if (attached?.type === "collection") req.collectionId = attached.collection.id;
-    const refs = tiles.filter((t) => t.state === "ready" && t.upload).map((t) => ({ id: t.upload!.id, alt: t.alt }));
+    const posted = tiles.filter((t) => t.state === "ready" && t.upload);
+    const refs = posted.map((t) => ({ id: t.upload!.id, alt: t.alt }));
     if (refs.length) req.images = refs;
     try {
-      const post = await api.createPost(req);
+      // L4: leaving now must not delete these uploads before the server has attached them.
+      const post = await images.track(api.createPost(req));
       setBusy(false);
       cancelSave();
       setText("");
@@ -494,6 +692,10 @@ export function PostComposer({ onPosted, initialAttach = null, textareaRef }: Po
       focusInput();
     } catch (err) {
       setBusy(false);
+      // The server dropped that upload (expired, or evicted by the pending cap): offer Retry on its tile.
+      const k = unavailableImageIndex(err);
+      const gone = k !== null ? posted[k - 1] : undefined;
+      if (gone) images.expire(gone.key, errorMessage(err));
       setError(errorMessage(err));
     }
   };
