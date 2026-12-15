@@ -2840,7 +2840,7 @@ Hearts, heart counts, reply counts, posts, replies, comments, screenshots, colle
 **`GET /api/users/me/blocks/ids`:** auth → 401. Returns all of the caller's blocked ids, newest first.
 
 ### Interaction rule (403)
-While a block exists **in either direction** between the caller and another user, the endpoints below answer **403 `forbidden` `You can't interact with this user`**. The message is identical in every case and never says who blocked whom. The check comes after the endpoint's existing 401, 404 and 429 checks (so it reveals nothing about targets that don't exist) and before body validation and any write.
+While a block exists **in either direction** between the caller and another user, the endpoints below answer **403 `forbidden` `You can't interact with this user`**. The message is identical in every case and never says who blocked whom. The check comes after the endpoint's existing 401, 404 and 429 checks (so it reveals nothing about targets that don't exist) and before any write. Endpoints that already validated the body before their 404 step (post and reply creation, comments, collections) keep that order, so a malformed body can get its 422 before the 403 (review 16 L5).
 
 | Endpoint | The other user(s) checked |
 |---|---|

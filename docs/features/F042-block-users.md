@@ -65,7 +65,7 @@ A block is one row `(A, B)`. It has two independent effects:
 ### 0.3 Writes refused
 - **Response:** 403 `forbidden` with the message **`You can't interact with this user`**, identical for every endpoint and both directions. It never says who blocked whom.
 - **Check:** `blocks::ensure_can_interact(state, actor_id, others)` runs `BLOCKED_EITHER_SQL` once per distinct other user (skipping the actor and `None`). The first blocked pair → 403.
-- **Where in each handler** (after the existing 401/404/429 steps, so a blocked user learns nothing about targets that don't exist; before body validation and before any write):
+- **Where in each handler** (after the existing 401/404/429 steps, so a blocked user learns nothing about targets that don't exist; before any write; endpoints that validated the body first keep that order, see the implementation notes):
 
 | Endpoint | Others checked | Position |
 |---|---|---|
