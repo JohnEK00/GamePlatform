@@ -2888,3 +2888,140 @@ Block users, first half (F042a; spec: `docs/features/F042-block-users.md`; contr
   - backend-dev: `migrations/0033_f042.sql` (new), `src/blocks.rs` (new), `src/lib.rs`, `src/ratelimit.rs`, `src/notifications.rs`, `src/creators_snapshot.rs`, `src/routes/blocks.rs` (new), `src/routes/mod.rs`, `src/routes/follows.rs`, `src/routes/posts.rs`, `src/routes/post_replies.rs`, `src/routes/comments.rs`, `src/routes/screenshots.rs`, `src/routes/collections.rs`, `src/routes/feed.rs`, `src/routes/search.rs`, `src/routes/creators.rs`, `src/routes/users.rs`, `tests/f042.rs` (new), whole-profile comparisons in existing suites, `backend/README.md`.
   - frontend-dev: `api/types.ts`, `api/client.ts`, `blocks.ts` (new), `components/Block.tsx` (new), `components/BlockedUsers.tsx` (new), `components/ProfileHeader.tsx`, `pages/ProfilePage.tsx`, `components/PostCard.tsx`, `components/PostThread.tsx`, `components/CommentItem.tsx`, `components/ScreenshotGallery.tsx`, `pages/PostPage.tsx`, `components/Follow.tsx`, `components/PersonRow.tsx`, `components/CreatorCard.tsx`, `pages/FeedPage.tsx`, `pages/GamePage.tsx`, `pages/SettingsPage.tsx`, `pages/HelpPage.tsx`, `WebGameApp.tsx`, `styles.css`, `index.ts`, `packages/ui/README.md` and tests.
   - desktop-dev: `src/__tests__/f042.desktop.test.tsx` (new).
+
+## F046 additions
+@mentions in posts, post replies and comments (spec: `docs/features/F046-mentions.md`; contract: API § F046). There is one migration, `0034_f046.sql`, after which the next free number becomes `0035`. Two new rate-limit buckets (`Limit::MentionNotify`, `Limit::MentionSuggest`). No new crates, no engine changes and no Tauri capability changes.
+
+- **Migration `0034_f046.sql`** (verbatim):
+  ```sql
+  -- F046: @mentions (docs/ARCHITECTURE.md § F046 additions). Rows are written once, in the item's
+  -- own transaction, and only ever removed by cascade (item or mentioned user deleted).
+
+  -- 1. Mentions per item type. The primary key (sqlite_autoindex_{table}_1) serves the per-page read
+  --    batch; position is the candidate's 0-4 index (first-appearance order). Never INSERT OR REPLACE.
+  CREATE TABLE post_mentions (
+      post_id  TEXT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+      user_id  TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      position INTEGER NOT NULL CHECK (position BETWEEN 0 AND 4),
+      PRIMARY KEY (post_id, user_id)
+  );
+  CREATE INDEX idx_post_mentions_user ON post_mentions(user_id);                 -- user-delete cascade
+
+  CREATE TABLE post_reply_mentions (
+      reply_id TEXT NOT NULL REFERENCES post_replies(id) ON DELETE CASCADE,
+      user_id  TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      position INTEGER NOT NULL CHECK (position BETWEEN 0 AND 4),
+      PRIMARY KEY (reply_id, user_id)
+  );
+  CREATE INDEX idx_post_reply_mentions_user ON post_reply_mentions(user_id);     -- user-delete cascade
+
+  CREATE TABLE comment_mentions (
+      comment_id TEXT NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+      user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      position   INTEGER NOT NULL CHECK (position BETWEEN 0 AND 4),
+      PRIMARY KEY (comment_id, user_id)
+  );
+  CREATE INDEX idx_comment_mentions_user ON comment_mentions(user_id);           -- user-delete cascade
+
+  -- 2. The "mention" notification switch (no row = on).
+  ALTER TABLE notification_settings ADD COLUMN mentions INTEGER NOT NULL DEFAULT 1 CHECK (mentions IN (0, 1));
+  ```
+  - No changes to `notifications` or `notification_events`. A mention notification uses the existing columns:
+    - post: `notifications.post_id`;
+    - reply: `notifications.post_id` plus `notification_events.post_reply_id`;
+    - comment: `notifications.game_id`, `notifications.comment_id` = the thread root, plus `notification_events.comment_id`.
+  - Their `ON DELETE CASCADE` and `notification_events_last_gone` withdraw it when the item is deleted. The dedupe index already allows one event per notification.
+  - No triggers. There is no backfill of existing bodies.
+- **`src/mentions.rs`** (new) holds `parse` (the API § F046 grammar, `MENTIONS_MAX = 5`), the statements below, `store`, the three read batches and `notify`. **`src/routes/mentions.rs`** (new) holds `suggest`.
+- **Statements** (verbatim; the review-13 forms: `CROSS JOIN` from `json_each` or the driving table, and `INDEXED BY` on every table):
+  ```sql
+  -- POST_MENTIONS_INSERT_SQL (?1 post id, ?2 JSON array of 0-5 distinct lowercased candidates).
+  -- REPLY_ and COMMENT_MENTIONS_INSERT_SQL are identical with post_reply_mentions (reply_id) and
+  -- comment_mentions (comment_id). Inside the item's BEGIN IMMEDIATE transaction, after its insert;
+  -- skipped when ?2 would be []. Candidates are distinct, so the primary key can't conflict.
+  INSERT INTO post_mentions (post_id, user_id, position)
+  SELECT ?1, u.id, j.key
+  FROM json_each(?2) j
+  CROSS JOIN users u INDEXED BY sqlite_autoindex_users_2 ON u.username_lower = j.value
+  RETURNING user_id, position;
+
+  -- POST_MENTIONS_FOR_SQL (?1 = JSON array of the response's post ids): once per response, sorted by
+  -- position in Rust. REPLY_ and COMMENT_MENTIONS_FOR_SQL are identical on their tables and key columns
+  -- (m.reply_id, m.comment_id), each selected AS item_id.
+  SELECT m.post_id AS item_id, m.position,
+         u.id AS u_id, u.username AS u_username, u.display_name AS u_display_name,
+         u.avatar_ext AS u_avatar_ext, u.avatar_version AS u_avatar_version
+  FROM json_each(?1) j
+  CROSS JOIN post_mentions m INDEXED BY sqlite_autoindex_post_mentions_1 ON m.post_id = j.value
+  CROSS JOIN users u INDEXED BY sqlite_autoindex_users_1 ON u.id = m.user_id;
+
+  -- SUGGEST_FOLLOWED_SQL (?1 caller id, ?2 lower(q), ?3 lower(q) || '~', ?4 limit = 8).
+  -- '~' (U+007E) sorts after every username character ([0-9_a-z]), so [?2, ?3) is the prefix range.
+  SELECT u.id AS u_id, u.username AS u_username, u.display_name AS u_display_name,
+         u.avatar_ext AS u_avatar_ext, u.avatar_version AS u_avatar_version, u.username_lower
+  FROM follows f INDEXED BY sqlite_autoindex_follows_1
+  CROSS JOIN users u INDEXED BY sqlite_autoindex_users_1 ON u.id = f.followee_id
+  WHERE f.follower_id = ?1
+    AND u.username_lower >= ?2 AND u.username_lower < ?3
+    AND NOT EXISTS (SELECT 1 FROM user_blocks bl INDEXED BY sqlite_autoindex_user_blocks_1
+                    WHERE bl.blocker_id = ?1 AND bl.blocked_id = u.id)
+    AND NOT EXISTS (SELECT 1 FROM user_blocks bk INDEXED BY sqlite_autoindex_user_blocks_1
+                    WHERE bk.blocker_id = u.id AND bk.blocked_id = ?1)
+  ORDER BY u.username_lower
+  LIMIT ?4;
+
+  -- SUGGEST_OTHERS_SQL (binds as above, ?4 = 16): an index range in username order, with no sort step
+  SELECT u.id AS u_id, u.username AS u_username, u.display_name AS u_display_name,
+         u.avatar_ext AS u_avatar_ext, u.avatar_version AS u_avatar_version, u.username_lower
+  FROM users u INDEXED BY sqlite_autoindex_users_2
+  WHERE u.username_lower >= ?2 AND u.username_lower < ?3
+    AND u.id <> ?1
+    AND NOT EXISTS (SELECT 1 FROM user_blocks bl INDEXED BY sqlite_autoindex_user_blocks_1
+                    WHERE bl.blocker_id = ?1 AND bl.blocked_id = u.id)
+    AND NOT EXISTS (SELECT 1 FROM user_blocks bk INDEXED BY sqlite_autoindex_user_blocks_1
+                    WHERE bk.blocker_id = u.id AND bk.blocked_id = ?1)
+  ORDER BY u.username_lower
+  LIMIT ?4;
+  ```
+  - `blocks::not_blocked_either(p, col)` returns the two `NOT EXISTS` fragments above. `p` and `col` are fixed strings from Rust, never input.
+  - `sqlite_autoindex_users_1` is `users.id` and `sqlite_autoindex_users_2` is `users.username_lower` (0001). A migration that rebuilds `users`, `follows`, `user_blocks` or a mention table must update these statements; the plan test fails loudly if it doesn't.
+  - **Merge** (Rust, `suggest`): an exact `username_lower = ?2` row from either list first, then the followed rows, then the other rows not already listed (`following: false`), truncated to 8.
+- **Write hook.** `store` runs in `create_post`, `create_post_reply` and `create_comment` inside their `BEGIN IMMEDIATE` transactions, after the item's insert (and, for posts, the F038 image attach). After the commit, `mentions::notify` runs after the item's existing notifications.
+  - It walks the returned user ids in `position` order and skips the author, the item's `skip` list (spec § 0.6) and comments on unpublished games.
+  - It charges `Limit::MentionNotify` per remaining recipient (empty → stop, no error).
+  - It calls `notifications::notify_pool` with `Kind::Mention`, `Dedupe::None` and the group key `mention:{post|reply|comment}:{id}`. Comment mentions set `game_id`, `comment_id` = root, `thread_id` = root and `event_comment_id`; reply mentions set `post_id` and `event_post_reply_id`; post mentions set `post_id`.
+  - `try_notify` applies the F042 block check, the `mentions` setting and the F018 mutes, unchanged.
+- **Read batches.**
+  - `posts_for` calls `mentions::for_posts` next to `images_for`.
+  - The reply list and create response call `for_replies`.
+  - `into_threads` (roots and previews in one call), `list_replies` and `load_comment` call `for_comments`.
+  - That is one extra statement per response, of at most 5 primary-key rows per item.
+- **Notifications** (`notifications.rs`):
+  - `Kind::Mention` (`"mention"`, column `mentions`) and `Notification.mention_in` (from the group key prefix);
+  - `load_settings`/`update_settings` gain the column (`?13`);
+  - `list_page` puts reply mentions in the existing newest-live-reply batch, comment mentions in the existing newest-comment batch, and post mentions in the existing post excerpt batch;
+  - `mute_thread`'s mark-read becomes `kind IN ('reply', 'pinned', 'mention')`.
+
+  No statement changes its plan.
+- **Cost.**
+  - A write adds one `json_each` join of at most 5 unique-index probes, and at most 5 `try_notify` calls after the commit.
+  - A response adds one batch.
+  - A suggestion is one walk over the caller's follows (bounded by what they follow) and one index range of at most 16 rows past the block probes.
+- **Plan test** `tests/f046.rs` `f046_query_plans_with_statistics`. It follows `f042`: it populates the tables, runs `analyze_full`, and uses connections opened before and after `ANALYZE` with real binds.
+  - **Inserts:** `json_each` first, then `sqlite_autoindex_users_2 (username_lower=?)`.
+  - **Read batches:** `sqlite_autoindex_{post|post_reply|comment}_mentions_1 ({post_id|reply_id|comment_id}=?)`, then `sqlite_autoindex_users_1 (id=?)`.
+  - **Followed suggestions:** `sqlite_autoindex_follows_1 (follower_id=?)`, `u` by primary key, and both block probes `sqlite_autoindex_user_blocks_1 (blocker_id=? AND blocked_id=?)`. A temp B-tree for the `ORDER BY` is allowed.
+  - **Other suggestions:** `sqlite_autoindex_users_2 (username_lower>? AND username_lower<?)`, the same probes, and no temp B-tree.
+  - There is no `SCAN` of `users`, `follows`, `user_blocks` or the mention tables, and the `mute_thread` mark-read keeps its plan.
+- **Cost test** `f046_cost` (`#[ignore]`): the F036 scale plus 300,000 replies, 300,000 comments, 600,000 mention rows and a viewer following 5,000 users. It measures suggestions (`a`, `mia`), a profile posts page, a 200-reply thread, a comments page, the feed, a post with 5 mentions, and 50 `mention` notifications. Each must be under 1 s.
+- **UI** (`@webgame/ui`):
+  - `mentions.ts` (new, pure, ASCII-only): the grammar, `mentionCandidates`, `findMentionTokens`, `linkifyMentions`, `mentionQueryAt`, `applyMention`, texts.
+  - `posts.ts`: `linkifyPost(body, mentions?)` gains `mention` segments. `PostBody` (in `PostCard`) renders them as router `Link`s. `PostReplyItem` and `CommentItem` pass their `mentions`.
+  - `components/MentionAutocomplete.tsx` (new): `useMentionAutocomplete`, with the listbox, keyboard, live region and cap hint. It is used by `PostComposer`, the `PostThread` reply form and `CommentForm`.
+  - `notifications.ts`, `NotificationItem`, `NotificationSettings`: the kind, texts, icon, mute action and switch.
+  - `HelpPage`: one entry.
+- **Desktop.** No source changes. Mention links are router links (HashRouter-safe), and OS notification text comes from `osNotificationText`.
+- **Ownership:**
+  - backend-dev: `migrations/0034_f046.sql` (new), `src/mentions.rs` (new), `src/lib.rs`, `src/ratelimit.rs`, `src/blocks.rs`, `src/notifications.rs`, `src/routes/mentions.rs` (new), `src/routes/mod.rs`, `src/routes/posts.rs`, `src/routes/post_replies.rs`, `src/routes/comments.rs`, `src/routes/notifications.rs`, `tests/f046.rs` (new), whole-object comparisons in existing suites, `backend/README.md`.
+  - frontend-dev: `api/types.ts`, `api/client.ts`, `mentions.ts` (new), `posts.ts`, `components/MentionAutocomplete.tsx` (new), `components/PostCard.tsx`, `components/PostThread.tsx`, `components/CommentItem.tsx`, `components/CommentForm.tsx`, `components/PostComposer.tsx`, `notifications.ts`, `components/NotificationItem.tsx`, `components/NotificationSettings.tsx`, `pages/HelpPage.tsx`, `styles.css`, `index.ts`, `packages/ui/README.md` and tests.
+  - desktop-dev: `src/__tests__/f046.desktop.test.tsx` (new).

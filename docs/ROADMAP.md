@@ -5,7 +5,40 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 
 **Direction (2026-11-17, set by the user):** new work should improve the **platform itself**: more pages, UI improvements, public profile pages, and letting people post. Platform items (profiles, posts, home and discovery, navigation and search, new pages) come first. Engine-only and notification-plumbing items (F025, F026) move to the bottom. Creation tools (F011, F014) and the desktop library (F010) sit in between.
 
-**Cycle plan (2026-12-14):** F038 (with F039) shipped. This round ships **F042a**, the first half of F042 (block users), as one M round ([spec](features/F042-block-users.md)).
+**Cycle plan (2026-12-15):** F042a (block users) shipped. This round ships **F046** (@mentions) as one M round ([spec](features/F046-mentions.md)).
+- **Why F046 now:**
+  - Posts, replies and comments are where players talk, but there is no way to pull someone into a conversation.
+  - F042a shipped first on purpose, so blocks cover mentions from day one.
+  - It reuses the F007/F018 notification plumbing, the F031 thread permalinks and the F042 block checks.
+- **Why F042b doesn't fold in:** both areas are full. The backend has a migration, three write hooks, three read batches, a kind, an endpoint and plan and cost tests. The frontend has the autocomplete, the largest single UI piece since the F034 menu sheet. F042b would also edit `PostCard` and `CommentItem` in the same round.
+- **Decisions:**
+  - **Where:** post, post reply and comment bodies. Not captions, alt text, bios or titles.
+  - **Grammar:**
+    - `@` + 3–24 `[A-Za-z0-9_]`, after the start, a space, LF, NBSP, U+3000 or `( [ { < " '`, and not followed by `@`;
+    - never inside a word containing `://`, so emails and URLs never count;
+    - case-insensitive;
+    - the first 5 distinct names per item.
+  - **Resolved and stored at write time** in three tables, returned as `mentions: UserRef[]`, and linked by the client. Deleted users become plain text. There is no backfill.
+  - **Notifications:** kind `mention` with a `Mentions of me` switch.
+    - One per (recipient, item), never coalesced, and never for yourself.
+    - Skipped when the user already gets `postReply`/`comment`/`reply` for the same item.
+    - Deleting the item withdraws it through the foreign keys.
+    - F018 game and thread mutes apply to comment mentions.
+    - OS text is the summary only.
+  - **Blocks:** the body is accepted and links, but no notification is written either way. Autocomplete leaves out blocks in both directions. The item stays collapsed for a blocker.
+  - **Autocomplete:**
+    - a new `GET /api/mention-suggestions` (a username prefix range: the exact match, then followed users, then others; 8 at most; no search gate);
+    - a 150 ms debounce;
+    - an ARIA listbox with `aria-activedescendant` on a textarea that keeps its textbox role;
+    - Enter inserts, Escape closes, and Tab is never hijacked;
+    - docked under the field on mobile.
+  - **Limits:** `Limit::MentionNotify` (50 per hour per author, silent) and `Limit::MentionSuggest` (120 per minute).
+  - **F041 previews** are unchanged.
+- **Query plans:** eight new statements in the review-13 forms (`CROSS JOIN` from `json_each`, `INDEXED BY` on the primary keys and `sqlite_autoindex_users_2`). The plan test uses `analyze_full`, and an ignored `f046_cost` test runs at the F036 scale plus 600,000 mention rows.
+- **Migration:** `0034_f046.sql`. The next free number becomes `0035`.
+- **Next after this cycle:** F049 with F050 as one quality round, then F042b, then F040 (post mutes, now covering `mention` too).
+
+**Earlier cycle (2026-12-14):** F038 (with F039) shipped. That round shipped **F042a**, the first half of F042 (block users), as one M round ([spec](features/F042-block-users.md)).
 - **Why F042 now:**
   - Posts, replies, hearts and image posts (F030/F031/F038) let players reach each other directly, and the only defence today is a report that waits for an admin. A personal block is the basic safety tool every social platform needs.
   - It must land before F046, so mentions are covered by blocks from their first day.
@@ -200,7 +233,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F038 | Images in posts (up to 4, with alt text), with composer 2 (F039): attachment picker and drafts | M | shipped |
 | F039 | Post composer 2: attachment picker and drafts (folded into F038) | S | shipped (folded into F038) |
 | F042 | Block users, part 1 (F042a): block and unblock, no interaction both ways, follow and notification cleanup, filtered feed and discovery, collapsed posts and comments, Settings → Blocked users | M | shipped (F042a) |
-| F046 | @mentions in posts, replies and comments | M | proposed |
+| F046 | @mentions in posts, replies and comments: links, `mention` notifications, username suggestions in composers | M | specced |
 | F049 | Full-text search: FTS5 trigram indexes for games and collections (removes the remaining full scans in search; review 14) | S | proposed |
 | F050 | Tag collections cost: explain the pool-connection slowdown of the top-tag total (about 265 ms per request) or serve it from a snapshot (F036 follow-up) | S | proposed |
 | F042b | Block users, part 2: block from posts, replies and comments; hide blocked curators' collections; `Blocked` on follower lists (F042 follow-up) | S | proposed |
@@ -636,7 +669,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **Areas**: frontend only (dialog, composer, local draft). No backend changes: F030's `POST /api/posts` already takes either id.
 
 ### F040: Post threads 2: mute a post and hearts on replies (S, proposed; after F031)
-- **Pitch**: "Mute notifications" on a post (permalink and `/notifications` items), stored as a new post mute target and listed in Settings → Muted, suppressing `postReply`/`postHeart` for that post. Hearts on post replies (`post_reply_hearts`, a heart on each reply, a `postReplyHeart` notification or a merge into `postHeart`, decided in the spec).
+- **Pitch**: "Mute notifications" on a post (permalink and `/notifications` items), stored as a new post mute target and listed in Settings → Muted, suppressing `postReply`/`postHeart` (and, after F046, `mention` in that post and its replies) for that post. Hearts on post replies (`post_reply_hearts`, a heart on each reply, a `postReplyHeart` notification or a merge into `postHeart`, decided in the spec).
 - **User value**: participants in a busy thread can step away, and replies get the same "+1" as comments.
 - **Areas**: backend (mute target: `notification_mutes` needs a nullable `game_id` or a separate table, plus `NotificationMute` gaining a post variant; reply hearts), frontend (mute buttons, Muted list rows, reply hearts). No engine changes.
 
@@ -736,8 +769,14 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: creators keep an introduction, an FAQ or their best dev log at the top, which composes with F029 featured games.
 - **Areas**: backend (`users.pinned_post_id` with `ON DELETE SET NULL`, two endpoints, list ordering), frontend (pin action in the card menu, badge, ordering). No engine changes.
 
-### F046: @mentions in posts, replies and comments (M, proposed; added 2026-11-19; after F031, ideally after F042)
-- **Pitch**:
+### F046: @mentions in posts, replies and comments (M, specced → [spec](features/F046-mentions.md); added 2026-11-19; after F031 and F042a)
+- **Specced 2026-12-15.** The final shape:
+  - The grammar is shared by the server and the client (3–24 name characters, explicit left boundaries, no `@` after the name, and never in a word containing `://`). Matching is case-insensitive, with 5 distinct names per item.
+  - Mentions are resolved at write time into `post_mentions`, `post_reply_mentions` and `comment_mentions` (migration `0034_f046.sql`) and returned as `mentions: UserRef[]` on every `Post`, `PostReply` and `Comment`. There is no backfill.
+  - The kind `mention` has `Notification.mentionIn` and a `mentions` setting. There is one notification per item, skipped for users who already get `postReply`/`comment`/`reply` for it and for comments on unpublished games. Deletes withdraw it through cascades.
+  - `GET /api/mention-suggestions` (a username prefix match: exact first, then followed users; both-way block filter; 8 at most), with `Limit::MentionSuggest` (120 per minute) and `Limit::MentionNotify` (50 notifications per hour per author, silent).
+  - **Changed from the pitch:** the cap of 5 bounds candidates, not notifications only. Captions are out. Post and reply mentions can't be muted until F040.
+- **Original pitch** (kept for history):
   - `@username` in post bodies, F031 replies and F006 comments is linked to the profile when the user exists. The client parses it, and the server returns the resolved `mentions: UserRef[]`, so renamed or deleted users stay plain text.
   - Mentioned users get a `mention` notification ("Mia mentioned you in a post"), at most 5 per item, never for edits (there are none), with a `mentions` setting. F042 blocks and F018 mutes apply.
   - **F042 rules (fixed by the F042 spec § 0.18):**

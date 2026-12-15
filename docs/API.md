@@ -2887,3 +2887,131 @@ These apply only to a signed-in viewer A, for users A has blocked. Anonymous req
 - Blocks are private to the blocker. No endpoint returns who blocked a user, including to admins. `blocked` and both list endpoints describe only the caller's own blocks.
 - The blocked user isn't notified. They can notice that interactions fail with the 403 above, and that the follows between them are gone.
 - Blocks never appear in reports, admin rows, link previews or the feed.
+
+## F046 additions
+@mentions in posts, post replies and game comments (spec: `docs/features/F046-mentions.md`; § 0 there settles every ambiguity). All earlier rules apply, including F042 (blocks). There is one new endpoint, three new response fields, one new notification kind with a setting, and two new rate-limit buckets. No request body changes: mentions are parsed from the existing `body`.
+
+### Grammar (normative; clients implement the same rules)
+Mentions are parsed from the **stored** body of a post, a post reply or a comment (top-level or reply). Captions, alt text, bios, titles, descriptions and notes are never parsed. A token is `@` + a name, where:
+1. **Name:** a maximal run of `[A-Za-z0-9_]` of length 3–24. Other lengths aren't tokens; names are never truncated.
+2. **Left boundary:** the `@` is at index 0, or follows U+0020, U+000A, U+00A0, U+3000, `(`, `[`, `{`, `<`, `"` or `'`.
+3. **Right boundary:** the character after the name isn't `@`.
+4. **Not in a URL:** the word containing the `@` (a maximal run of characters other than U+0020, U+000A, U+00A0 and U+3000) doesn't contain `://`.
+
+- **Matching:** names match `username` case-insensitively.
+- **Candidates:** the distinct lowercased names in order of first appearance, **at most 5 per item**. Later distinct names are ignored, and an unknown name still uses its slot.
+- **Never an error:** parsing never rejects or changes a body.
+
+### Types
+```ts
+type Post = {
+  ...F045 and F038,
+  mentions: UserRef[];          // users resolved when the post was written, in first-appearance order; at most 5; [] when none
+}
+
+type PostReply = {
+  ...F031,
+  mentions: UserRef[];          // as Post.mentions
+}
+
+type Comment = {
+  ...F017 and F018,
+  mentions: UserRef[];          // as Post.mentions (top-level comments and replies)
+}
+
+type NotificationKind = ...F031 | "mention";
+
+type Notification = {
+  ...F031,
+  mentionIn: "post" | "postReply" | "comment" | null;   // mention only; null for every other kind
+}
+
+type NotificationSettings = {
+  ...F031,
+  mentions: boolean;            // "mention" kind; default true
+}
+
+type MentionSuggestion = {
+  user: UserRef;
+  following: boolean;           // the caller follows this user
+}
+
+type MentionSuggestions = { items: MentionSuggestion[] }   // at most 8
+```
+- **Resolution is fixed at write time:** `mentions` lists the users that matched when the item was written. It doesn't change when someone later registers a typed name. A deleted user is removed from it. Items written before F046 have `mentions: []`.
+- **Viewer-independent:** `mentions` is the same for every viewer, signed out included, and appears in every response that returns a `Post`, `PostReply` or `Comment` (lists, permalinks, the feed's `postCreated` items, pinned posts, threads, `GET /api/comments/{id}` and create responses).
+- **Linking:** clients link a token (by the grammar, ignoring the cap) when its lowercased name equals the lowercased `username` of an entry in `mentions`, to `/u/{username}`, with the text as typed. Everything else is plain text. Comments still don't link URLs.
+- **Older servers:** clients must treat a missing `mentions` as `[]`, a missing `mentionIn` as `null` and a missing `mentions` setting as "not supported" (hide the switch). They must ignore unknown notification kinds (F007).
+
+### Notifications (`mention`)
+- **One notification per (recipient, item).** Group keys are `mention:post:{postId}`, `mention:reply:{replyId}` and `mention:comment:{commentId}`. `actorCount` = `eventCount` = 1. Notifications never coalesce.
+- **Fields:**
+
+| `mentionIn` | `game` | `postId` | `commentId` | `threadId` | `excerpt` | `path` |
+|---|---|---|---|---|---|---|
+| `post` | null | the post | null | null | post body, first 140 | `/p/{postId}` |
+| `postReply` | null | the reply's post | null | null | reply body, first 140 | `/p/{postId}?reply={replyId}` |
+| `comment` | the game | null | the mentioning comment | the thread root | comment body, first 140 | `/games/{gameId}?comment={commentId}` |
+
+- **Written** after the item is stored, for each resolved user, except when:
+  1. the user is the author;
+  2. the user already gets a more specific notification for the same item, even if their settings or mutes then suppress it:
+     - a post reply's post author and `replyTo` user (`postReply`);
+     - a top-level comment's game owner (`comment`);
+     - a comment reply's thread root author and `replyTo` user (`reply`);
+  3. it is a comment on an unpublished game;
+  4. the author's `Limit::MentionNotify` bucket is empty;
+  5. a block exists in either direction (F042);
+  6. the recipient's `mentions` setting is off;
+  7. (comment mentions only) the recipient muted the game or the thread (F018).
+- **Deleting the item** deletes its mention notifications, read or unread. Posts, replies and comments can't be edited, so a mention is evaluated once.
+- **Mutes:** `PUT /api/notifications/mutes/threads/{commentId}` (thread mute) also marks the recipient's unread `mention` notifications of that thread as read. Game mutes cover comment mentions on that game. Post and reply mentions can't be muted per post (F040).
+- **Client texts:**
+  - `{actor} mentioned you in a post`;
+  - `{actor} mentioned you in a reply`;
+  - `{actor} mentioned you in a comment on {game title}`;
+  - `{actor} mentioned you` when `mentionIn` is unknown.
+
+  Desktop OS notifications use the same text and never include `excerpt`.
+
+### Endpoints
+| Method | Path | Body / Query | Response |
+|---|---|---|---|
+| GET 🔒 | /api/mention-suggestions | `q` (1–24 of `[A-Za-z0-9_]`, one optional leading `@`) | `MentionSuggestions` |
+
+**`GET /api/mention-suggestions`**, checked in this order:
+1. Auth → 401.
+2. `Limit::MentionSuggest` → 429 `rate_limited` with `Retry-After`.
+3. A missing or invalid `q` → 400 `bad_request` `q must be 1-24 letters, digits or underscores`.
+4. 200 with users whose `username` starts with `q` (case-insensitive), at most 8. The order:
+   1. an exact match first;
+   2. then users the caller follows, by lowercased username;
+   3. then everyone else, by lowercased username.
+
+   The caller, users the caller blocked and users who blocked the caller are never included. Display names aren't matched.
+
+**Changed:** `GET`/`PUT /api/notifications/settings` gain `mentions`. Every endpoint returning `Post`, `PostReply` or `Comment` gains `mentions`. `POST /api/posts`, `POST /api/posts/{id}/replies` and `POST /api/games/{id}/comments` store mentions and notify; their status codes and errors are unchanged.
+
+### Blocks (F042)
+- A body that mentions a user you blocked, or who blocked you, is accepted, and the user is in `mentions` and links. No `mention` notification is written in either direction.
+- Suggestions leave out blocks in both directions.
+
+### Rate limits
+- **`Limit::MentionNotify`: 50 mention notifications per hour, per author.** It never returns 429. When it is empty, the item is still stored with its `mentions`, and the remaining notifications are skipped.
+- **`Limit::MentionSuggest`: 120 per minute, per user,** for `GET /api/mention-suggestions`. It is its own bucket, separate from `Limit::Search`, and the endpoint doesn't use the search gate (503).
+
+### Web clients
+- **Links:** post, reply and comment bodies link resolved mentions to `/u/{username}` (in-app links).
+- **Composers** (post, reply, comment) suggest usernames after `@` + 1 character:
+  - a 150 ms debounce;
+  - an ARIA listbox; ArrowUp/ArrowDown, Enter inserts, and Escape closes;
+  - insertion of `@{username} `;
+  - a hint when more than 5 people are mentioned.
+- **Settings:** a `Mentions of me` switch.
+- **Help:** one entry in the Posts topic.
+
+### Privacy
+- There are no private profiles. A mention exposes only the public `UserRef` of a user who exists.
+- No endpoint lists the items that mention a user.
+- Suggestions are signed-in only and return no counts or emails.
+- F041 link previews are unchanged: a post's description shows `@name` as typed.

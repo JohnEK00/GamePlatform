@@ -1091,3 +1091,6 @@ None. Images in posts and the composer's attachment picker and drafts (F039, fol
 
 ## F042 additions
 None. Blocking users is platform-only: there are no engine, message, game.json, bundle or player page changes. Games can't read or change blocks. Leaderboards, achievements, cloud saves and plays are not affected by blocks. A blocked player can still play, rate, favorite and score on the blocker's games, but can't comment on them or post screenshots to them.
+
+## F046 additions
+None. @mentions are platform-only: there are no engine, message, game.json, bundle or player page changes. Games can't read or write mentions. Game titles, descriptions, release notes and screenshot captions are never parsed for mentions, so `@name` in them stays plain text.
