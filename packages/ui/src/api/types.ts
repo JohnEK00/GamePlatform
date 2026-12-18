@@ -250,6 +250,11 @@ export type Comment = {
    * Older servers omit it: hide the mute button.
    */
   threadMuted?: boolean;
+  /**
+   * F046. Older servers omit it: no links. The users resolved when the comment was written, in first-appearance order
+   * (at most 5; [] when none).
+   */
+  mentions?: UserRef[];
 };
 
 /** F017: thread order of `GET /api/games/{id}/comments`. */
@@ -784,7 +789,9 @@ export type NotificationKind =
   | "screenshotPosted"
   /** F031 */
   | "postReply"
-  | "postHeart";
+  | "postHeart"
+  /** F046 */
+  | "mention";
 
 /** F024: the newest remaining screenshot of a `screenshotPosted` notification. */
 export type NotificationScreenshot = {
@@ -844,6 +851,8 @@ export type Notification = {
   screenshot?: NotificationScreenshot | null;
   /** F031: postReply / postHeart: the post; null for every other kind. Older servers omit it (treat as null). */
   postId?: string | null;
+  /** F046: mention only (where the mention is); null for every other kind. Older servers omit it (treat as null). */
+  mentionIn?: "post" | "postReply" | "comment" | null;
 };
 
 export type NotificationPage = {
@@ -886,6 +895,8 @@ export type NotificationSettings = {
   postReplies?: boolean;
   /** F031: "postHeart" kind. Older servers omit it: hide the switch. */
   postHearts?: boolean;
+  /** F046: "mention" kind. Older servers omit it: hide the switch. */
+  mentions?: boolean;
 };
 
 // ---- F018: notification mutes ----
@@ -1069,6 +1080,11 @@ export type Post = {
   pinned?: boolean;
   /** F038. Older servers omit it: no images. 0–4, in the order they were posted; the same for every viewer. */
   images?: PostImage[];
+  /**
+   * F046. Older servers omit it: no links. The users resolved when the post was written, in first-appearance order
+   * (at most 5; [] when none).
+   */
+  mentions?: UserRef[];
 };
 
 /** F038: one image of a post. */
@@ -1124,6 +1140,8 @@ export type PostReply = {
   canDelete: boolean;
   /** "/p/{postId}?reply={id}" (in-app route) */
   path: string;
+  /** F046. Older servers omit it: no links. As `Post.mentions`. */
+  mentions?: UserRef[];
 };
 
 /** F031: `POST /api/posts/{id}/replies`. */
@@ -1211,3 +1229,15 @@ export type BlockedUser = {
 
 /** F042: `GET /api/users/me/blocks/ids`: every user id the caller has blocked, newest first (at most 1000). */
 export type BlockedIds = { ids: string[] };
+
+// ---------- F046: @mentions ----------
+
+/** F046: one item of `GET /api/mention-suggestions`. */
+export type MentionSuggestion = {
+  user: UserRef;
+  /** The caller follows this user. */
+  following: boolean;
+};
+
+/** F046: `GET /api/mention-suggestions?q=` (at most 8 items). */
+export type MentionSuggestions = { items: MentionSuggestion[] };

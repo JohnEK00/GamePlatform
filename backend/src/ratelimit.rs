@@ -80,6 +80,10 @@ pub enum Limit {
     PostImage,
     /// F042 block + unblock (`PUT`/`DELETE …/block`, shared): 60 per 10 min, per user
     Block,
+    /// F046 mention notifications written per author (no 429; skipped when empty): 50 per hour, per user
+    MentionNotify,
+    /// F046 GET /api/mention-suggestions: 120 per minute, per user
+    MentionSuggest,
 }
 
 impl Limit {
@@ -112,6 +116,8 @@ impl Limit {
             Limit::Search => (120, Duration::from_secs(60)),
             Limit::PostImage => (30, Duration::from_secs(3600)),
             Limit::Block => (60, Duration::from_secs(600)),
+            Limit::MentionNotify => (50, Duration::from_secs(3600)),
+            Limit::MentionSuggest => (120, Duration::from_secs(60)),
         }
     }
 }

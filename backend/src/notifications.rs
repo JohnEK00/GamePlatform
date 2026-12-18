@@ -37,10 +37,12 @@ pub enum Kind {
     PostReply,
     /// F031: someone hearted the recipient's post.
     PostHeart,
+    /// F046: someone mentioned the recipient in a post, a post reply or a comment.
+    Mention,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 10] = [
+    pub const ALL: [Kind; 11] = [
         Kind::Comment,
         Kind::Reply,
         Kind::Heart,
@@ -51,6 +53,7 @@ impl Kind {
         Kind::ScreenshotPosted,
         Kind::PostReply,
         Kind::PostHeart,
+        Kind::Mention,
     ];
 
     /// The `NotificationKind` string (also the stored `kind` column). Since F018 the column has
@@ -67,6 +70,7 @@ impl Kind {
             Kind::ScreenshotPosted => "screenshotPosted",
             Kind::PostReply => "postReply",
             Kind::PostHeart => "postHeart",
+            Kind::Mention => "mention",
         }
     }
 
@@ -84,6 +88,7 @@ impl Kind {
             Kind::ScreenshotPosted => "screenshots",
             Kind::PostReply => "post_replies",
             Kind::PostHeart => "post_hearts",
+            Kind::Mention => "mentions",
         }
     }
 
@@ -118,6 +123,34 @@ pub fn collection_group(collection_id: &str, game_id: &str) -> String {
 /// F031: the `postReply` / `postHeart` group of one post (groups are per kind).
 pub fn post_group(post_id: &str) -> String {
     format!("post:{post_id}")
+}
+
+/// F046: the `mention` group of one post (one notification per recipient and item).
+pub fn mention_post_group(post_id: &str) -> String {
+    format!("mention:post:{post_id}")
+}
+
+/// F046: the `mention` group of one post reply.
+pub fn mention_reply_group(reply_id: &str) -> String {
+    format!("mention:reply:{reply_id}")
+}
+
+/// F046: the `mention` group of one comment (top-level or reply).
+pub fn mention_comment_group(comment_id: &str) -> String {
+    format!("mention:comment:{comment_id}")
+}
+
+/// F046 `Notification.mentionIn`, from a `mention` group key's prefix (`None` when unknown).
+pub fn mention_in(group_key: &str) -> Option<&'static str> {
+    if group_key.starts_with("mention:post:") {
+        Some("post")
+    } else if group_key.starts_with("mention:reply:") {
+        Some("postReply")
+    } else if group_key.starts_with("mention:comment:") {
+        Some("comment")
+    } else {
+        None
+    }
 }
 
 pub const FOLLOW_GROUP: &str = "follow";
@@ -800,6 +833,15 @@ pub async fn mute_game(
     Ok(MuteResult::Muted)
 }
 
+/// [`mute_thread`]'s mark-read (`?1` user, `?2` thread root, `?3` now, `?4` the thread's game):
+/// the recipient's unread notifications in the thread's scope. F046: `mention` notifications of
+/// comments store the thread root in `comment_id`, like `reply` and `pinned`.
+pub const MUTE_THREAD_MARK_READ_SQL: &str = "UPDATE notifications SET read_at = ?3 \
+     WHERE recipient_id = ?1 AND read_at IS NULL AND game_id = ?4 \
+     AND ((kind IN ('reply', 'pinned', 'mention') AND comment_id = ?2) \
+       OR (kind = 'heart' AND comment_id IN \
+         (SELECT ?2 UNION ALL SELECT id FROM comments WHERE parent_id = ?2)))";
+
 /// `PUT …/mutes/threads/{commentId}` after the route's lookup, visibility and top-level
 /// checks: one `BEGIN IMMEDIATE` transaction (already muted? → insert under the cap → mark the
 /// thread's scope read).
@@ -845,19 +887,13 @@ pub async fn mute_thread(
             MuteResult::Gone
         });
     };
-    sqlx::query(
-        "UPDATE notifications SET read_at = ?3 \
-         WHERE recipient_id = ?1 AND read_at IS NULL AND game_id = ?4 \
-         AND ((kind IN ('reply', 'pinned') AND comment_id = ?2) \
-           OR (kind = 'heart' AND comment_id IN \
-             (SELECT ?2 UNION ALL SELECT id FROM comments WHERE parent_id = ?2)))",
-    )
-    .bind(user_id)
-    .bind(comment_id)
-    .bind(&now)
-    .bind(&game_id)
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query(MUTE_THREAD_MARK_READ_SQL)
+        .bind(user_id)
+        .bind(comment_id)
+        .bind(&now)
+        .bind(&game_id)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(MuteResult::Muted)
 }
@@ -1003,8 +1039,10 @@ pub struct Notification {
     pub collection: Option<NotificationCollection>,
     /// F024: `screenshotPosted` only; `null` for every other kind.
     pub screenshot: Option<NotificationScreenshot>,
-    /// F031: postReply/postHeart only; null otherwise.
+    /// F031: postReply/postHeart only (F046: and post/postReply mentions); null otherwise.
     pub post_id: Option<String>,
+    /// F046: `mention` only (`"post"`, `"postReply"` or `"comment"`); null for other kinds.
+    pub mention_in: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1041,6 +1079,8 @@ pub struct NotificationSettings {
     pub post_replies: bool,
     /// F031: the `postHeart` kind.
     pub post_hearts: bool,
+    /// F046: the `mention` kind.
+    pub mentions: bool,
 }
 
 impl Default for NotificationSettings {
@@ -1056,6 +1096,7 @@ impl Default for NotificationSettings {
             screenshots: true,
             post_replies: true,
             post_hearts: true,
+            mentions: true,
         }
     }
 }
@@ -1181,7 +1222,7 @@ pub async fn mark_read(
 pub async fn load_settings(db: &SqlitePool, user_id: &str) -> sqlx::Result<NotificationSettings> {
     let row = sqlx::query(
         "SELECT comments, replies, hearts, follows, new_games, pins, collections, screenshots, \
-         post_replies, post_hearts FROM notification_settings WHERE user_id = ?",
+         post_replies, post_hearts, mentions FROM notification_settings WHERE user_id = ?",
     )
     .bind(user_id)
     .fetch_optional(db)
@@ -1199,6 +1240,7 @@ pub async fn load_settings(db: &SqlitePool, user_id: &str) -> sqlx::Result<Notif
             screenshots: r.try_get("screenshots")?,
             post_replies: r.try_get("post_replies")?,
             post_hearts: r.try_get("post_hearts")?,
+            mentions: r.try_get("mentions")?,
         },
     })
 }
@@ -1220,6 +1262,8 @@ pub struct SettingsPatch {
     pub post_replies: Option<bool>,
     /// F031
     pub post_hearts: Option<bool>,
+    /// F046
+    pub mentions: Option<bool>,
 }
 
 impl SettingsPatch {
@@ -1234,6 +1278,7 @@ impl SettingsPatch {
             && self.screenshots.is_none()
             && self.post_replies.is_none()
             && self.post_hearts.is_none()
+            && self.mentions.is_none()
     }
 }
 
@@ -1247,10 +1292,10 @@ pub async fn update_settings(
     sqlx::query(
         "INSERT INTO notification_settings \
            (user_id, comments, replies, hearts, follows, new_games, pins, collections, \
-            screenshots, post_replies, post_hearts, updated_at) \
+            screenshots, post_replies, post_hearts, mentions, updated_at) \
          VALUES (?1, COALESCE(?2, 1), COALESCE(?3, 1), COALESCE(?4, 1), COALESCE(?5, 1), \
            COALESCE(?6, 1), COALESCE(?8, 1), COALESCE(?9, 1), COALESCE(?10, 1), \
-           COALESCE(?11, 1), COALESCE(?12, 1), ?7) \
+           COALESCE(?11, 1), COALESCE(?12, 1), COALESCE(?13, 1), ?7) \
          ON CONFLICT (user_id) DO UPDATE SET \
            comments = COALESCE(?2, comments), replies = COALESCE(?3, replies), \
            hearts = COALESCE(?4, hearts), follows = COALESCE(?5, follows), \
@@ -1258,7 +1303,8 @@ pub async fn update_settings(
            collections = COALESCE(?9, collections), \
            screenshots = COALESCE(?10, screenshots), \
            post_replies = COALESCE(?11, post_replies), \
-           post_hearts = COALESCE(?12, post_hearts), updated_at = ?7",
+           post_hearts = COALESCE(?12, post_hearts), \
+           mentions = COALESCE(?13, mentions), updated_at = ?7",
     )
     .bind(user_id)
     .bind(patch.comments)
@@ -1272,6 +1318,7 @@ pub async fn update_settings(
     .bind(patch.screenshots)
     .bind(patch.post_replies)
     .bind(patch.post_hearts)
+    .bind(patch.mentions)
     .execute(db)
     .await?;
     Ok(())
@@ -1290,7 +1337,7 @@ pub async fn list_page(
            g.title, g.owner_id, g.thumbnail_ext, g.thumbnail_version, \
            EXISTS (SELECT 1 FROM notification_events e WHERE e.notification_id = n.id \
              AND e.actor_id = g.owner_id AND e.retracted_at IS NULL) AS creator_heart, \
-           n.collection_id, col.title AS col_title, n.post_id \
+           n.collection_id, col.title AS col_title, n.post_id, n.group_key \
          FROM notifications n LEFT JOIN games g ON g.id = n.game_id \
          LEFT JOIN collections col ON col.id = n.collection_id \
          WHERE n.recipient_id = ?1 AND {VISIBLE} \
@@ -1321,6 +1368,8 @@ pub async fn list_page(
         collection_id: Option<String>,
         collection_title: Option<String>,
         post_id: Option<String>,
+        /// F046: `mention` only, from the group key.
+        mention_in: Option<&'static str>,
     }
     let mut bases = Vec::with_capacity(rows.len());
     for r in &rows {
@@ -1345,6 +1394,11 @@ pub async fn list_page(
             collection_id: r.try_get("collection_id")?,
             collection_title: r.try_get("col_title")?,
             post_id: r.try_get("post_id")?,
+            mention_in: if kind == Kind::Mention {
+                mention_in(&r.try_get::<String, _>("group_key")?)
+            } else {
+                None
+            },
         });
     }
     let more = bases.len() as i64 > limit;
@@ -1398,10 +1452,13 @@ pub async fn list_page(
         actors_of.entry(nid).or_default().push(actor);
     }
 
-    // Newest comment of comment/reply groups.
+    // Newest comment of comment/reply groups (F046: and of comment mentions, whose one event
+    // holds the mentioning comment).
     let threaded: Vec<i64> = bases
         .iter()
-        .filter(|b| matches!(b.kind, Kind::Comment | Kind::Reply))
+        .filter(|b| {
+            matches!(b.kind, Kind::Comment | Kind::Reply) || b.mention_in == Some("comment")
+        })
         .map(|b| b.id)
         .collect();
     let mut newest: HashMap<i64, String> = HashMap::new();
@@ -1450,9 +1507,10 @@ pub async fn list_page(
 
     // F031: the newest live reply of postReply groups, then the posts (author, excerpt) and the
     // replies (excerpt). Only when the page has post kinds.
+    // F046: reply mentions join the newest-live-reply batch, post mentions the post batch.
     let post_reply_ids: Vec<i64> = bases
         .iter()
-        .filter(|b| b.kind == Kind::PostReply)
+        .filter(|b| b.kind == Kind::PostReply || b.mention_in == Some("postReply"))
         .map(|b| b.id)
         .collect();
     let mut newest_reply: HashMap<i64, String> = HashMap::new();
@@ -1475,7 +1533,9 @@ pub async fn list_page(
     }
     let post_ids: Vec<String> = bases
         .iter()
-        .filter(|b| matches!(b.kind, Kind::PostReply | Kind::PostHeart))
+        .filter(|b| {
+            matches!(b.kind, Kind::PostReply | Kind::PostHeart) || b.mention_in == Some("post")
+        })
         .filter_map(|b| b.post_id.clone())
         .collect::<HashSet<_>>()
         .into_iter()
@@ -1517,7 +1577,9 @@ pub async fn list_page(
         match b.kind {
             Kind::Comment | Kind::Reply => newest.get(&b.id).cloned(),
             Kind::Heart | Kind::Pinned => b.comment_id.clone(),
-            Kind::Follow
+            Kind::Mention if b.mention_in == Some("comment") => newest.get(&b.id).cloned(),
+            Kind::Mention
+            | Kind::Follow
             | Kind::GamePublished
             | Kind::AddedToCollection
             | Kind::ScreenshotPosted
@@ -1616,6 +1678,13 @@ pub async fn list_page(
                 .and_then(|r| reply_excerpts.get(r))
                 .cloned(),
             Kind::PostHeart => post.map(|(_, excerpt)| excerpt.clone()),
+            Kind::Mention if b.mention_in == Some("post") => {
+                post.map(|(_, excerpt)| excerpt.clone())
+            }
+            Kind::Mention if b.mention_in == Some("postReply") => newest_reply
+                .get(&b.id)
+                .and_then(|r| reply_excerpts.get(r))
+                .cloned(),
             _ => comment_id
                 .as_ref()
                 .and_then(|c| comments.get(c))
@@ -1637,7 +1706,10 @@ pub async fn list_page(
                     .get(c)
                     .map(|info| info.parent_id.clone().unwrap_or_else(|| c.clone()))
             }),
-            Kind::Comment
+            // F046: a comment mention stores the thread root in `comment_id`.
+            Kind::Mention if b.mention_in == Some("comment") => b.comment_id.clone(),
+            Kind::Mention
+            | Kind::Comment
             | Kind::Follow
             | Kind::GamePublished
             | Kind::AddedToCollection
@@ -1665,6 +1737,15 @@ pub async fn list_page(
                 }
             }
             Kind::PostHeart => format!("/p/{}", b.post_id.as_deref().unwrap_or("")),
+            Kind::Mention => {
+                let pid = b.post_id.as_deref().unwrap_or("");
+                match (b.mention_in, &comment_id, newest_reply.get(&b.id)) {
+                    (Some("comment"), Some(c), _) => format!("/games/{gid}?comment={c}"),
+                    (Some("comment"), None, _) => format!("/games/{gid}"),
+                    (Some("postReply"), _, Some(r)) => format!("/p/{pid}?reply={r}"),
+                    _ => format!("/p/{pid}"),
+                }
+            }
         };
         let collection = match (b.kind, &b.collection_id, &b.collection_title) {
             (Kind::AddedToCollection, Some(cid), Some(title)) => Some(NotificationCollection {
@@ -1675,7 +1756,11 @@ pub async fn list_page(
             _ => None,
         };
         let event_count = match b.kind {
-            Kind::Comment | Kind::Reply | Kind::ScreenshotPosted | Kind::PostReply => events,
+            Kind::Comment
+            | Kind::Reply
+            | Kind::ScreenshotPosted
+            | Kind::PostReply
+            | Kind::Mention => events,
             _ => actor_count,
         };
         let screenshot = match b.kind {
@@ -1705,8 +1790,10 @@ pub async fn list_page(
             screenshot,
             post_id: match b.kind {
                 Kind::PostReply | Kind::PostHeart => b.post_id.clone(),
+                Kind::Mention if b.mention_in != Some("comment") => b.post_id.clone(),
                 _ => None,
             },
+            mention_in: b.mention_in,
         });
     }
     Ok((items, next_cursor))
@@ -1756,7 +1843,17 @@ mod tests {
         assert_eq!(Kind::Pinned.as_str(), "pinned");
         assert_eq!(Kind::Pinned.setting_column(), "pins");
         assert_eq!(pin_group("c1"), "pin:c1");
-        assert_eq!(Kind::ALL.len(), 10);
+        assert_eq!(Kind::ALL.len(), 11);
+        assert_eq!(Kind::Mention.as_str(), "mention");
+        assert_eq!(Kind::Mention.setting_column(), "mentions");
+        assert_eq!(Kind::parse("mention"), Some(Kind::Mention));
+        assert_eq!(mention_post_group("p1"), "mention:post:p1");
+        assert_eq!(mention_reply_group("r1"), "mention:reply:r1");
+        assert_eq!(mention_comment_group("c1"), "mention:comment:c1");
+        assert_eq!(mention_in("mention:post:p1"), Some("post"));
+        assert_eq!(mention_in("mention:reply:r1"), Some("postReply"));
+        assert_eq!(mention_in("mention:comment:c1"), Some("comment"));
+        assert_eq!(mention_in("mention:other:x"), None);
         assert_eq!(Kind::PostReply.as_str(), "postReply");
         assert_eq!(Kind::PostReply.setting_column(), "post_replies");
         assert_eq!(Kind::PostHeart.as_str(), "postHeart");

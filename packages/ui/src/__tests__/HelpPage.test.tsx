@@ -92,6 +92,16 @@ describe("HelpPage (F037)", () => {
     expect(text.indexOf("What happens when I block someone?")).toBeLessThan(text.indexOf(what));
   });
 
+  it("F046: the mentions entry closes the posts topic, verbatim", async () => {
+    await setup();
+    const section = document.querySelector<HTMLElement>('section[aria-labelledby="help-posts"]')!;
+    const answer =
+      "Type @ and the start of a username in a post, reply or comment, then choose a person from the list. They get a notification unless they've turned off Mentions of me in Settings, and the name links to their profile. Only the first 5 people you mention in each post, reply or comment are linked and notified. People who blocked you, or whom you blocked, aren't notified and aren't suggested.";
+    const qs = Array.from(section.querySelectorAll("h3")).map((h) => h.textContent);
+    expect(qs[qs.length - 1]).toBe("How do @mentions work?");
+    expect(within(section).getByText(answer)).toBeTruthy();
+  });
+
   it("questions per topic", async () => {
     await setup();
     const qs = (id: string) => Array.from(document.querySelectorAll(`section[aria-labelledby="help-${id}"] h3`)).map((h) => h.textContent);
@@ -114,6 +124,8 @@ describe("HelpPage (F037)", () => {
       "Is an unfinished post kept?",
       "What shows when I share a link?",
       "How do I control notifications?",
+      // F046 section 0.13.
+      "How do @mentions work?",
     ]);
     // F042 section 0.16: the two block entries after the existing ones.
     expect(qs("reporting")).toEqual([

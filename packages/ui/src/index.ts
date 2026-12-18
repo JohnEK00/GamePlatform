@@ -242,7 +242,7 @@ export {
 export type { LeaderboardView, LeaderboardViewEntry, ScoreResultView } from "./leaderboard";
 export { Comments, REPLIES_PER_PAGE } from "./components/Comments";
 export type { CommentsProps } from "./components/Comments";
-export { CommentItem } from "./components/CommentItem";
+export { CommentItem, CommentBody } from "./components/CommentItem";
 export type { CommentItemProps } from "./components/CommentItem";
 export { CommentForm, COMMENT_MAX_LENGTH } from "./components/CommentForm";
 export type { CommentFormProps } from "./components/CommentForm";
@@ -696,6 +696,36 @@ export {
 } from "./blocks";
 export type { BlockedItemKind } from "./blocks";
 export type { BlockResponse, BlockedUser, BlockedIds } from "./api/types";
+
+// F046: @mentions (MentionSuggestion, MentionSuggestions come from "./api/types")
+export {
+  MENTIONS_MAX,
+  MENTION_SUGGEST_DEBOUNCE_MS,
+  MENTION_SUGGEST_LIMIT,
+  MENTION_NAME_MIN,
+  MENTION_NAME_MAX,
+  MENTION_CAP_HINT,
+  MENTION_LIST_LABEL,
+  MENTION_FOLLOWING_TEXT,
+  MENTION_HELP_QUESTION,
+  MENTION_HELP_ANSWER,
+  mentionsFoundText,
+  isMentionNameChar,
+  findMentionTokens,
+  mentionCandidates,
+  distinctMentionCount,
+  mentionMap,
+  resolvedMentions,
+  linkifyMentions,
+  mentionPath,
+  mentionQueryAt,
+  applyMention,
+  isValidMentionSuggestion,
+} from "./mentions";
+export type { MentionToken, ResolvedMention, MentionSegment, MentionQuery } from "./mentions";
+export { useMentionAutocomplete } from "./components/MentionAutocomplete";
+export type { UseMentionAutocompleteOptions, MentionAutocomplete, MentionTextareaProps } from "./components/MentionAutocomplete";
+export type { MentionSuggestion, MentionSuggestions } from "./api/types";
 
 // Utils
 export {

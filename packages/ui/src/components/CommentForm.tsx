@@ -1,6 +1,7 @@
 import { useEffect, useRef, type FormEvent, type KeyboardEvent } from "react";
 import type { UserRef } from "../api/types";
 import { Alert, Avatar, Spinner } from "./common";
+import { describedBy, useMentionAutocomplete } from "./MentionAutocomplete";
 
 export const COMMENT_MAX_LENGTH = 2000;
 
@@ -97,7 +98,12 @@ export function CommentForm({
     send();
   };
 
+  // F046 section 0.10: username suggestions after `@`. While the list is open it owns Enter, the arrows and Escape
+  // (so Escape closes only the list, never the reply form).
+  const mention = useMentionAutocomplete({ textareaRef: ref, value, onChange });
+
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mention.handleKeyDown(e)) return;
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       e.stopPropagation();
@@ -151,18 +157,23 @@ export function CommentForm({
         <label htmlFor={inputId} className="pf-sr-only">
           {label}
         </label>
-        <textarea
-          ref={ref}
-          id={inputId}
-          className="pf-input"
-          rows={3}
-          maxLength={COMMENT_MAX_LENGTH}
-          placeholder={placeholder}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          onKeyDown={onKeyDown}
-          aria-describedby={notice ? `${noticeId} ${hintId}` : hintId}
-        />
+        <div className="pf-mention-field">
+          <textarea
+            ref={ref}
+            id={inputId}
+            className="pf-input"
+            rows={3}
+            maxLength={COMMENT_MAX_LENGTH}
+            placeholder={placeholder}
+            value={value}
+            {...mention.textareaProps}
+            onChange={(e) => onChange(e.target.value)}
+            onKeyDown={onKeyDown}
+            aria-describedby={describedBy(notice ? noticeId : null, hintId, mention.hintId)}
+          />
+          {mention.list}
+        </div>
+        {mention.hint}
         {error && <Alert>{error}</Alert>}
         <div className="pf-comment-form__actions">
           <span className="pf-muted pf-small" id={hintId}>

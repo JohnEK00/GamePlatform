@@ -1,6 +1,7 @@
 import { useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import type { Post } from "../api/types";
+import type { Post, UserRef } from "../api/types";
+import { mentionPath } from "../mentions";
 import { useApi } from "../context/config";
 import { useAuth } from "../context/auth";
 import { useToast } from "../context/toast";
@@ -13,9 +14,12 @@ import { PostAttachmentCard } from "./PostAttachmentCard";
 import { PostImages } from "./PostImages";
 import { ReportButton } from "./Report";
 
-/** F030 § 0.4: a post body as plain text, with safe URLs as external links (never HTML). */
-export function PostBody({ body }: { body: string }) {
-  const segments = useMemo(() => linkifyPost(body), [body]);
+/**
+ * F030 § 0.4: a post body as plain text, with safe URLs as external links (never HTML). F046 section 0.4: with `mentions`
+ * (the item's server-resolved users), matching @names are in-app links to the profile.
+ */
+export function PostBody({ body, mentions }: { body: string; mentions?: readonly UserRef[] | null }) {
+  const segments = useMemo(() => linkifyPost(body, mentions), [body, mentions]);
   return (
     <p className="pf-post__body">
       {segments.map((s, i) =>
@@ -24,6 +28,10 @@ export function PostBody({ body }: { body: string }) {
             {s.text}
             <span className="pf-sr-only"> (opens in a new tab)</span>
           </a>
+        ) : s.type === "mention" ? (
+          <Link key={i} to={mentionPath(s.username)} className="pf-mention">
+            {s.text}
+          </Link>
         ) : (
           <span key={i}>{s.text}</span>
         ),
@@ -171,7 +179,7 @@ function PostCardView({
         </div>
       </div>
       {/* F038 section 0.8: head, body (omitted when empty), images, attachment, actions. */}
-      {post.body ? <PostBody body={post.body} /> : null}
+      {post.body ? <PostBody body={post.body} mentions={post.mentions} /> : null}
       <PostImages post={post} />
       {post.attachment && !hideAttachment ? <PostAttachmentCard attachment={post.attachment} /> : null}
       {(social || canDelete || showReport || showPin) && (

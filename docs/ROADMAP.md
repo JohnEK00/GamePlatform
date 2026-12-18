@@ -233,7 +233,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F038 | Images in posts (up to 4, with alt text), with composer 2 (F039): attachment picker and drafts | M | shipped |
 | F039 | Post composer 2: attachment picker and drafts (folded into F038) | S | shipped (folded into F038) |
 | F042 | Block users, part 1 (F042a): block and unblock, no interaction both ways, follow and notification cleanup, filtered feed and discovery, collapsed posts and comments, Settings → Blocked users | M | shipped (F042a) |
-| F046 | @mentions in posts, replies and comments: links, `mention` notifications, username suggestions in composers | M | specced |
+| F046 | @mentions in posts, replies and comments: links, `mention` notifications, username suggestions in composers | M | shipped |
 | F049 | Full-text search: FTS5 trigram indexes for games and collections (removes the remaining full scans in search; review 14) | S | proposed |
 | F050 | Tag collections cost: explain the pool-connection slowdown of the top-tag total (about 265 ms per request) or serve it from a snapshot (F036 follow-up) | S | proposed |
 | F042b | Block users, part 2: block from posts, replies and comments; hide blocked curators' collections; `Blocked` on follower lists (F042 follow-up) | S | proposed |
@@ -769,7 +769,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: creators keep an introduction, an FAQ or their best dev log at the top, which composes with F029 featured games.
 - **Areas**: backend (`users.pinned_post_id` with `ON DELETE SET NULL`, two endpoints, list ordering), frontend (pin action in the card menu, badge, ordering). No engine changes.
 
-### F046: @mentions in posts, replies and comments (M, specced → [spec](features/F046-mentions.md); added 2026-11-19; after F031 and F042a)
+### F046: @mentions in posts, replies and comments (M, shipped → [spec](features/F046-mentions.md); added 2026-11-19; after F031 and F042a)
 - **Specced 2026-12-15.** The final shape:
   - The grammar is shared by the server and the client (3–24 name characters, explicit left boundaries, no `@` after the name, and never in a word containing `://`). Matching is case-insensitive, with 5 distinct names per item.
   - Mentions are resolved at write time into `post_mentions`, `post_reply_mentions` and `comment_mentions` (migration `0034_f046.sql`) and returned as `mentions: UserRef[]` on every `Post`, `PostReply` and `Comment`. There is no backfill.

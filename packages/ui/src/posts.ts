@@ -2,7 +2,8 @@
 // No React, no I/O.
 // Note: this file is kept ASCII-only on purpose (non-ASCII code points are written as numbers).
 
-import type { Post, PostAttachmentType, PostImage, PostReply } from "./api/types";
+import type { Post, PostAttachmentType, PostImage, PostReply, UserRef } from "./api/types";
+import { resolvedMentions } from "./mentions";
 import { isForbiddenLabelCodePoint, isSafeProfileUrl } from "./profile";
 
 /** Code points per post (server: 1-500). */
@@ -50,7 +51,11 @@ export function validatePostBody(raw: string, linesMessage: string = POST_LINES_
   return null;
 }
 
-export type PostSegment = { type: "text"; text: string } | { type: "link"; text: string; href: string };
+export type PostSegment =
+  | { type: "text"; text: string }
+  | { type: "link"; text: string; href: string }
+  /** F046: a server-resolved @mention (`text` as typed, with the `@`; `username` as stored). */
+  | { type: "mention"; text: string; username: string };
 
 const URL_CANDIDATE = /https?:\/\/\S+/gi;
 const OPENERS = "([{<\"'";
@@ -87,10 +92,32 @@ function isBoundary(body: string, index: number): boolean {
  * Splits a post body into text and link segments (spec section 0.4). A link is a `https?://` run of non-whitespace at
  * the start of the body or after whitespace or one of `( [ { < " '`, with trailing `. , : ; ! ? ' " ] } >` and an
  * unbalanced final `)` removed, that passes {@link isSafeProfileUrl}. Removed characters go back into the following
- * text. Everything else (bare domains, @mentions, #tags, unsafe URLs) stays text. Adjacent text is merged.
+ * text. Everything else (bare domains, #tags, unsafe URLs) stays text. Adjacent text is merged.
+ *
+ * F046 section 0.4: with `mentions` (the item's server-resolved users), a mention token whose lowercased name matches
+ * an entry becomes a `mention` segment (`text` as typed, `username` as stored). Tokens never overlap links (a word
+ * containing `://` has no tokens). Without `mentions` (or with []) the output is the F030 one.
  */
-export function linkifyPost(body: string): PostSegment[] {
+export function linkifyPost(body: string, mentions?: readonly UserRef[] | null): PostSegment[] {
   const s = typeof body === "string" ? body : "";
+  type Piece = { start: number; end: number; seg: PostSegment };
+  const pieces: Piece[] = [];
+  URL_CANDIDATE.lastIndex = 0;
+  for (let m = URL_CANDIDATE.exec(s); m; m = URL_CANDIDATE.exec(s)) {
+    const start = m.index;
+    const match = m[0];
+    if (!isBoundary(s, start)) continue;
+    const url = trimCandidate(match);
+    if (!isSafeProfileUrl(url)) continue;
+    pieces.push({ start, end: start + url.length, seg: { type: "link", text: url, href: url } });
+  }
+  const links = pieces.slice();
+  for (const r of resolvedMentions(s, mentions)) {
+    if (links.some((l) => r.start < l.end && l.start < r.end)) continue;
+    pieces.push({ start: r.start, end: r.end, seg: { type: "mention", text: r.text, username: r.username } });
+  }
+  pieces.sort((a, b) => a.start - b.start);
+
   const out: PostSegment[] = [];
   const pushText = (text: string) => {
     if (!text) return;
@@ -99,16 +126,10 @@ export function linkifyPost(body: string): PostSegment[] {
     else out.push({ type: "text", text });
   };
   let pos = 0;
-  URL_CANDIDATE.lastIndex = 0;
-  for (let m = URL_CANDIDATE.exec(s); m; m = URL_CANDIDATE.exec(s)) {
-    const start = m.index;
-    const match = m[0];
-    if (!isBoundary(s, start)) continue;
-    const url = trimCandidate(match);
-    if (!isSafeProfileUrl(url)) continue;
-    pushText(s.slice(pos, start));
-    out.push({ type: "link", text: url, href: url });
-    pos = start + url.length;
+  for (const p of pieces) {
+    pushText(s.slice(pos, p.start));
+    out.push(p.seg);
+    pos = p.end;
   }
   pushText(s.slice(pos));
   return out;

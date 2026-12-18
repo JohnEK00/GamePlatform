@@ -280,6 +280,8 @@ pub struct Comment {
     /// F018: top-level only, the viewer muted notifications for this thread (false on replies
     /// and when anonymous).
     pub thread_muted: bool,
+    /// F046: the users resolved when the comment was written, in first-appearance order (0–5).
+    pub mentions: Vec<UserRef>,
 }
 
 /// F006: a top-level comment with the oldest (at most 3) replies.

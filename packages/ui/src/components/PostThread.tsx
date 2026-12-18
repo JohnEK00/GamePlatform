@@ -9,6 +9,7 @@ import { isValidPostReply, normalizePostBody, POST_BODY_MAX, POST_REPLY_CAP, pos
 import { errorMessage, formatDate, timeAgo } from "../util";
 import { BlockedItem, useBlockedCollapse } from "./Block";
 import { Alert, Avatar, ConfirmDialog, LoadError, Spinner } from "./common";
+import { describedBy as joinIds, useMentionAutocomplete } from "./MentionAutocomplete";
 import { PostBody } from "./PostCard";
 import { ReportButton } from "./Report";
 
@@ -128,7 +129,7 @@ function PostReplyView({
             </span>
           )}
         </div>
-        <PostBody body={reply.body} />
+        <PostBody body={reply.body} mentions={reply.mentions} />
         <div className="pf-post-reply__actions">
           {canReply && onReply && (
             <button
@@ -243,14 +244,23 @@ export function PostReplyForm({ postId, replyTo = null, onClearReplyTo, notice =
     void submit();
   };
 
+  const changeText = (value: string) => {
+    setText(value);
+    if (error) setError(null);
+  };
+
+  // F046 section 0.10: username suggestions after `@`.
+  const mention = useMentionAutocomplete({ textareaRef: inputRef, value: text, onChange: changeText });
+
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mention.handleKeyDown(e)) return;
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       void submit();
     }
   };
 
-  const describedBy = notice ? `${noticeId} ${countId}` : countId;
+  const describedBy = joinIds(notice ? noticeId : null, countId, mention.hintId);
 
   return (
     <form id={POST_REPLY_FORM_ID} className="pf-panel pf-post-reply-form" aria-label="Reply to the post" onSubmit={onSubmit} noValidate>
@@ -278,23 +288,25 @@ export function PostReplyForm({ postId, replyTo = null, onClearReplyTo, notice =
       <label className="pf-sr-only" htmlFor={textId}>
         Reply text
       </label>
-      <textarea
-        id={textId}
-        ref={(el) => {
-          inputRef.current = el;
-          assignRef(textareaRef, el);
-        }}
-        className="pf-input pf-post-reply-form__input"
-        rows={2}
-        value={text}
-        placeholder="Write a reply…"
-        aria-describedby={describedBy}
-        onChange={(e) => {
-          setText(e.target.value);
-          if (error) setError(null);
-        }}
-        onKeyDown={onKeyDown}
-      />
+      <div className="pf-mention-field">
+        <textarea
+          id={textId}
+          ref={(el) => {
+            inputRef.current = el;
+            assignRef(textareaRef, el);
+          }}
+          className="pf-input pf-post-reply-form__input"
+          rows={2}
+          value={text}
+          placeholder="Write a reply…"
+          {...mention.textareaProps}
+          aria-describedby={describedBy}
+          onChange={(e) => changeText(e.target.value)}
+          onKeyDown={onKeyDown}
+        />
+        {mention.list}
+      </div>
+      {mention.hint}
       {error && <Alert>{error}</Alert>}
       <div className="pf-post-reply-form__foot">
         <span className={`pf-post-composer__count${over ? " is-over" : ""}`} id={countId}>

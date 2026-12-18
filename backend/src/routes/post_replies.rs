@@ -7,6 +7,8 @@
 //! notifies the post's author and the `replyTo` user (`postReply`, best effort, after commit).
 //! The heart and lock handlers live in `posts.rs`.
 
+use std::collections::HashMap;
+
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -20,6 +22,7 @@ use crate::auth::{AuthUser, MaybeAuthUser};
 use crate::blocks;
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath, ApiQuery};
+use crate::mentions::{self, MentionItem, NotifyItem};
 use crate::models::{Page, UserRef, now_rfc3339, user_ref_from_row};
 use crate::notifications::{self as notif, Dedupe, Kind, NewNotification, post_group};
 use crate::ratelimit::Limit;
@@ -54,6 +57,8 @@ pub struct PostReply {
     pub can_delete: bool,
     /// `/p/{postId}?reply={id}` (in-app route).
     pub path: String,
+    /// F046: the users resolved when the reply was written, in first-appearance order (0–5).
+    pub mentions: Vec<UserRef>,
 }
 
 /// `CreatePostReplyRequest`. `null` and absent `replyToId` both mean "answering the post".
@@ -124,11 +129,21 @@ pub const GUARDED_INSERT_SQL: &str = "\
       AND (?8 = 1 OR (SELECT locked_at FROM posts WHERE id = ?2) IS NULL) \
       AND (SELECT COUNT(*) FROM post_replies WHERE post_id = ?2) < ?7";
 
+/// The ids of `rows` (selected with [`REPLY_SELECT`]), for [`mentions::for_replies`].
+fn reply_ids(rows: &[SqliteRow]) -> AppResult<Vec<String>> {
+    Ok(rows
+        .iter()
+        .map(|r| r.try_get::<String, _>("id"))
+        .collect::<Result<_, _>>()?)
+}
+
 /// Replies for `rows` (selected with [`REPLY_SELECT`]) as `viewer` sees them, in row order.
+/// `mentions` is the F046 batch for these rows ([`mentions::for_replies`]).
 pub(crate) fn replies_from_rows(
     rows: &[SqliteRow],
     viewer: Option<&str>,
     admin: bool,
+    mentions: &HashMap<String, Vec<UserRef>>,
 ) -> AppResult<Vec<PostReply>> {
     let mut out = Vec::with_capacity(rows.len());
     for r in rows {
@@ -152,6 +167,7 @@ pub(crate) fn replies_from_rows(
             created_at: r.try_get("created_at")?,
             by_post_author: author_id == post_author_id,
             can_delete,
+            mentions: mentions.get(&id).cloned().unwrap_or_default(),
             post_id,
             id,
         });
@@ -202,7 +218,8 @@ pub async fn list_post_replies(
         .fetch_all(&state.db)
         .await?;
     let admin = is_admin(&state, viewer.id()).await?;
-    let items = replies_from_rows(&rows, viewer.id(), admin)?;
+    let mentioned = mentions::for_replies(&state.db, &reply_ids(&rows)?).await?;
+    let items = replies_from_rows(&rows, viewer.id(), admin, &mentioned)?;
     Ok(Json(Page {
         items,
         total,
@@ -286,6 +303,8 @@ pub async fn create_post_reply(
             }
         });
     }
+    // F046: the mentions, resolved once, in the reply's transaction.
+    let mentioned = mentions::store(&mut tx, MentionItem::Reply(&id), &body).await?;
     tx.commit().await?;
 
     // Best effort, after the commit: the post's author and the replyTo user, each once, never
@@ -318,16 +337,37 @@ pub async fn create_post_reply(
         )
         .await;
     }
+    // F046: after the `postReply` notifications. The post's author and the `replyTo` user
+    // already get `postReply` for this reply (even when their settings drop it), so never a
+    // `mention` too.
+    let mut skip: Vec<&str> = vec![meta.author_id.as_str()];
+    if let Some(t) = reply_to_user.as_deref() {
+        skip.push(t);
+    }
+    mentions::notify(
+        &state,
+        &user.id,
+        NotifyItem::reply(&post_id, &id),
+        mentioned,
+        &skip,
+    )
+    .await;
 
     let row = sqlx::query(&reply_by_id_sql())
         .bind(&id)
         .fetch_optional(&state.db)
         .await?
         .ok_or_else(|| AppError::not_found(REPLY))?;
+    let mentioned = mentions::for_replies(&state.db, std::slice::from_ref(&id)).await?;
     // The caller wrote it, so `canDelete` is true without the admin lookup.
-    let reply = replies_from_rows(std::slice::from_ref(&row), Some(&user.id), false)?
-        .pop()
-        .ok_or_else(|| AppError::not_found(REPLY))?;
+    let reply = replies_from_rows(
+        std::slice::from_ref(&row),
+        Some(&user.id),
+        false,
+        &mentioned,
+    )?
+    .pop()
+    .ok_or_else(|| AppError::not_found(REPLY))?;
     Ok((StatusCode::CREATED, Json(reply)))
 }
 

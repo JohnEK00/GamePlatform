@@ -1,6 +1,8 @@
+import { Fragment, useMemo } from "react";
 import { Link } from "react-router-dom";
 import { commentPermalink } from "../api/comments";
-import type { Comment } from "../api/types";
+import type { Comment, UserRef } from "../api/types";
+import { linkifyMentions, mentionPath } from "../mentions";
 import { formatDate, timeAgo } from "../util";
 import { BlockedItem, useBlockedCollapse } from "./Block";
 import { Avatar } from "./common";
@@ -43,6 +45,28 @@ export type CommentItemProps = {
 
 export function displayName(u: { displayName?: string; username: string }): string {
   return u.displayName || u.username;
+}
+
+/**
+ * F046 section 0.4: a comment body as plain text with server-resolved @mentions as in-app profile links. Comments never link
+ * URLs. Without mentions (older servers) it is the plain body.
+ */
+export function CommentBody({ body, mentions }: { body: string; mentions?: readonly UserRef[] | null }) {
+  const segments = useMemo(() => linkifyMentions(body, mentions ?? []), [body, mentions]);
+  if (!segments.some((s) => s.type === "mention")) return <p className="pf-comment__body">{body}</p>;
+  return (
+    <p className="pf-comment__body">
+      {segments.map((s, i) =>
+        s.type === "mention" ? (
+          <Link key={i} to={mentionPath(s.username)} className="pf-mention">
+            {s.text}
+          </Link>
+        ) : (
+          <Fragment key={i}>{s.text}</Fragment>
+        ),
+      )}
+    </p>
+  );
 }
 
 /**
@@ -115,7 +139,7 @@ function CommentItemView({
             </span>
           )}
         </div>
-        <p className="pf-comment__body">{c.body}</p>
+        <CommentBody body={c.body} mentions={c.mentions} />
         <div className="pf-comment__actions">
           {viewerId && !legacy && onReply && !repliesLocked && (
             <button

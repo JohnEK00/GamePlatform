@@ -14,6 +14,7 @@ use crate::auth::{AuthUser, MaybeAuthUser};
 use crate::blocks;
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath, ApiQuery};
+use crate::mentions::{self, MentionItem, NotifyItem};
 use crate::models::{
     Comment, CommentContext, CommentListPage, CommentMode, CommentSettings, CommentSettingsView,
     CommentThread, GameRow, HeartResponse, Page, SLOW_MODE_SECS, ThreadState, now_rfc3339,
@@ -152,6 +153,8 @@ fn comment_from_row(row: &SqliteRow) -> Result<Comment, sqlx::Error> {
         locked: row.try_get("locked")?,
         can_moderate: row.try_get("can_moderate")?,
         thread_muted: row.try_get("thread_muted")?,
+        // F046: filled by `attach_mentions`, once per response.
+        mentions: Vec::new(),
     })
 }
 
@@ -159,7 +162,29 @@ fn comments_from_rows(rows: &[SqliteRow]) -> Result<Vec<Comment>, sqlx::Error> {
     rows.iter().map(comment_from_row).collect()
 }
 
-async fn load_comment(state: &AppState, viewer: &Viewer, id: &str) -> AppResult<Option<Comment>> {
+/// F046: fill `mentions` on every comment of a response with one statement
+/// ([`mentions::for_comments`]; none when `comments` is empty).
+async fn attach_mentions(state: &AppState, comments: Vec<&mut Comment>) -> AppResult<()> {
+    let ids: Vec<String> = comments.iter().map(|c| c.id.clone()).collect();
+    let found = mentions::for_comments(&state.db, &ids).await?;
+    if found.is_empty() {
+        return Ok(());
+    }
+    for c in comments {
+        if let Some(m) = found.get(&c.id) {
+            c.mentions = m.clone();
+        }
+    }
+    Ok(())
+}
+
+/// One comment without its F046 `mentions` (the caller attaches them with the rest of its
+/// response).
+async fn load_comment_bare(
+    state: &AppState,
+    viewer: &Viewer,
+    id: &str,
+) -> AppResult<Option<Comment>> {
     let row = sqlx::query(&format!("{} WHERE c.id = ?3", comment_select()))
         .bind(&viewer.id)
         .bind(viewer.admin_flag())
@@ -169,9 +194,32 @@ async fn load_comment(state: &AppState, viewer: &Viewer, id: &str) -> AppResult<
     Ok(row.as_ref().map(comment_from_row).transpose()?)
 }
 
-/// Attach reply previews (≤ 3, oldest first) and reply counts to top-level comments: one
-/// preview query and one grouped count query for the whole set.
+/// One comment with its F046 `mentions`.
+async fn load_comment(state: &AppState, viewer: &Viewer, id: &str) -> AppResult<Option<Comment>> {
+    let mut comment = load_comment_bare(state, viewer, id).await?;
+    attach_mentions(state, comment.iter_mut().collect()).await?;
+    Ok(comment)
+}
+
+/// [`threads_bare`] with every root's and preview's F046 `mentions` (one statement).
 async fn into_threads(
+    state: &AppState,
+    viewer: &Viewer,
+    roots: Vec<Comment>,
+) -> AppResult<Vec<CommentThread>> {
+    let mut threads = threads_bare(state, viewer, roots).await?;
+    let mut all: Vec<&mut Comment> = Vec::new();
+    for t in threads.iter_mut() {
+        all.push(&mut t.comment);
+        all.extend(t.replies.iter_mut());
+    }
+    attach_mentions(state, all).await?;
+    Ok(threads)
+}
+
+/// Attach reply previews (≤ 3, oldest first) and reply counts to top-level comments: one
+/// preview query and one grouped count query for the whole set. Without F046 `mentions`.
+async fn threads_bare(
     state: &AppState,
     viewer: &Viewer,
     roots: Vec<Comment>,
@@ -599,6 +647,8 @@ pub async fn create_comment(
             }
         }
     }
+    // F046: the mentions, resolved once, in the comment's transaction.
+    let mentioned = mentions::store(&mut tx, MentionItem::Comment(&id), text).await?;
     tx.commit().await?;
     notify_new_comment(
         &state,
@@ -608,6 +658,30 @@ pub async fn create_comment(
         &id,
         root.as_deref(),
         reply_to.as_deref(),
+    )
+    .await;
+    // F046: after the comment's own notifications. Whoever gets `comment` (top-level: the
+    // owner) or `reply` (a reply: the root's author and the `replyTo` user) for this comment
+    // never gets a `mention` too, even when their settings or mutes drop that notification.
+    // Nothing is written for a comment on an unpublished game (spec § 0.6 step 3).
+    let skip: Vec<&str> = match &root {
+        None => vec![game.owner_id.as_str()],
+        Some(_) => [root_author.as_deref(), reply_to.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect(),
+    };
+    mentions::notify(
+        &state,
+        &user.id,
+        NotifyItem::comment(
+            &game_id,
+            root.as_deref().unwrap_or(&id),
+            &id,
+            game.published,
+        ),
+        mentioned,
+        &skip,
     )
     .await;
     let viewer = Viewer {
@@ -702,20 +776,24 @@ pub async fn get_comment(
     ApiPath(id): ApiPath<String>,
 ) -> AppResult<Json<CommentContext>> {
     let viewer = Viewer::load(&state, viewer.id()).await?;
-    let comment = load_comment(&state, &viewer, &id)
+    let mut comment = load_comment_bare(&state, &viewer, &id)
         .await?
         .ok_or_else(|| AppError::not_found("Comment"))?;
     ensure_visible(&state, &comment.game_id, viewer.id.as_deref()).await?;
     let root = match &comment.parent_id {
         None => comment.clone(),
-        Some(pid) => load_comment(&state, &viewer, pid)
+        Some(pid) => load_comment_bare(&state, &viewer, pid)
             .await?
             .ok_or_else(|| AppError::not_found("Comment"))?,
     };
-    let thread = into_threads(&state, &viewer, vec![root])
+    let mut thread = threads_bare(&state, &viewer, vec![root])
         .await?
         .pop()
         .ok_or_else(|| AppError::not_found("Comment"))?;
+    // F046: one batch for the comment, the root and the previews.
+    let mut all: Vec<&mut Comment> = vec![&mut comment, &mut thread.comment];
+    all.extend(thread.replies.iter_mut());
+    attach_mentions(&state, all).await?;
     Ok(Json(CommentContext { comment, thread }))
 }
 
@@ -750,8 +828,10 @@ pub async fn list_replies(
     .bind(page_offset(page, per_page))
     .fetch_all(&state.db)
     .await?;
+    let mut items = comments_from_rows(&rows)?;
+    attach_mentions(&state, items.iter_mut().collect()).await?;
     Ok(Json(Page {
-        items: comments_from_rows(&rows)?,
+        items,
         total,
         page,
         per_page,

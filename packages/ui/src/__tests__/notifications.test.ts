@@ -135,7 +135,8 @@ describe("notificationText (spec § 2.5 table)", () => {
   });
 
   it("unknown kind is ignored", () => {
-    const odd = { ...notif({ id: "1" }), kind: "mention" } as unknown as Notification;
+    // F046 made "mention" a known kind; any other unknown kind is still dropped.
+    const odd = { ...notif({ id: "1" }), kind: "mystery" } as unknown as Notification;
     expect(isKnownNotification(odd)).toBe(false);
     expect(notificationText(odd)).toBe("");
     expect(notificationParts(odd)).toEqual([]);

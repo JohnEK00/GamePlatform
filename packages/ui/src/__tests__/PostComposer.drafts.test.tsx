@@ -110,8 +110,8 @@ describe("PostComposer drafts: restoring", () => {
     const discard = within(line).getByRole("button", { name: "Discard draft" });
     expect(discard.className).toBe("pf-linkbtn");
     expect(document.activeElement).not.toBe(input);
-    // Order: textarea, then the draft line.
-    expect(input.nextElementSibling).toBe(line);
+    // Order: textarea, then the draft line. F046: the textarea sits in `.pf-mention-field` with its suggestion list.
+    expect(input.closest(".pf-mention-field")!.nextElementSibling).toBe(line);
     expect(stored().savedAt).toBe("2026-12-01T00:00:00.000Z");
   });
 

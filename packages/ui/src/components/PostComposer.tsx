@@ -48,6 +48,7 @@ import { errorMessage, scrollBehavior } from "../util";
 import { AltTextDialog } from "./AltTextDialog";
 import { AttachDialog, type Attached } from "./AttachDialog";
 import { Alert, Spinner } from "./common";
+import { describedBy, useMentionAutocomplete } from "./MentionAutocomplete";
 import { PostAttachmentCard } from "./PostAttachmentCard";
 
 /** Re-exported for compatibility (the text lives in `posts.ts` since F038). */
@@ -705,7 +706,18 @@ export function PostComposer({ onPosted, initialAttach = null, textareaRef }: Po
     void submit();
   };
 
+  const changeText = (value: string) => {
+    setText(value);
+    latest.current = { ...latest.current, text: value };
+    scheduleSave();
+    if (error) setError(null);
+  };
+
+  // F046 section 0.10: username suggestions after `@`.
+  const mention = useMentionAutocomplete({ textareaRef: inputRef, value: text, onChange: changeText });
+
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mention.handleKeyDown(e)) return;
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       void submit();
@@ -788,26 +800,26 @@ export function PostComposer({ onPosted, initialAttach = null, textareaRef }: Po
       <label className="pf-sr-only" htmlFor={`${uid}-text`}>
         Post text
       </label>
-      <textarea
-        id={`${uid}-text`}
-        ref={(el) => {
-          inputRef.current = el;
-          assignRef(textareaRef, el);
-        }}
-        className="pf-input pf-post-composer__input"
-        rows={3}
-        value={text}
-        placeholder={`Share an update with your followers${ELLIPSIS}`}
-        aria-describedby={showHint ? `${countId} ${hintId}` : countId}
-        onChange={(e) => {
-          setText(e.target.value);
-          latest.current = { ...latest.current, text: e.target.value };
-          scheduleSave();
-          if (error) setError(null);
-        }}
-        onKeyDown={onKeyDown}
-        onPaste={onPaste}
-      />
+      <div className="pf-mention-field">
+        <textarea
+          id={`${uid}-text`}
+          ref={(el) => {
+            inputRef.current = el;
+            assignRef(textareaRef, el);
+          }}
+          className="pf-input pf-post-composer__input"
+          rows={3}
+          value={text}
+          placeholder={`Share an update with your followers${ELLIPSIS}`}
+          {...mention.textareaProps}
+          aria-describedby={describedBy(countId, showHint && hintId, mention.hintId)}
+          onChange={(e) => changeText(e.target.value)}
+          onKeyDown={onKeyDown}
+          onPaste={onPaste}
+        />
+        {mention.list}
+      </div>
+      {mention.hint}
       {draftShown && (
         <p className="pf-post-composer__draft pf-muted pf-small">
           Draft restored.{" "}

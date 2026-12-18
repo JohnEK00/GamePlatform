@@ -1,6 +1,6 @@
 # F046: @mentions in posts, replies and comments
 
-Status: **specced**. Size: **M**. Areas: backend, frontend, desktop (verification only). Engine: none.
+Status: **shipped**. Size: **M**. Areas: backend, frontend, desktop (verification only). Engine: none.
 
 `@username` in a post, a post reply (F031) or a game comment or comment reply (F006) links to that user's profile, and the user gets a `mention` notification. The composer suggests usernames after `@`. Blocks (F042a), notification settings and F018 mutes apply from day one.
 
@@ -562,3 +562,28 @@ As listed in § 4 desktop-dev.
 7. Keyboard only: `@s`, then ArrowDown, then Enter inserts, and Escape in a reply form closes only the list. With a screen reader, the count is announced.
 8. At 375 px the list is full width with at most 5 rows. Tapping inserts without closing the on-screen keyboard.
 9. On desktop, steps 1, 2 and 7 against a LAN server, and the OS notification shows no post text.
+
+## Implementation notes (as shipped)
+- **Backend:**
+  - **Comment mentions** are attached after the rows are built, by `attach_mentions`. It is still one batched statement per response.
+  - **Thread mute:** `MUTE_THREAD_MARK_READ_SQL` is public, so the plan test can check it. Muting a thread also marks its unread mention notifications as read, including mentions in its top-level comment.
+  - **Suggestions:** they return 401 before any rate-limit token is spent, and they match usernames only, never display names.
+  - **Letters after a name:** a name followed by a letter outside `[A-Za-z0-9_]` still counts, so `@miaé` mentions `mia`. The grammar only rejects a following `@`. The server and client parsers share this rule.
+  - **Cost** (release; 600,000 mention rows; viewer following 5,000):
+
+    | Request | Time |
+    |---|---|
+    | Suggestions | about 2 ms |
+    | Notifications page | 2 ms |
+    | Post with 5 mentions | 3.8 ms |
+    | Profile posts | 0.9 ms |
+    | Thread of 200 replies | 9.8 ms (1.8 ms without mentions) |
+    | Comments page | 36.5 ms (16.9 ms without) |
+    | Feed of 50 | 83 ms |
+
+    The comments page and the feed are the costliest; review 17 will look at them.
+- **Frontend:**
+  - **The suggestion list** opens only while the textarea has focus. A plain Enter inserts the name; Ctrl/Cmd+Enter still submits and Shift+Enter still adds a newline.
+  - **Session-wide off switch:** if `/api/mention-suggestions` returns 404, suggestions stay off for that API client for the rest of the session.
+  - **Mute action:** only `mentionIn: "comment"` with a `threadId` gets a thread mute.
+  - **Markup:** the textarea and the list sit in `div.pf-mention-field`, and the cap hint is `p.pf-mention-hint` after that wrapper.

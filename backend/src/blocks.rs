@@ -111,6 +111,18 @@ pub fn not_blocked_by(viewer_param: &str, user_col: &str) -> String {
     )
 }
 
+/// F046 the read filter "no block either way" between the viewer and a user: the viewer didn't
+/// block the user (`bl`) and the user didn't block the viewer (`bk`), both by `user_blocks`'
+/// primary key. `viewer_param` and `user_col` are fixed strings from Rust, never input.
+pub fn not_blocked_either(viewer_param: &str, user_col: &str) -> String {
+    format!(
+        "NOT EXISTS (SELECT 1 FROM user_blocks bl INDEXED BY sqlite_autoindex_user_blocks_1 \
+         WHERE bl.blocker_id = {viewer_param} AND bl.blocked_id = {user_col}) \
+         AND NOT EXISTS (SELECT 1 FROM user_blocks bk INDEXED BY sqlite_autoindex_user_blocks_1 \
+         WHERE bk.blocker_id = {user_col} AND bk.blocked_id = {viewer_param})"
+    )
+}
+
 /// True when either user has blocked the other ([`BLOCKED_EITHER_SQL`]).
 pub async fn blocked_either(conn: &mut SqliteConnection, a: &str, b: &str) -> sqlx::Result<bool> {
     sqlx::query_scalar(BLOCKED_EITHER_SQL)
@@ -266,6 +278,17 @@ mod tests {
             not_blocked_by("?6", "u.id"),
             "NOT EXISTS (SELECT 1 FROM user_blocks bl INDEXED BY sqlite_autoindex_user_blocks_1 \
              WHERE bl.blocker_id = ?6 AND bl.blocked_id = u.id)"
+        );
+    }
+
+    #[test]
+    fn not_blocked_either_text() {
+        assert_eq!(
+            not_blocked_either("?1", "u.id"),
+            "NOT EXISTS (SELECT 1 FROM user_blocks bl INDEXED BY sqlite_autoindex_user_blocks_1 \
+             WHERE bl.blocker_id = ?1 AND bl.blocked_id = u.id) \
+             AND NOT EXISTS (SELECT 1 FROM user_blocks bk INDEXED BY sqlite_autoindex_user_blocks_1 \
+             WHERE bk.blocker_id = u.id AND bk.blocked_id = ?1)"
         );
     }
 

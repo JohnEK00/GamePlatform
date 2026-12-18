@@ -95,6 +95,11 @@ export function NotificationItem({ item, onActivate, variant = "panel", showMute
                 ♥
               </span>
             )}
+            {item.kind === "mention" && (
+              <span className="pf-notif__kind pf-notif__kind--mention" aria-hidden="true">
+                @
+              </span>
+            )}
             <time dateTime={item.updatedAt}>{timeAgo(item.updatedAt)}</time>
           </span>
         </span>

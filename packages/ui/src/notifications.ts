@@ -2,7 +2,7 @@
 import type { Notification, NotificationKind, UserRef } from "./api/types";
 
 /** Kinds this client knows how to render. Others are ignored (API § F007). */
-export const NOTIFICATION_KINDS: readonly NotificationKind[] = ["comment", "reply", "heart", "follow", "gamePublished", "pinned", "addedToCollection", "screenshotPosted", "postReply", "postHeart"];
+export const NOTIFICATION_KINDS: readonly NotificationKind[] = ["comment", "reply", "heart", "follow", "gamePublished", "pinned", "addedToCollection", "screenshotPosted", "postReply", "postHeart", "mention"];
 
 export function isKnownNotification(n: unknown): n is Notification {
   if (!n || typeof n !== "object") return false;
@@ -83,6 +83,18 @@ export function notificationParts(n: Notification): NotificationPart[] {
     }
     case "postHeart":
       return [...who, t(" hearted your post")];
+    case "mention":
+      // F046 section 0.5: one actor; never any body text. A missing or unknown `mentionIn` gets the short form.
+      switch (n.mentionIn) {
+        case "post":
+          return [name(a), t(" mentioned you in a post")];
+        case "postReply":
+          return [name(a), t(" mentioned you in a reply")];
+        case "comment":
+          return [name(a), t(" mentioned you in a comment on "), title];
+        default:
+          return [name(a), t(" mentioned you")];
+      }
     default:
       return [];
   }
@@ -123,6 +135,10 @@ export function muteActionFor(n: Notification): MuteAction | null {
     case "postHeart":
       // F031 § 0.9: no game and no thread, so nothing to mute (post mutes are F040).
       return null;
+    case "mention":
+      // F046 section 0.5: comment mentions mute their thread; post and reply mentions have nothing to mute (F040).
+      if (n.mentionIn !== "comment" || !threadId) return null;
+      return { target: "thread", id: threadId, label: `Mute thread on ${title}` };
     default:
       return null;
   }
@@ -138,6 +154,7 @@ export function notificationText(n: Notification): string {
 /**
  * F021 § 2.3: the body of an OS notification. Equals `notificationText` except for `addedToCollection`, whose
  * collection title (free text written by another user) never goes to the OS: "{actor} added {game} to a collection".
+ * F046: `mention` is the summary only (the parts never include `excerpt` or any body text).
  */
 export function osNotificationText(n: Notification): string {
   if (!isKnownNotification(n)) return "";

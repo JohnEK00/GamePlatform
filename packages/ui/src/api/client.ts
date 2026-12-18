@@ -56,6 +56,7 @@ import type {
   BlockResponse,
   BlockedIds,
   BlockedUser,
+  MentionSuggestions,
   ThreadState,
   PlayResponse,
   PreviewTokenResponse,
@@ -906,6 +907,16 @@ export class ApiClient {
   /** Private: every user id the caller has blocked (newest first, at most 1000). 404 on servers without F042. */
   listBlockedIds(signal?: AbortSignal): Promise<BlockedIds> {
     return this.request("/api/users/me/blocks/ids", { signal });
+  }
+
+  // ---------- F046: @mentions ----------
+  /**
+   * Signed in: up to 8 users whose username starts with `q` (1-24 of `[A-Za-z0-9_]`, one optional leading `@`). An
+   * exact match first, then followed users, then others. 400 invalid `q`, 429 `Limit::MentionSuggest`, 404 on servers
+   * without F046.
+   */
+  mentionSuggestions(q: string, signal?: AbortSignal): Promise<MentionSuggestions> {
+    return this.request(`/api/mention-suggestions?q=${encodeURIComponent(q)}`, { signal });
   }
 
   // ---------- F043: Play history; F044: posts about a game or collection ----------

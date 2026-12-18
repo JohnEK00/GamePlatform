@@ -29,6 +29,7 @@ use crate::auth::{AuthUser, MaybeAuthUser};
 use crate::blocks;
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath, ApiQuery};
+use crate::mentions::{self, MentionItem, NotifyItem};
 use crate::models::{
     CollectionSummary, GAME_SELECT, GameSummary, Page, UserRef, game_row_from_row, now_rfc3339,
     user_ref_from_row,
@@ -164,6 +165,8 @@ pub struct Post {
     pub pinned: bool,
     /// F038: 0–4 images in position order
     pub images: Vec<PostImage>,
+    /// F046: the users resolved when the post was written, in first-appearance order (0–5).
+    pub mentions: Vec<UserRef>,
 }
 
 /// `PostHeartResponse` (API § F031).
@@ -419,6 +422,8 @@ pub(crate) async fn posts_for(
         push_unique(&mut distinct, Some(id.clone()));
     }
     let images = images_for(state, &distinct).await?;
+    // F046: every post's mentions, the same for every viewer (one statement).
+    let mentions = mentions::for_posts(&state.db, &distinct).await?;
 
     let mut out = Vec::with_capacity(rows.len());
     for r in rows {
@@ -463,6 +468,7 @@ pub(crate) async fn posts_for(
             locked: r.try_get::<Option<String>, _>("locked_at")?.is_some(),
             pinned: r.try_get::<Option<String>, _>("pinned_at")?.is_some(),
             images: images.get(&id).cloned().unwrap_or_default(),
+            mentions: mentions.get(&id).cloned().unwrap_or_default(),
             id,
         });
     }
@@ -607,8 +613,12 @@ pub async fn create_post(
             )));
         }
     }
+    // F046: the mentions, resolved once, in the post's transaction (a failure rolls it back).
+    let mentioned = mentions::store(&mut tx, MentionItem::Post(&id), &body).await?;
     activity::record_post_created(&mut tx, &user.id, &id, &now).await;
     tx.commit().await?;
+    // F046: best effort, after the commit (posts have no other notifications).
+    mentions::notify(&state, &user.id, NotifyItem::post(&id), mentioned, &[]).await;
 
     let post = load_post(&state, &id, Some(&user.id)).await?;
     Ok((StatusCode::CREATED, Json(post)))

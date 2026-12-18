@@ -8393,3 +8393,130 @@ a.pf-tag-tile:focus-visible {
     align-self: center;
   }
 }
+
+/* ---------- F046: @mentions ---------- */
+.pf-mention,
+.pf-post__body .pf-mention,
+.pf-comment__body .pf-mention {
+  color: var(--pf-accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+.pf-mention:hover,
+.pf-mention:focus-visible,
+.pf-post__body .pf-mention:hover,
+.pf-post__body .pf-mention:focus-visible {
+  color: var(--pf-accent-hover);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+/* The textarea and its suggestion list: the list is docked under the field, as wide as it. */
+.pf-mention-field {
+  position: relative;
+  min-width: 0;
+}
+.pf-mention-field > textarea {
+  display: block;
+  width: 100%;
+}
+.pf-mention-list {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 30;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  display: grid;
+  max-height: calc(8 * 44px + 12px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--pf-surface);
+  border: 1px solid var(--pf-border-strong);
+  border-radius: var(--pf-radius);
+  box-shadow: var(--pf-shadow-lg);
+}
+.pf-mention-list__option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: var(--pf-radius-sm);
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  color: var(--pf-text);
+  font-size: 0.9rem;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.pf-mention-list__option:hover {
+  background: var(--pf-surface-2);
+}
+.pf-mention-list__option[aria-selected="true"] {
+  background: var(--pf-surface-2);
+  outline-color: var(--pf-focus);
+}
+.pf-mention-list__option .pf-avatar {
+  box-shadow: none;
+}
+.pf-mention-list__name {
+  min-width: 0;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pf-mention-list__handle {
+  flex-shrink: 0;
+  color: var(--pf-muted);
+  white-space: nowrap;
+}
+.pf-mention-list__badge {
+  flex-shrink: 1;
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pf-mention-hint {
+  margin: 0;
+  color: var(--pf-muted);
+}
+.pf-notif__kind--mention {
+  color: var(--pf-accent);
+  font-weight: 700;
+}
+/* Section 0.10: at most 5 rows on small screens, then the list scrolls. */
+@media (max-width: 480px) {
+  .pf-mention-list {
+    max-height: calc(5 * 44px + 12px);
+  }
+  .pf-mention-list__option {
+    gap: 8px;
+  }
+  .pf-mention-list__handle {
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+@media (forced-colors: active) {
+  .pf-mention-list {
+    border-color: CanvasText;
+  }
+  .pf-mention-list__option[aria-selected="true"] {
+    outline: 2px solid Highlight;
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+  .pf-mention-list__option[aria-selected="true"] .pf-mention-list__handle {
+    color: HighlightText;
+  }
+}

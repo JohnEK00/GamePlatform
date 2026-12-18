@@ -14,6 +14,7 @@ pub mod error;
 pub mod export;
 pub mod extract;
 pub mod locks;
+pub mod mentions;
 pub mod models;
 pub mod notifications;
 pub mod previews;
