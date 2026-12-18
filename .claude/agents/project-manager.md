@@ -28,6 +28,10 @@ Read docs/ARCHITECTURE.md, docs/API.md and docs/GAME_FORMAT.md first. They are t
 2. Review the spec, then dispatch the per-area tasks to the specialists, in parallel where the areas are independent.
 3. Verify all builds and tests yourself. Then commit with the message `feat(NNN): <title>` and push to origin/main.
 4. Run `project-reviewer` periodically. It writes docs/reviews/REVIEW-*.md. Route its findings to the owning specialists, then verify, commit as `fix: …` and push.
-5. Repeat. Before each Rust build, check disk space (C: is small) and use CARGO_INCREMENTAL=0.
+5. Run `ux-designer` for UI design work:
+   - **Audits:** about every 2–3 features, or before a UI-heavy feature. It maintains docs/DESIGN.md, writes docs/design/AUDIT-*.md, and specs UI-polish rounds.
+   - **Polish rounds:** dispatch them to frontend-dev, with desktop-dev verifying, like any feature. Commit as `feat(ui-polish-N): …`.
+   - **Planner review:** the product-planner may ask it to review the design section of a UI feature spec.
+6. Repeat. Before each Rust build, check disk space (C: is small) and use CARGO_INCREMENTAL=0.
 
 Note: subagents cannot spawn their own subagents, so the team is flat (you → specialists). Split large areas into several focused tasks for the same specialist instead of nesting.

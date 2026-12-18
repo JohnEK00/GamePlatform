@@ -78,5 +78,8 @@ This repo is managed by a team of Claude Code agents in [.claude/agents/](.claud
 | `frontend-dev` | `packages/ui`, `apps/web` |
 | `desktop-dev` | `apps/desktop` |
 | `qa-reviewer` | Read-only review + end-to-end smoke tests |
+| `product-planner` | Owns the roadmap; specs the next feature in `docs/features/` |
+| `project-reviewer` | Periodic whole-project reviews in `docs/reviews/` |
+| `ux-designer` | Design system (`docs/DESIGN.md`), UI audits and UI-polish specs in `docs/design/` |
 
 Run `claude --agent project-manager` and give it a feature request. It splits the request by area, dispatches the specialists in parallel and verifies the result.
