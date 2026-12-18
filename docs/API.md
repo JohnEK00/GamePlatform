@@ -3030,3 +3030,47 @@ type MentionSuggestions = { items: MentionSuggestion[] }   // at most 8
   - On `pagehide` it deletes them with `fetch` keepalive. On its next mount it deletes leftovers older than 90 s that belong to other page loads.
   - While a post is in flight, its images are deleted only if the post fails.
 - **Deleting a post.** `remove_post` (author or admin delete, and the report `delete` action) runs in `BEGIN IMMEDIATE`, so a concurrent write can no longer cause a 500 (L1).
+
+## F049 additions
+Search indexes (F049), the tag collections snapshot (F050), and the feed and comments costs (F052). Spec: `docs/features/F049-search-fts-and-query-costs.md`, whose § 0 settles every ambiguity. All earlier rules apply.
+
+There are **no new endpoints, fields, status codes, error texts or rate-limit buckets**, and no response shape changes. Responses are identical to today's, except for the tag collections staleness described below.
+
+### Search matching (normative; unchanged)
+This writes down the F033 rule. The implementation now uses full-text candidate indexes, and results, orders, `total` values and capped counts must stay identical.
+- **The term:** `q` is trimmed and at most 100 code points (unchanged).
+- **Games** (`GET /api/games?q=`, and the games count of `GET /api/search`). A published game matches when any of these holds:
+  - its `title` contains `q`;
+  - its `description` contains `q`;
+  - one of its tags contains the Unicode lowercase of `q`.
+
+  "Contains" compares ASCII letters case-insensitively and every other character exactly: `É` ≠ `é`, `ß` ≠ `ss`, and K (U+212A) ≠ `K`. `%`, `_` and `\` are literal. Every `sort`, `tag` and `owner` combination keeps its order and tie-breaks.
+- **Collections** (`/api/search/collections` and the collections count of `GET /api/search`): a public collection with at least one published game matches when its `title` or `description` contains `q`, under the same comparison. The F033 tiers and tie-breaks are unchanged.
+- **People and tags:** unchanged. They still match with the same comparison.
+- **Short queries:** 1–2 code points return exactly what they returned before. There is no minimum length, no new 400 and no hint.
+
+### Search gate and rate limits (unchanged)
+- `Limit::Search` (120 per minute per key) is unchanged.
+- `SEARCH_CONCURRENCY` (default 3), the per-key cap of 2, the 250 ms wait and the 503 `unavailable` with `Search is busy; try again in a moment` and `Retry-After: 1` are unchanged.
+- They still apply to `/api/search*`, `GET /api/games` with a non-empty `q`, and `GET /api/tags/{tag}/collections`. That last one has the one exception below.
+
+### `GET /api/tags/{tag}/collections` (F050)
+- **Check order:**
+  1. `page` → `perPage` (400);
+  2. a blank or over-long tag gives an empty page (no token);
+  3. `Limit::Search` (429).
+
+  These are unchanged.
+- **Hot tags:** the 16 tags carried by the most games (all games, published or not; ties by tag ascending). For them, the server keeps a snapshot of the first **480** entries of the list, in list order, and the list's `total`. The snapshot is refreshed every 5 × `CREATORS_TTL_SECS` (default 300 s). With `CREATORS_TTL_SECS = 0` it is rebuilt on every request.
+- **Served from the snapshot**, for a hot tag, when `offset ≥ total` or `min(offset + perPage, total) ≤ 480`:
+  - **No search permit is taken, so these requests never get the search 503.** They still spend a `Limit::Search` token.
+  - `total` and the order are as of the last refresh.
+  - Every returned collection is re-checked at request time: it must exist, be public and hold at least one published game. Collections that fail the check are left out, so a page can hold fewer than `perPage` items while `total` is unchanged.
+  - A collection that newly qualifies, or whose match count changed, shows up in its new place at the next refresh.
+- **Everything else** (other tags, pages past entry 480, or no snapshot available) reads live data under the search gate, exactly as before.
+- **Privacy is unchanged:** private collections, unpublished games and tags used only on unpublished games are never revealed, and the snapshot is never exposed directly.
+
+### Feed and comments (unchanged)
+- `GET /api/feed` returns the same items in the same order for every `kinds`, `cursor` and `limit`.
+- `GET /api/games/{id}/comments` returns the same `total` (top-level comments that aren't pinned) and `totalAll` (all comments and replies).
+- Only the cost changes (ARCHITECTURE § F049).

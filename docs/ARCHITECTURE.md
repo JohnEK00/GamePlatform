@@ -3025,3 +3025,223 @@ Block users, first half (F042a; spec: `docs/features/F042-block-users.md`; contr
   - backend-dev: `migrations/0034_f046.sql` (new), `src/mentions.rs` (new), `src/lib.rs`, `src/ratelimit.rs`, `src/blocks.rs`, `src/notifications.rs`, `src/routes/mentions.rs` (new), `src/routes/mod.rs`, `src/routes/posts.rs`, `src/routes/post_replies.rs`, `src/routes/comments.rs`, `src/routes/notifications.rs`, `tests/f046.rs` (new), whole-object comparisons in existing suites, `backend/README.md`.
   - frontend-dev: `api/types.ts`, `api/client.ts`, `mentions.ts` (new), `posts.ts`, `components/MentionAutocomplete.tsx` (new), `components/PostCard.tsx`, `components/PostThread.tsx`, `components/CommentItem.tsx`, `components/CommentForm.tsx`, `components/PostComposer.tsx`, `notifications.ts`, `components/NotificationItem.tsx`, `components/NotificationSettings.tsx`, `pages/HelpPage.tsx`, `styles.css`, `index.ts`, `packages/ui/README.md` and tests.
   - desktop-dev: `src/__tests__/f046.desktop.test.tsx` (new).
+
+## F049 additions
+Full-text candidate indexes for search (F049), the hot-tag collections snapshot (F050), and the feed and comments page costs (F052). Spec: `docs/features/F049-search-fts-and-query-costs.md`, whose § 0 settles every ambiguity. Contract: API § F049 additions.
+
+There is one migration, `0035_f049.sql`, after which the next free number becomes `0036`. No new crates, no new rate-limit bucket, no response shape changes, no engine, frontend or Tauri changes.
+
+- **Migration `0035_f049.sql`** (verbatim):
+  ```sql
+  -- F049 (+ F050, F052): FTS5 trigram candidate indexes for game and collection search, and the
+  -- feed's (actor, kind, id) index (docs/ARCHITECTURE.md § F049 additions).
+
+  -- 1. Candidate indexes. rowid = the base table's rowid. Regular FTS5 tables (they keep their own
+  --    copy of the text), so rows are updated and deleted by rowid alone. Search always re-checks
+  --    the base row with the original LIKE predicate; these tables only narrow the candidates.
+  CREATE VIRTUAL TABLE games_fts USING fts5(title, description, tags, tokenize = 'trigram case_sensitive 0');
+  CREATE VIRTUAL TABLE collections_fts USING fts5(title, description, tokenize = 'trigram case_sensitive 0');
+
+  -- 2. Backfill. games_fts.tags = the game's tags joined by one space in tag order ('' if none).
+  INSERT INTO games_fts (rowid, title, description, tags)
+  SELECT g.rowid, g.title, g.description,
+         COALESCE((SELECT group_concat(t.tag, ' ' ORDER BY t.tag) FROM game_tags t WHERE t.game_id = g.id), '')
+  FROM games g;
+  INSERT INTO collections_fts (rowid, title, description)
+  SELECT c.rowid, c.title, c.description FROM collections c;
+
+  -- 3. Sync triggers (plays, ratings, updated_at, visibility and counters fire none of them).
+  CREATE TRIGGER games_fts_ai AFTER INSERT ON games BEGIN
+    INSERT INTO games_fts (rowid, title, description, tags)
+    VALUES (new.rowid, new.title, new.description,
+            COALESCE((SELECT group_concat(t.tag, ' ' ORDER BY t.tag) FROM game_tags t WHERE t.game_id = new.id), ''));
+  END;
+  CREATE TRIGGER games_fts_au AFTER UPDATE OF title, description ON games BEGIN
+    UPDATE games_fts SET title = new.title, description = new.description WHERE rowid = new.rowid;
+  END;
+  CREATE TRIGGER games_fts_ad AFTER DELETE ON games BEGIN
+    DELETE FROM games_fts WHERE rowid = old.rowid;
+  END;
+  CREATE TRIGGER game_tags_fts_ai AFTER INSERT ON game_tags BEGIN
+    UPDATE games_fts
+    SET tags = COALESCE((SELECT group_concat(t.tag, ' ' ORDER BY t.tag) FROM game_tags t WHERE t.game_id = new.game_id), '')
+    WHERE rowid = (SELECT g.rowid FROM games g WHERE g.id = new.game_id);
+  END;
+  CREATE TRIGGER game_tags_fts_ad AFTER DELETE ON game_tags BEGIN
+    UPDATE games_fts
+    SET tags = COALESCE((SELECT group_concat(t.tag, ' ' ORDER BY t.tag) FROM game_tags t WHERE t.game_id = old.game_id), '')
+    WHERE rowid = (SELECT g.rowid FROM games g WHERE g.id = old.game_id);
+  END;
+  CREATE TRIGGER game_tags_fts_au AFTER UPDATE OF game_id, tag ON game_tags BEGIN
+    UPDATE games_fts
+    SET tags = COALESCE((SELECT group_concat(t.tag, ' ' ORDER BY t.tag) FROM game_tags t WHERE t.game_id = old.game_id), '')
+    WHERE rowid = (SELECT g.rowid FROM games g WHERE g.id = old.game_id);
+    UPDATE games_fts
+    SET tags = COALESCE((SELECT group_concat(t.tag, ' ' ORDER BY t.tag) FROM game_tags t WHERE t.game_id = new.game_id), '')
+    WHERE rowid = (SELECT g.rowid FROM games g WHERE g.id = new.game_id);
+  END;
+  CREATE TRIGGER collections_fts_ai AFTER INSERT ON collections BEGIN
+    INSERT INTO collections_fts (rowid, title, description) VALUES (new.rowid, new.title, new.description);
+  END;
+  CREATE TRIGGER collections_fts_au AFTER UPDATE OF title, description ON collections BEGIN
+    UPDATE collections_fts SET title = new.title, description = new.description WHERE rowid = new.rowid;
+  END;
+  CREATE TRIGGER collections_fts_ad AFTER DELETE ON collections BEGIN
+    DELETE FROM collections_fts WHERE rowid = old.rowid;
+  END;
+
+  -- 4. F052: the feed's followed-actor branches seek (actor, kind) ranges. The new index also serves
+  --    every actor_id-only lookup of the old one (the user-delete cascade, the coalescing deletes).
+  CREATE INDEX idx_activity_actor_kind_id ON activity_events(actor_id, kind, id DESC);
+  DROP INDEX idx_activity_actor_id;
+  ```
+  - `group_concat(… ORDER BY …)` needs SQLite ≥ 3.44, and the trigram tokenizer needs ≥ 3.34. The bundled 3.46 has both, plus `SQLITE_ENABLE_FTS5`, and the plan test asserts all three.
+  - On a game delete, the `game_tags` cascade fires `game_tags_fts_ad` either before or after `games_fts_ad`. Its `rowid` subquery or its target row is then gone, so it updates nothing. Every order ends consistent.
+- **`src/fts.rs`** (new):
+  - `FTS_MIN_CHARS = 3`.
+  - `eligible(term)`: at least 3 code points and no U+0000.
+  - `phrase(s)`: `"` + `s` with `"` doubled + `"`.
+  - `games_match(q)`:
+    ```text
+    {title description} : <phrase(q)> OR tags : <phrase(q.to_lowercase())>
+    ```
+    The tags branch uses `to_lowercase` because today's tag pattern is `pat.to_lowercase()` (for example `İ` → `i̇`).
+  - `collections_match(q)`: `phrase(q)`.
+  - The constants below.
+  - `check_and_repair`.
+- **Why results are identical** (spec § 0.4): the FTS table yields candidates, and each candidate is checked against today's `LIKE` predicate, unchanged. The trigram tokenizer (`case_sensitive 0`) folds the text and the query with the same per-character function, which lowercases ASCII. So every `LIKE` match (ASCII case-insensitive, every other character exact) is a candidate. Orders and tie-breaks are untouched.
+- **Games** (`routes/games.rs`). `list_filter` returns `ListFilter { fts, where_sql, binds }`.
+  - **When `fts::eligible(q)`:**
+    - The first condition is `games_fts MATCH ?`, bound to `games_match(q)`.
+    - The other conditions follow unchanged and in today's order: owner/published, tag, the `q` `LIKE` triple, and `updated`.
+    - The relevance `ORDER BY` and its four binds are unchanged.
+  - **Otherwise** the output is byte-identical to today's.
+  ```sql
+  -- GAMES_FTS_FROM
+  games_fts f CROSS JOIN games g NOT INDEXED ON g.rowid = f.rowid
+
+  -- GAME_SELECT_FTS = GAME_SELECT with its FROM clause replaced:
+  … FROM games_fts f CROSS JOIN games g NOT INDEXED ON g.rowid = f.rowid
+         CROSS JOIN users u ON u.id = g.owner_id
+
+  -- page:  {GAME_SELECT_FTS} WHERE games_fts MATCH ? AND {today's terms} ORDER BY {order} LIMIT ? OFFSET ?
+  -- total: SELECT COUNT(*) FROM {GAMES_FTS_FROM} WHERE games_fts MATCH ? AND {today's terms}
+  -- GET /api/search games count:
+  --        SELECT COUNT(*) FROM (SELECT 1 FROM {GAMES_FTS_FROM} WHERE games_fts MATCH ? AND {today's terms} LIMIT 1001)
+  ```
+  - `CROSS JOIN` fixes the order. `NOT INDEXED` keeps every `games` index out of the plan; the rowid probe is still allowed. So the plan is always: the FTS scan, then `g` by rowid, then `u` by primary key. The tag `IN` and owner terms become filters on the candidate rows.
+  - **Why a join, not `g.rowid IN (SELECT rowid FROM games_fts …)`:** the join streams, so the capped count stops at 1,001. The `IN` form materialises every candidate first.
+- **Collections** (`routes/search.rs`). `COLLECTIONS_WHERE` is unchanged: `+c.visibility = 'public' AND c.published_games > 0 AND (c.title LIKE ?3 … OR c.description LIKE ?3 …)`.
+  ```sql
+  -- COLLECTIONS_FTS_FROM
+  collections_fts f CROSS JOIN collections c NOT INDEXED ON c.rowid = f.rowid
+
+  -- page (FTS): ?1 exact, ?2 prefix, ?3 contains, ?4 limit, ?5 offset, ?6 collections_match(q)
+  {COLLECTION_SELECT with "FROM collections c JOIN users u" replaced by
+   "FROM collections_fts f CROSS JOIN collections c NOT INDEXED ON c.rowid = f.rowid CROSS JOIN users u"}
+  WHERE collections_fts MATCH ?6 AND {COLLECTIONS_WHERE}
+  ORDER BY {today's tiers}, c.updated_at DESC, c.id DESC LIMIT ?4 OFFSET ?5;
+
+  -- total (FTS): ?1–?3 as above, ?4 match
+  SELECT COUNT(*) FROM {COLLECTIONS_FTS_FROM} WHERE collections_fts MATCH ?4 AND {COLLECTIONS_WHERE};
+
+  -- GET /api/search collections count (FTS): binds as total
+  SELECT COUNT(*) FROM (SELECT 1 FROM {COLLECTIONS_FTS_FROM}
+                        WHERE collections_fts MATCH ?4 AND {COLLECTIONS_WHERE} LIMIT 1001);
+  ```
+  Without eligibility, today's three statements run unchanged.
+- **Not on FTS:** people search, filtered tag search and the tags count, mention suggestions, the tags index and `/api/tags`. The measurements are in spec § 0.6.
+- **Startup check** (`fts::check_and_repair(db) -> FtsRepair { games, collections }`, from `AppState::new` after the migrations and before the snapshot builds):
+  ```sql
+  -- FTS_CHECK_GAMES_SQL: 1 = in sync
+  SELECT (SELECT COUNT(*) FROM games) = (SELECT COUNT(*) FROM games_fts)
+     AND NOT EXISTS (SELECT 1 FROM games g
+                     WHERE NOT EXISTS (SELECT 1 FROM games_fts f
+                                       WHERE f.rowid = g.rowid AND f.title = g.title
+                                         AND f.description = g.description));
+  -- FTS_CHECK_COLLECTIONS_SQL: the same over collections / collections_fts.
+
+  -- FTS_REBUILD_GAMES (one BEGIN IMMEDIATE): DELETE FROM games_fts; then the step-2 backfill INSERT.
+  -- FTS_REBUILD_COLLECTIONS: likewise.
+  ```
+  - An out-of-sync table is rebuilt, with a `warn` naming the table and both counts.
+  - Errors are logged at `error` and never stop the server.
+  - Cost: one rowid probe per base row (about 60 ms at 30,000 games). A rebuild takes about 3.4 s at that scale.
+  - This covers a `VACUUM` (which may renumber rowids of tables without an `INTEGER PRIMARY KEY`), restored backups and manual edits. The app itself never runs `VACUUM`.
+- **Tag collections snapshot (F050)** (`src/tag_collections_snapshot.rs`; `AppState.tag_collections: TagCollectionsCache`; `HOT_TAGS = 16`, `SNAPSHOT_IDS = 480`, `TAG_COLLECTIONS_EVERY = 5`):
+  ```sql
+  -- HOT_TAGS_SQL (?1 = 16): the most used tags, ties by name. A covering scan, once per refresh.
+  SELECT tag FROM game_tags INDEXED BY idx_game_tags_tag_game
+  GROUP BY tag ORDER BY COUNT(*) DESC, tag ASC LIMIT ?1;
+
+  -- tag_collections_snapshot_sql() (?1 tag, ?2 = 480): the F036 page statement with the total
+  SELECT m.collection_id, COUNT(*) OVER () AS total
+  {TAG_COLLECTIONS_FROM}                                -- unchanged F036 text (CROSS JOIN, INDEXED BY)
+  ORDER BY m.matches DESC, c.updated_at DESC, c.id DESC
+  LIMIT ?2;
+
+  -- TAG_SNAPSHOT_ROWS_SQL (?1 = JSON array of the slice): re-checked at request time
+  {COLLECTION_SELECT with "FROM collections c JOIN users u" replaced by
+   "FROM json_each(?1) j CROSS JOIN collections c INDEXED BY sqlite_autoindex_collections_1 ON c.id = j.value
+    CROSS JOIN users u"}
+  WHERE +c.visibility = 'public' AND c.published_games > 0;
+  ```
+  - A hot tag with no rows is stored as `{ ids: [], total: 0 }`.
+  - **Build:** at startup, after `tags`. Then by `creators_snapshot::spawn_refresh` on every 5th tick, counting ticks, so the default is every 300 s. With a TTL of 0, every read rebuilds inline.
+  - **Read:** when the TTL is above 0 it uses `current()` and never builds inline; when the TTL is 0 it uses `read()`. With no snapshot, or on an error, the request takes the live path.
+  - **`window(tag, offset, perPage)`:** for a hot tag, `end = min(offset + perPage, total)`. It covers the request when `offset ≥ total` or `end ≤ ids.len()`, and returns `ids[min(offset, len)..min(end, len)]` with `total`.
+  - **Covered:** load the rows with `TAG_SNAPSHOT_ROWS_SQL`, put them in slice order, then `summaries_for`. There is no search permit. `Limit::Search` was already charged.
+  - **Not covered:** today's live F036 path under `search::gated`.
+  - **Cost:** a refresh runs `HOT_TAGS_SQL` plus 16 statements in sequence, each on one pool connection. The top tag takes about 270 ms at the F036 scale, and the budget is ≤ 3 s per refresh. Serving costs one primary-key batch of at most 48 rows plus `summaries_for`.
+  - **The F036 note about "180–215 ms on pool connections against about 50 ms fresh"** is superseded. The spec's reproduction measured 228–255 ms on every connection type, so the cost is intrinsic (spec § 0.9).
+- **Feed (F052)** (`routes/feed.rs`).
+  - **`FEED_GAME_KINDS`** = `gamePublished`, `gameUpdated`, `personalBest`, `achievementUnlocked`, `screenshotPosted`. A unit test asserts `KINDS` = `FEED_GAME_KINDS` ∪ {`collectionUpdated`, `postCreated`}.
+  - **The new bind `?5`:** the requested kinds that are in `FEED_GAME_KINDS`, as a JSON list in `KINDS` order (`[]` when none).
+  - **Branch (a)** becomes:
+    ```sql
+    SELECT e.id FROM follows f
+    CROSS JOIN activity_events e INDEXED BY idx_activity_actor_kind_id
+    CROSS JOIN games g
+    WHERE f.follower_id = ?1 AND e.actor_id = f.followee_id
+      AND e.id < COALESCE(?2, 9223372036854775807)
+      AND e.actor_id <> ?1
+      AND e.kind IN (SELECT value FROM json_each(?5))          -- was json_each(?4)
+      AND g.id = e.game_id AND g.published = 1
+      AND (e.kind <> 'achievementUnlocked' OR EXISTS (…unchanged…))
+      AND (e.kind <> 'screenshotPosted' OR EXISTS (…unchanged…))
+    ORDER BY e.id DESC LIMIT ?3
+    ```
+  - **Branches (c) and (d):** only `INDEXED BY idx_activity_actor_id` → `INDEXED BY idx_activity_actor_kind_id`. Their `e.kind = '…'` and `json_each(?4)` terms are unchanged.
+  - **Branch (b)** and the outer query are unchanged.
+  - **Results are identical**, because branch (a) joins `games` on `e.game_id`, which is NULL for the two excluded kinds.
+  - **Cost:** each followed actor costs one seek per requested kind, and only events of those kinds are read. *Scratch* at 5,000 follows: 104 → 41 ms.
+- **Comments (F052)** (`routes/comments.rs` `list_comments`). `COMMENT_COUNTS_SQL` (`?1` game id) replaces the `SUM`/`COUNT` statement, and gives the same `(total, totalAll)`:
+  ```sql
+  SELECT
+    (SELECT COUNT(*) FROM comments INDEXED BY idx_comments_game_top
+      WHERE game_id = ?1 AND parent_id IS NULL)
+    - (SELECT COUNT(*) FROM comments INDEXED BY idx_comments_game_pinned
+        WHERE game_id = ?1 AND pinned_at IS NOT NULL AND parent_id IS NULL),
+    (SELECT COUNT(*) FROM comments INDEXED BY idx_comments_game_created WHERE game_id = ?1);
+  ```
+  The old statement read every comment row of the game from the table: 12.7 ms at 6,000 comments, against 0.29 ms now. The F046 mention batch isn't a cost; the "with mentions" gap came from measurement order (spec § 0.11).
+- **Plan test** `tests/f049.rs` `f049_query_plans_with_statistics`. It follows `f046`: `analyze_full`, then connections opened before and after `ANALYZE`, with real binds. Expected plans:
+  - **Games FTS page** (`relevance`, `new`, with `tag`, with `owner`), count and capped count: `SCAN f VIRTUAL TABLE INDEX 0:M…`, then `SEARCH g USING INTEGER PRIMARY KEY (rowid=?)`, then (page) `u` by `sqlite_autoindex_users_1`. There is no `SCAN g` and no `idx_games_*` on `g`.
+  - **Collections FTS statements:** `SCAN f VIRTUAL TABLE INDEX 0:M…`, then `SEARCH c USING INTEGER PRIMARY KEY (rowid=?)`.
+  - **`LIKE` fallbacks:** the same plan text as the pre-F049 statements.
+  - **Feed:** (a), (c) and (d) use `idx_activity_actor_kind_id (actor_id=? AND kind=? AND id<?)`, (b) uses `idx_activity_game_kind`, and no plan names `idx_activity_actor_id`.
+  - **`COMMENT_COUNTS_SQL`:** the three named indexes, with `idx_comments_game_created` covering and no `SCAN comments`.
+  - **`HOT_TAGS_SQL`:** a covering scan of `idx_game_tags_tag_game` with no `GROUP BY` temp B-tree.
+  - **The snapshot statement:** the F036 page plan.
+  - **`TAG_SNAPSHOT_ROWS_SQL`:** `c` and `u` by primary key.
+  - **Also asserted:** `sqlite_version()` ≥ 3.44 and `ENABLE_FTS5`.
+- **Cost test** `f049_cost` (`#[ignore]`):
+  - **Scale:** the F036 scale plus the F046 additions, with word-list titles and descriptions.
+  - **Method:** release build; the first run reported separately; the median and mean of 20 runs; ABAB order for comparisons. `F049_BASELINE=1` prints without asserting.
+  - **Assertions:** the budgets in spec § 0.13. The before and after tables go into the spec's implementation notes.
+- **Existing plan tests:** `review2`, `f021`, `f030` and `f042` name `idx_activity_actor_kind_id`.
+  - `f036` `tag_collections_saturated_gate` expects 200 for a hot tag's covered page while the gate is full, and still expects 503 for a non-hot tag and for a hot tag's page past entry 480.
+  - Every other existing plan test passes unchanged.
+- **Ownership:**
+  - backend-dev: `migrations/0035_f049.sql` (new), `src/fts.rs` (new), `src/tag_collections_snapshot.rs` (new), `src/lib.rs`, `src/creators_snapshot.rs`, `src/routes/games.rs`, `src/routes/search.rs`, `src/routes/tags.rs`, `src/routes/feed.rs`, `src/routes/comments.rs`, `tests/f049.rs` (new), `tests/review2.rs`, `tests/f021.rs`, `tests/f030.rs`, `tests/f042.rs`, `tests/f036.rs`, `backend/README.md`.
+  - frontend-dev, desktop-dev and engine-dev: none.

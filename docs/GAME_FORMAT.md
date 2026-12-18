@@ -1094,3 +1094,6 @@ None. Blocking users is platform-only: there are no engine, message, game.json, 
 
 ## F046 additions
 None. @mentions are platform-only: there are no engine, message, game.json, bundle or player page changes. Games can't read or write mentions. Game titles, descriptions, release notes and screenshot captions are never parsed for mentions, so `@name` in them stays plain text.
+
+## F049 additions
+None. The search indexes, the tag collections snapshot and the feed and comments changes are server-side only. There are no engine, message, game.json, bundle or player page changes. A game's `title`, `description` and tags are searched exactly as before, and how they are stored and served doesn't change.

@@ -5,7 +5,31 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 
 **Direction (2026-11-17, set by the user):** new work should improve the **platform itself**: more pages, UI improvements, public profile pages, and letting people post. Platform items (profiles, posts, home and discovery, navigation and search, new pages) come first. Engine-only and notification-plumbing items (F025, F026) move to the bottom. Creation tools (F011, F014) and the desktop library (F010) sit in between.
 
-**Cycle plan (2026-12-15):** F042a (block users) shipped. This round ships **F046** (@mentions) as one M round ([spec](features/F046-mentions.md)).
+**Cycle plan (2026-12-18):** F046 (@mentions) shipped. This round is the quality round: **F049** (FTS5 search indexes), **F050** (tag collections snapshot) and a new **F052** (feed and comments costs). The three S items make one M round, backend only ([spec](features/F049-search-fts-and-query-costs.md)).
+- **Why now:**
+  - **Search:** the no-match search (about 191 ms), the games count (up to about 330 ms) and the top-tag collections list (about 265 ms) are the platform's costliest reads. They are why the search gate turns players away with `Search is busy`.
+  - **Feed and comments:** the F046 cost run flagged the 50-item feed (83 ms) and the comments page (36.5 ms) as the costliest social pages.
+  - All three share one harness, so plan and cost tests are written once.
+- **Why it stays backend only:** results and orders are identical, so the frontend and desktop aren't dispatched.
+- **Decisions:**
+  - **FTS as a candidate filter:**
+    - `games_fts(title, description, tags)` and `collections_fts(title, description)` (trigram, `case_sensitive 0`), keyed by the base rowid and kept in sync by eleven triggers. A startup check repairs them after a `VACUUM` or restore.
+    - Every candidate is re-checked with today's `LIKE` predicate, so result sets, orders and counts are identical.
+    - The tags branch matches the lowercased `q`, because today's tag pattern is lowercased (`İSTANBUL`).
+  - **Short queries** (1–2 code points, or a NUL) keep today's `LIKE` statements. There is no hint and no new 400.
+  - **Not on FTS:** people search (0.3–6.6 ms) and filtered tag search (broad queries got slower with FTS).
+  - **The gate and `Limit::Search` are unchanged.** Short queries, tag search and broad relevance pages still cost 40–110 ms.
+  - **F050 is a snapshot.** The pool-only slowdown wasn't reproducible: every connection type took 228–255 ms in the scratch run, so the cost is intrinsic.
+    - The 16 hottest tags keep their first 480 collection ids and `total`, refreshed every 5 creators ticks (300 s).
+    - Rows are re-checked at request time, and no search permit is taken.
+  - **F052 feed:** `idx_activity_actor_kind_id (actor_id, kind, id DESC)` replaces `idx_activity_actor_id`. Branch (a) gets its own game-kinds bind, so it stops reading every followed user's posts. Scratch: 104 → 41 ms.
+  - **F052 comments:** the counts come from the three existing comment indexes. Scratch: 12.7 → 0.3 ms, with no migration.
+  - **The F046 "with mentions" gap was measurement order** (a cold first run in the mean), not mentions. The new method reports cold, median and mean, with ABAB comparisons and a baseline run before any change.
+- **Query plans:** the FTS forms are `games_fts f CROSS JOIN games g NOT INDEXED ON g.rowid = f.rowid`; the feed and comment statements use `INDEXED BY`. A plan test uses `analyze_full`, and the ignored `f049_cost` test checks explicit budgets (no-match search ≤ 60 ms, games no-match page ≤ 5 ms, top-tag page ≤ 5 ms, feed ≤ 45 ms, comments ≤ 6 ms), with before and after tables.
+- **Migration:** `0035_f049.sql`. The next free number becomes `0036`.
+- **Next after this cycle (back to platform):** F042b with F040 as one round (blocking from content, post mutes and reply hearts), then F053 (edit posts and replies), then F054 (#tags in posts).
+
+**Earlier cycle (2026-12-15):** F042a (block users) shipped. That round shipped **F046** (@mentions) as one M round ([spec](features/F046-mentions.md)).
 - **Why F046 now:**
   - Posts, replies and comments are where players talk, but there is no way to pull someone into a conversation.
   - F042a shipped first on purpose, so blocks cover mentions from day one.
@@ -234,12 +258,15 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F039 | Post composer 2: attachment picker and drafts (folded into F038) | S | shipped (folded into F038) |
 | F042 | Block users, part 1 (F042a): block and unblock, no interaction both ways, follow and notification cleanup, filtered feed and discovery, collapsed posts and comments, Settings → Blocked users | M | shipped (F042a) |
 | F046 | @mentions in posts, replies and comments: links, `mention` notifications, username suggestions in composers | M | shipped |
-| F049 | Full-text search: FTS5 trigram indexes for games and collections (removes the remaining full scans in search; review 14) | S | proposed |
-| F050 | Tag collections cost: explain the pool-connection slowdown of the top-tag total (about 265 ms per request) or serve it from a snapshot (F036 follow-up) | S | proposed |
+| F049 | Full-text search: FTS5 trigram candidate indexes for games and collections, results identical to today (with F050 and F052 in one quality round) | S | specced |
+| F050 | Tag collections cost: the 16 hottest tags' collection lists from a snapshot (folded into F049) | S | specced |
+| F052 | Feed and comments cost: an (actor, kind, id) index for the feed, comment counts from existing indexes (folded into F049) | S | specced |
 | F042b | Block users, part 2: block from posts, replies and comments; hide blocked curators' collections; `Blocked` on follower lists (F042 follow-up) | S | proposed |
+| F040 | Post threads 2: mute a post's notifications and hearts on replies | S | proposed |
+| F053 | Edit posts and replies: a 24-hour edit window with an `Edited` label, mentions re-resolved | S | proposed |
+| F054 | #tags in posts: link `#tag` to tag pages, and a Posts section on tag pages | M | proposed |
 | F051 | Share a screenshot as a post: pick one of your F015 screenshots in the composer (F038 follow-up) | S | proposed |
 | F047 | Curated home picks: admin-chosen Featured games on the home page | S | proposed |
-| F040 | Post threads 2: mute a post's notifications and hearts on replies | S | proposed |
 | F027 | Featured screenshots: owners pin up to 3 shots on the game page | S | proposed |
 | F011 | Studio sprite tools (sheet slicer and pixel editor) | M | proposed |
 | F014 | Desktop Studio: save to local folder and watch for changes | S | proposed |
@@ -801,3 +828,50 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: the F005 📷 button becomes a one-step way to share a moment with followers, instead of download-then-upload.
 - **Areas**: backend (a JSON variant of the upload endpoint, a file copy), frontend (picker tab, lightbox action), desktop (verification). No engine changes.
 - **Depends on**: F038.
+
+### F049: Full-text search indexes (S, specced → [spec](features/F049-search-fts-and-query-costs.md); added 2026-12-11 from review 14; F050 and F052 folded in)
+- **Specced 2026-12-18.** The shape:
+  - **Tables:** `games_fts(title, description, tags)` and `collections_fts(title, description)`, FTS5 with `trigram case_sensitive 0`, keyed by the base rowid. Eleven triggers keep them in sync, and a startup check repairs them.
+  - **Used for:** `GET /api/games?q`, the games and collections counts of `GET /api/search`, and `/api/search/collections`, for terms of 3 or more code points.
+  - **Results identical:** every candidate is re-checked with today's `LIKE` predicate, and orders are unchanged. Short queries keep today's statements.
+  - **Not used for:** people and filtered tag search, which were measured and stay on `LIKE`.
+  - **Gate and limits:** unchanged.
+- **User value**: searches that find nothing, or little, answer at once instead of scanning the catalogue, so the search page stops showing `Search is busy` under load. Nothing changes for the results players see.
+- **Areas**: backend only (migration `0035_f049.sql`, `src/fts.rs`, `routes/games.rs`, `routes/search.rs`, plan and cost tests).
+
+### F050: Tag collections cost (S, specced inside F049 → [spec](features/F049-search-fts-and-query-costs.md) § 0.9; added 2026-12-11 as an F036 follow-up)
+- **Specced 2026-12-18 as a snapshot.**
+  - **Diagnosis:** the "pool connections are 4× slower" observation couldn't be reproduced. The top-tag total took 228–255 ms on every connection type in a scratch reproduction, so the cost is intrinsic to aggregating the tag's (game, collection) pairs.
+  - **The snapshot:** the 16 tags with the most games keep their first 480 collection ids and the exact `total`, refreshed every 5 creators ticks (300 s by default).
+  - **Serving:** rows are re-checked at request time, so private or deleted collections vanish at once. No search permit is taken.
+  - **Live path:** other tags and deeper pages stay live and gated.
+- **User value**: popular tag pages load their collections at once and never fail with 503. A tag page view no longer competes with searches for a permit.
+- **Areas**: backend only (`src/tag_collections_snapshot.rs`, `routes/tags.rs`, the refresh loop).
+
+### F052: Feed and comments cost (S, specced inside F049 → [spec](features/F049-search-fts-and-query-costs.md) § 0.10–0.11; added 2026-12-18 from the F046 cost run)
+- **Pitch:** at the F046 scale, the 50-item feed took 83 ms and the comments page 36.5 ms (16.9 ms warm).
+  - **Feed:** `FEED_SQL` dominates. Branch (a) read every followed user's posts from the table to reject them. The fix is an `(actor_id, kind, id DESC)` index that replaces `(actor_id, id DESC)`, plus a game-kinds bind for branch (a). Target ≤ 45 ms; scratch 104 → 41 ms.
+  - **Comments:** the counts query dominates. It read every comment row of the game. Counts now come from the three existing comment indexes. Target ≤ 6 ms; scratch 12.7 → 0.3 ms for the statement.
+  - **Mentions:** the "with mentions" difference was measurement order, not mentions.
+- **User value**: the feed of a player who follows many people, and the comments of a busy game, load in a fraction of the time.
+- **Areas**: backend only (`routes/feed.rs`, `routes/comments.rs`, the index in `0035_f049.sql`, four plan-test index names).
+
+### F053: Edit posts and replies (S, proposed; added 2026-12-18)
+- **Pitch**:
+  - Authors can edit a post's body (and alt texts) or a reply's body for **24 hours** after posting, through `PATCH /api/posts/{id}` and `PATCH /api/post-replies/{id}`. The same validation as create applies, with `Limit::Post`/`Limit::PostReply` tokens.
+  - Edited items show `Edited` with the edit time as a tooltip, and `Post.editedAt`/`PostReply.editedAt` are returned. There is no edit history.
+  - F046 mentions are re-resolved on save. Only names that weren't mentioned before notify, and removed names withdraw their unread `mention` notification.
+  - Attachments and images can't be changed (delete and repost).
+  - Admins can't edit. They delete, as today.
+- **User value**: typos and wrong links no longer mean deleting a post and losing its hearts and replies. It is the most common request on any posting platform.
+- **Areas**: backend (two endpoints, `edited_at` columns, mention diff), frontend (an `Edit` action on `PostCard` and the reply item, an inline editor reusing `PostComposer`'s field and autocomplete), desktop (verification). No engine changes.
+- **Depends on**: F030, F031, F038, F046.
+
+### F054: #tags in posts (M, proposed; added 2026-12-18)
+- **Pitch**:
+  - `#tag` in post and reply bodies links to `/tags/{tag}`. The grammar mirrors F046: a left boundary, then `#` + 2–24 characters from the tag alphabet, lowercased; at most 5 per item; never inside a URL. A tag links whether or not a game carries it.
+  - Tags are stored at write time (`post_tags`). Tag pages (F036) gain a **Posts** section, newest first, 5 at a time, with blocked authors collapsed (F042a).
+  - The composer suggests existing tags after `#` (from the tags snapshot).
+- **User value**: posts join the genre conversation. A tag page shows what people are saying about puzzle games next to the games and collections, and creators reach players browsing their genre, not only their followers.
+- **Areas**: backend (a parser shared with the client, one table, a tag posts endpoint with plan tests), frontend (linkify extension, tag page section, `#` suggestions reusing the F046 autocomplete), desktop (verification). No engine changes.
+- **Depends on**: F030, F036, F046.
