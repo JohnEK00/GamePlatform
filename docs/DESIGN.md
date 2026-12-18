@@ -1,0 +1,588 @@
+# Pixelforge Arcade design system
+
+This doc is the source of truth for the visual and interaction rules of `@webgame/ui`. The web app (`apps/web`) and the desktop app (`apps/desktop`, Tauri, hash router) both render this UI.
+
+- **Owner:** ux-designer. Change it in the same round as any UI change that adds a token, a pattern or a rule.
+- **Sources:** `packages/ui/src/styles.css` (one stylesheet, `--pf-*` custom properties), `packages/ui/src/components/`, `packages/ui/src/pages/`, and the F034 and F048 specs and review rounds 1 to 16.
+- **Audits and polish rounds:** `docs/design/`. The first audit is [AUDIT-2026-12-18-1](design/AUDIT-2026-12-18-1.md) and the first polish round is [UI-POLISH-1](design/UI-POLISH-1.md).
+
+**Status markers:**
+- *(proposed, UI-POLISH-1)* means the item is specified in UI-POLISH-1 but isn't in `styles.css` yet. Once the round ships, remove the marker.
+- Everything else describes the code as of 2026-12-18 (commit `f223feb`).
+
+---
+
+## 1. Principles
+1. **One dark theme.** There is no light theme. `color-scheme: dark` is set on `:root`.
+2. **Tokens first.** A colour, radius, shadow, duration or z-index that isn't a token must be justified here.
+3. **Content before chrome.** The game, the post and the profile come first. Secondary actions (Report, Mute) never carry the same weight as primary ones (Play, Follow, Favorite).
+4. **One primary action per view.** At most one `pf-btn--primary` per header, dialog or card.
+5. **Accessibility is part of the design.** Every pattern below includes its focus, announcement and keyboard rules.
+6. **The same UI on the web and the desktop.** Nothing depends on the router mode. The native menu only navigates or dispatches events.
+
+---
+
+## 2. Tokens
+
+### 2.1 Colour (`:root` in `styles.css` lines 3-33)
+Contrast ratios are WCAG 2.x, computed from the hex values. Surfaces stack upward: `bg` (page) < `bg-2` (footer, inputs, sheet) < `surface` (panels, cards) < `surface-2` (hover, raised) < `surface-3` (active, pressed).
+
+| Token | Value | Role | on `bg` | on `surface` | on `surface-3` |
+|---|---|---|---|---|---|
+| `--pf-bg` | `#0a0b13` | page background | | | |
+| `--pf-bg-2` | `#0f1120` | footer, inputs, menu sheet, empty-state fill | | | |
+| `--pf-surface` | `#141729` | panels, cards, tabs track | | | |
+| `--pf-surface-2` | `#1b1f36` | hover, default `pf-btn`, code | | | |
+| `--pf-surface-3` | `#242944` | active tab and nav, pressed icon button | | | |
+| `--pf-border` | `#272c49` | hairlines, card borders | 1.44 | 1.30 | |
+| `--pf-border-strong` | `#353b5e` | buttons, inputs, dialogs | 1.81 | 1.64 | |
+| `--pf-text` | `#eceef8` | body text | 16.96 | 15.33 | 12.30 |
+| `--pf-text-2` | `#c3c7dc` | secondary text, descriptions | 11.70 | 10.57 | 8.49 |
+| `--pf-muted` | `#8b91b0` | meta, hints, placeholders, inactive tabs | 6.33 | 5.72 | 4.59 |
+| `--pf-accent` | `#ff7a3d` | brand orange: primary button, links, eyebrow | 7.57 | 6.84 | 5.49 |
+| `--pf-accent-hover` | `#ff905c` | primary hover | | | |
+| `--pf-accent-2` | `#8b6cff` | violet: input focus border, active chip, info | 5.31 | 4.80 | **3.85** |
+| `--pf-accent-3` | `#ff4f8b` | pink: hearts and favorites | 6.30 | 5.69 | 4.57 |
+| `--pf-success` | `#2fd9a6` | success, switch on, Run | 10.84 | 9.79 | 7.86 |
+| `--pf-danger` | `#ff5468` | errors, destructive text | 6.28 | 5.67 | 4.55 |
+| `--pf-warning` | `#ffd166` | drafts, warnings | 13.61 | 12.30 | 9.87 |
+| `--pf-focus` | `#9fb4ff` | the focus ring | 9.76 | 8.82 | 7.08 |
+| `--pf-gradient` | accent → accent-3 → accent-2 | logo suffix, hero word, progress bar | | | |
+
+**Rules:**
+- **Text** uses `text`, `text-2` or `muted` on any surface (all at least 4.5:1).
+- **`accent-2` as text** goes only on `bg`, `bg-2` or `surface`. It is 4.39:1 on `surface-2` and 3.85:1 on `surface-3`, so it fails on those.
+- **Text on a filled accent** uses `#1a0a00`, which is 7.45:1 on `accent`. Today that value is written out in five slightly different spellings: `#1a0a00`, `#160800`, `#1a0d05`, `#2b1305` and `#2b1a00`. The fix is the `--pf-on-accent` token *(proposed)*.
+- **Filled danger** (the confirm button in a dialog) is white on `#ff5468` today, which is **3.12:1 and fails**. The replacement is `--pf-danger-strong: #d42a42` with white text, which is 4.99:1 *(proposed)*.
+- **Input and control boundaries** need 3:1 against what is next to them (WCAG 1.4.11).
+  - `border-strong` is only 1.73:1 on `bg-2`.
+  - The replacement is `--pf-border-input: #5d6491`: 3.30:1 on `bg-2` and 3.12:1 on `surface` *(proposed)*.
+- **Never signal state with colour alone.** Pair it with weight, an icon, a bar or text. The active-tab rule is in § 4.6.
+- **Tinted badges** use the hue at 12-18 % alpha over `surface`, with a lighter tint of the hue as text:
+
+  | Badge | Text | Contrast |
+  |---|---|---|
+  | accent | `--pf-accent` | 5.38 |
+  | owner | `#c4b5ff` | 7.67 |
+  | alert error | `#ffc1c9` | 10.37 |
+  | creator | `#ffc2a3` | |
+  | heart | `#ff9fbf` | 8.04 |
+
+  These tints are raw hex values today (gap G3).
+
+**Proposed tokens** *(UI-POLISH-1 § 1)*:
+
+| Token | Value | Replaces |
+|---|---|---|
+| `--pf-on-accent` | `#1a0a00` | the five dark-on-orange spellings |
+| `--pf-on-success` | `#04221a` | `#04221a`, `#002b1e` |
+| `--pf-danger-strong` | `#d42a42` | white-on-`--pf-danger` fills |
+| `--pf-danger-text` | `#ff8a98` | `.pf-btn--danger-text` raw hex |
+| `--pf-border-input` | `#5d6491` | `--pf-border-strong` on `.pf-input` and the search fields |
+
+### 2.2 Radius
+| Token | Value | Use |
+|---|---|---|
+| `--pf-radius-sm` | 8px | buttons, inputs, menu items, small thumbs |
+| `--pf-radius` | 12px | toasts, menus, list rows, featured items |
+| `--pf-radius-lg` | 18px | panels, cards, dialogs, empty states, player |
+| `--pf-radius-pill` *(proposed)* | 999px | chips, tabs, header nav links, search fields, badges (27 raw uses today) |
+| 50% | | avatars, round icon badges |
+
+Gap G4: there are raw radii of 4, 5, 6, 7, 10, 14, 20 and 28 px.
+- 4 to 7 px are fine for inline code, `kbd` and tiny badges.
+- New CSS uses a token or `50%`.
+
+### 2.3 Elevation and layers
+| Token | Value | Use |
+|---|---|---|
+| `--pf-shadow` | `0 10px 30px -12px rgba(0,0,0,.6)` | card hover |
+| `--pf-shadow-lg` | `0 24px 60px -20px rgba(0,0,0,.75)` | dialogs, menus, toasts, sheet, auth card |
+
+**Z-index layers.** These are raw numbers today. The tokens *(proposed)* name each layer:
+
+| Layer | Value | Token *(proposed)* |
+|---|---|---|
+| sticky page parts (game sidebar) | auto | |
+| header | 40 | `--pf-z-header` |
+| bell panel, user menu | 45 | `--pf-z-popover` |
+| skip link | 100 | `--pf-z-skiplink` |
+| menu sheet | 800 | `--pf-z-sheet` |
+| dialogs | 900 | `--pf-z-modal` |
+| toasts | 1000 | `--pf-z-toast` |
+
+The desktop offline banner (`apps/desktop/src/desktop.css`) also uses 1000.
+
+### 2.4 Typography
+- **Families:** `--pf-font` is the system UI stack. `--pf-mono` is for eyebrows, group labels, counts, code and `kbd`.
+- **Base size:** `.pf-app` is `15px` with `line-height: 1.55`. `rem` is the 16 px root, not 15.
+- **Headings:**
+  - `h1`, `h2` and `h3` share `line-height: 1.2`, `margin: 0 0 .4em` and `letter-spacing: -.01em`.
+  - The default `h1` is `clamp(1.6rem, 3vw, 2.2rem)`.
+- **The scale.** There is no type scale today: `styles.css` has 31 distinct `font-size` values (gap G2). The scale below collects what is actually used. New CSS uses these values, and they become tokens *(proposed, UI-POLISH-1 § 1)*:
+
+  | Token *(proposed)* | Value | Use |
+  |---|---|---|
+  | `--pf-fs-display` | `clamp(2rem, 5vw, 3.4rem)` | home hero only |
+  | `--pf-fs-h1` | `clamp(1.6rem, 3vw, 2.2rem)` | every page `h1` |
+  | `--pf-fs-h1-compact` | `1.5rem` | tool and card titles that are the page's `h1`: auth card, Studio bar |
+  | `--pf-fs-section` | `1.3rem` | `.pf-section-title` (h2 of a page section) |
+  | `--pf-fs-panel` | `1.05rem` | `.pf-panel__title`, dialog `h2` (dialogs use 1.2rem today, see G2) |
+  | `--pf-fs-lead` | `1.06rem` | hero and docs lead paragraph |
+  | `--pf-fs-ui` | `0.88rem` | `pf-btn--sm`, tabs, footer, secondary UI |
+  | `--pf-fs-small` | `0.82rem` | `.pf-small`-size meta, field errors, link buttons |
+  | `--pf-fs-caption` | `0.76rem` | eyebrows, group labels, counts |
+  | `--pf-fs-min` | `0.72rem` | badges. **Nothing is smaller.** Today `0.64rem`, `0.68rem`, `0.7rem`, `10px` and `11px` exist (findings C4, L) |
+- **Eyebrow** (`.pf-eyebrow`): mono, `0.76rem`, `letter-spacing: .14em`, uppercase, `--pf-accent`.
+  - Group labels in the menu sheet and the footer headings reuse the shape but in `muted` and `text-2`.
+  - Rule: an eyebrow above an `h1` is `accent`. A navigation group label is `muted`.
+- **Numbers** in stats, counts and charts use `font-variant-numeric: tabular-nums`.
+
+### 2.5 Spacing
+There are no spacing tokens today. The gaps actually used are 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 28 and 32 px. The most common are 10 (64 uses), 8 (58), 6 (43) and 12 (40).
+
+**Proposed tokens** *(UI-POLISH-1 § 1)*, on a 4 px base:
+
+| Token | Value | Typical use |
+|---|---|---|
+| `--pf-space-1` | 4px | icon-text gaps, tab track padding |
+| `--pf-space-2` | 8px | button groups, chips, action rows |
+| `--pf-space-3` | 12px | list gaps, card body |
+| `--pf-space-4` | 16px | panel padding (narrow), grid gaps |
+| `--pf-space-5` | 20px | panel padding, container side padding (wide) |
+| `--pf-space-6` | 24px | `.pf-page` gap between sections |
+| `--pf-space-8` | 32px | footer padding, hero gaps |
+| `--pf-space-12` | 48px | `.pf-pad`, empty-state padding |
+
+The half steps (2, 6, 10, 14 px) are allowed only inside a component, for example button and chip padding or a badge gap. They are never used between sections.
+
+**Layout constants:**
+
+| Constant | Value |
+|---|---|
+| `--pf-header-h` | 64px. Also the scroll margin for headings: `calc(var(--pf-header-h) + 16px)` |
+| `--pf-max` | 1240px container |
+| `.pf-narrow` | 820px (forms, About, Help, Settings, Notifications) |
+| `.pf-feed` | 760px |
+| `.pf-container` padding | 20px, or 14px at 640 px and below |
+| `.pf-page` | 28px top padding (18 px at 640 px and below), 64px bottom padding, a 24px gap (18 px at 640 px and below) |
+
+### 2.6 Motion
+- **Durations in use:**
+
+  | Duration | Use |
+  |---|---|
+  | 0.08s | button press |
+  | 0.12s to 0.15s | menus, pops, hovers |
+  | 0.18s | cards, switch, menu sheet |
+  | 0.2s | toast, progress |
+  | 0.3s to 0.5s | heart and bell celebrations |
+  | 1.2s to 2s | loops: skeleton shimmer, spinner, blink, comment highlight |
+
+  The tokens *(proposed)* are `--pf-dur-fast: 120ms`, `--pf-dur: 180ms` and `--pf-dur-slow: 320ms`, with `--pf-ease: ease-out`.
+- **The reduced-motion rule (F034, review 13):**
+  1. **New animations** go inside `@media (prefers-reduced-motion: no-preference)`. The F034 menu sheet and user menu, the heart pop, the bell pop and the comment highlight already do this.
+  2. **The global safety net** (`styles.css` 2635) cuts every animation and transition to 0.001 ms under `reduce`. It covers `.pf-app *`, `.pf-toasts *` and `.pf-modal-backdrop *`. It doesn't cover the backdrop element itself (finding A6).
+  3. **JavaScript scrolls** use `scrollBehavior()` from `util.ts`, which returns `"auto"` under `reduce`. Four places re-implement the check instead (`PostThread.tsx:38`, `Comments.tsx:362`, `DocsPage.tsx:182`, `HelpPage.tsx:215`), so new code calls `scrollBehavior()`.
+  4. **Focus moves never scroll.** Call `focus({ preventScroll: true })`, then scroll separately if you need to.
+  5. **Highlights need a static fallback** under `reduce`. For example, `.pf-comment--highlight` gets an outline.
+
+---
+
+## 3. Breakpoints
+All queries are `max-width` (desktop first). JavaScript mirrors three of them through `useMediaQuery`:
+- `HEADER_COLLAPSE_QUERY = "(max-width: 860px)"` in `Layout.tsx`
+- `PROFILE_COMPACT_QUERY = "(max-width: 640px)"` and `PROFILE_BANNER_MEDIUM_QUERY = "(max-width: 860px)"` in `ProfileHeader.tsx`
+
+Where `matchMedia` is missing (jsdom), the layout is wide.
+
+| Breakpoint | What changes |
+|---|---|
+| **1100** | **Header:** the user-menu name is visually hidden (it stays the accessible name).<br>**Studio:** two columns, with Run below.<br>**Search people:** one column. |
+| *1000* (exception) | **Game page:** one column, and the sidebar becomes a grid of panels.<br>**Home:** the hero art is hidden.<br>**Featured:** one column.<br>Kept because the 340 px sidebar needs at least about 660 px for the main column. Don't add new 1000 rules; use 1100 or 860. |
+| **860** | **Header:** collapses to the logo, the bell or Log in, and ☰. The nav moves into the menu sheet.<br>**Footer:** the brand takes its own row.<br>**Bell panel:** becomes a fixed sheet.<br>**Dashboard rows:** reflow.<br>**Search tabs:** scroll sideways.<br>**Profile banner:** medium height.<br>**Stats:** two columns. |
+| **640** | **Container:** 14 px padding; `.pf-page` padding and gap shrink.<br>**Forms:** `.pf-form__row2` becomes one column.<br>**Panels:** 16 px padding.<br>**Grid:** `minmax(160px, 1fr)`.<br>**Profile:** compact and centred.<br>**Logo:** the "Arcade" suffix is hidden.<br>**Browse head and Feed head:** stack.<br>**Comment form:** the avatar is hidden.<br>**Touch targets:** the 44 px floor applies from here down *(proposed)*. |
+| **480** | **Footer:** two columns.<br>**Menu sheet:** full width.<br>**People rows:** stack.<br>**Search form button:** smaller.<br>**Mention list:** 5 rows. |
+
+**Off-scale queries in use** (gap G5, to be folded into the scale as their components are touched):
+
+| Query | Line | Component | Fold into |
+|---|---|---|---|
+| 400 | 8200 | attach rows | 480 |
+| 479 | 4643 | feed screenshot grid | 480 |
+| 520 | 6227, 6395 | removed-collection rows, muted rows | 480 |
+| 560 | 4750, 5155, 5629, 5717 | screenshot tray, controls dialog, thread note, comment tools | 640 |
+| 700 | 3606 | Studio body, stats thumb, report rows | 640 |
+| 760 | 6161 | collection head | 860 |
+| `min-width: 861px` | 7667 | people list: two columns | |
+
+**Test widths for every audit:** 375 (phone), 768 (tablet, collapsed header) and 1280 (desktop). Also check 1000 (the game page boundary) and 320 (smallest supported; nothing may scroll sideways).
+
+---
+
+## 4. Component patterns
+
+### 4.1 Buttons (`.pf-btn`)
+**Sizes:**
+- Default: 40 px tall, 16 px horizontal padding.
+- `--sm`: 32 px, 12 px padding, `0.88rem`.
+- `--lg`: 48 px, 22 px padding (the hero only).
+- `--block`: full width.
+
+**Variants:**
+
+| Variant | Use | Rule |
+|---|---|---|
+| default (`surface-2` with `border-strong`) | neutral actions (Try again, Load more, Upload avatar) | |
+| `--primary` (accent fill with `--pf-on-accent` text) | the one main action of a view | one per header, dialog or card |
+| `--ghost` (transparent, `border`) | secondary actions, Cancel, Log in | most actions in action rows |
+| `--danger` (transparent, red border and text) | destructive submit outside dialogs: Block, Send report today | |
+| `.pf-modal .pf-btn--danger` (filled) | the confirm button of a destructive `ConfirmDialog` | must use `--pf-danger-strong` *(proposed)* |
+| `--danger-text` (ghost with `#ff8a98` text) | destructive triggers in rows: Delete, Clear history | opens a confirm |
+| `--run` (success fill) | Studio Run only | the one non-accent filled button. Don't add more. |
+
+**Rules:**
+- **Disabled controls** use `disabled`, or `aria-disabled="true"` when focus must stay on the control (review 3 L1a and review 8 L3). Both show `opacity: .5` and `cursor: not-allowed`.
+  - Don't switch a control between the two without running the desktop tests (see the push gate).
+- **Busy buttons** show `<Spinner size={14} />` before the label and keep the label text. For example, `Uploading…` replaces `Upload game`.
+- **Leading glyphs** such as `+`, `✎`, `⚑`, `▶`, `⬆`, `⬇` and `↻` are decorative.
+  - Wrap them in `<span aria-hidden="true">`, or give the button an `aria-label` without the glyph.
+  - Today `⚑ Report`, `✎ Edit` and `✎ Post about this` read the glyph aloud (finding W4).
+- **Action rows** (`display: flex; flex-wrap: wrap; gap: 8px`) must always wrap.
+  - Keep every button in a row the same size class: all `--sm` or all default.
+  - Order the row primary first and Report last.
+
+### 4.2 Icon buttons (`.pf-iconbtn`) and link buttons (`.pf-linkbtn`)
+- **`.pf-iconbtn`:**
+  - 36 × 36 px; the `--sm` modifier is 26 × 26.
+  - Always has an `aria-label`. A `title` is optional.
+  - Toggles use `aria-pressed` with a **fixed** label (`Mute` with pressed true/false). They never change the label and set `aria-pressed` at the same time (finding A3).
+- **`.pf-linkbtn`:**
+  - A text button: muted, underlined, `0.82rem`, no padding.
+  - Use it for inline actions in dense lists (Reply, Retry, Show more replies, Remove) and never as a view's main action.
+  - Its hit area must reach 44 px on narrow screens (§ 5.5).
+
+### 4.3 Chips and badges
+- **`.pf-chip`:**
+  - A 30 px pill on `surface` with a `border`.
+  - `--active`: an `accent-2` 18 % tint, an `accent-2` border and `text`.
+  - `TagChip` renders a `Link` (with `aria-current="true"` when active) or a toggle button (with `aria-pressed`).
+  - `--removable` chips end in `×` and remove a filter.
+  - Desktop tests select tag chips with `main a.pf-chip`. Keep that class on tag links.
+- **`.pf-badge`:**
+  - A 22 px uppercase pill, `0.72rem` bold.
+  - Variants: draft (warning), owner (violet), updated (success on a near-opaque dark fill), creator, pinned, locked and admin target types.
+  - Badges are never interactive.
+
+### 4.4 Cards, grids and shelves
+- **`.pf-card`** (`GameCard`):
+  - `surface`, `radius-lg` and `border`.
+  - On hover: lifts 3 px, `border-strong` and `shadow`. The play disc shows on hover and focus.
+  - The title is ellipsised and is an `h3`.
+- **`.pf-grid`:** `repeat(auto-fill, minmax(240px, 1fr))` with an 18 px gap. At 640 px and below it is `minmax(160px, 1fr)` with a 12 px gap.
+- **Shelves (`.pf-shelf`):**
+  - An `h2.pf-section-title`, plus `See all →` on the right of `.pf-shelf__head`, which wraps.
+  - The shelf is hidden on an error or when it has no items.
+- **Other card families** follow the same shell (`surface`, `border`, radius `lg` or base): creator cards, collection cards, post cards (`.pf-post`), feed items (`.pf-feeditem`), notification rows, person rows and dashboard rows.
+
+### 4.5 Panels and page sections
+- **`.pf-panel`:** `surface`, `border`, `radius-lg`, 20 px padding (16 px at 640 px and below).
+- **Titles:**
+  - A panel title is `h2.pf-panel__title` at `1.05rem`.
+  - A page section title is `h2.pf-section-title` at `1.3rem`. It can carry a muted `.pf-section-title__count`, written as `{title} {count}` with a space, so the accessible name reads "Games 12".
+- **Heading levels:**
+  - The page `h1` is followed by section `h2`s. Panels inside a section use `h3`.
+  - Every route renders exactly one `h1` inside `#pf-main` (F048 relies on it). This includes error, not-owner and empty pages; finding A2 lists the exceptions.
+
+### 4.6 Tabs, toggles and segmented controls
+There are four implementations. Each has a fixed semantics; the visual style is shared:
+
+| Kind | Component or markup | Semantics | Keys | Where |
+|---|---|---|---|---|
+| Tabs | `Tabs` and `TabPanel` (`Tabs.tsx`) | `tablist` / `tab` with `aria-selected`, a roving tabindex, and `aria-controls` pointing at the panel | ←/→ (wrapping), Home and End; automatic or manual activation | Feed, Notifications, Admin, Leaderboard, Attach dialog |
+| Toggle group | `ToggleGroup` | `role="group"` of `aria-pressed` buttons | Tab only | Browse and Tag sort, Search tag sort, Comment sort (`.pf-segmented`) |
+| Link tabs | `nav.pf-tabs` of `Link.pf-tab` | `aria-current="page"` | Tab only | Creators sort, Search result types, Follow lists |
+| Profile tabs | `nav.pf-profile-tabs` | `aria-current="page"` | Tab only | Profile sections |
+
+**Visual rules:**
+- The track is `.pf-tabs`: a `surface` pill, 4 px padding, and a `border`. Each `.pf-tab` is a pill with `0.88rem` text at weight 600, in `muted`.
+- **Selected state today:** a `surface-3` fill and `text`.
+  - `surface-3` against `surface` is only 1.25:1, so the state relies mostly on colour (finding C5).
+  - Only `.pf-segmented` adds a non-colour cue: weight 700 and a 2 px inset accent bar.
+  - The rule *(proposed, UI-POLISH-1 § 3)* is that **every** selected tab, pressed toggle and current link tab gets the inset accent bar (`box-shadow: inset 0 -2px 0 var(--pf-accent)`, 5.49:1 on `surface-3`) and weight 700.
+- **Overflow:** a tab row never wraps and never widens the page.
+  - The rule *(proposed)* is that every `.pf-tabs` row has `max-width: 100%` and `overflow-x: auto`, and every `.pf-tab` has `white-space: nowrap`.
+  - The selected tab is scrolled into view horizontally on mount.
+  - Today only Creators, the Tag sorts, Search and the Profile tabs do this. The Browse sorts and the Feed tabs overflow at 375 px (findings N1 and N2).
+- **Leaderboard tabs** (`.pf-lb__tabs`) stretch to equal widths (`flex: 1`).
+
+### 4.7 Page header and breadcrumbs (`PageHeader.tsx`, F034)
+- **`PageHeader` markup:** `header.pf-pagehead`, then optional `Breadcrumbs`, an eyebrow, the `h1`, a description (`p.pf-muted`), optional `actions` (which add `.pf-pagehead--row` and put the actions on the right), and `children` (tabs, forms).
+  - `headingRef` makes the `h1` a focus target (`tabIndex=-1`) for paging and filter changes.
+- **Breadcrumbs:**
+  - `nav[aria-label=Breadcrumb] > ol`, with `›` separators that are `aria-hidden`.
+  - The last crumb is a `span[aria-current=page]`. Non-last crumbs are truncated at 28ch, with `title`.
+  - Breadcrumbs never start with Home.
+  - Used on: Edit game, Game stats (above the custom `pf-statshead`), Follow lists and Tag pages.
+- **Adoption:** About, Help, Settings, Upload, Edit, Dashboard, Favorites, Admin, Follow lists, Play history, Search and Tag pages use `PageHeader`.
+  - Hand-rolled `header.pf-pagehead` remains on Feed, Creators, Notifications, Docs and Game stats.
+  - Pages with their own header block: Browse, Collection, Game, Profile, Post (a visually hidden `h1`), Studio, Auth, Home (hero) and 404.
+  - New pages use `PageHeader`.
+- **`h1` size:** every page `h1` uses `--pf-fs-h1`, except the hero (`--pf-fs-display`) and the auth card and Studio (`--pf-fs-h1-compact`). Today there are seven sizes (finding V1).
+
+### 4.8 Dialogs (`useModal`)
+- **Markup:** `.pf-modal-backdrop` (fixed, z 900, `rgba(4,5,10,.7)` with a 4 px blur) containing `.pf-modal`.
+  - `.pf-modal` has `role="dialog"`, `aria-modal="true"` and `aria-labelledby` pointing at its `h2`, plus `aria-describedby` when it has a body.
+  - Sizes: `.pf-modal` is `min(460px, 100%)` and `--wide` is `min(620px, 100%)`.
+  - **Every dialog scrolls inside itself:** `max-height: calc(100dvh - 32px); overflow-y: auto`. Today only `--wide` and a few dialogs do (finding N6).
+- **`useModal(open, onClose, opts)`:**
+  - **Initial focus:** `opts.initialFocus`, otherwise `[data-autofocus]`, otherwise the first focusable element, otherwise the dialog itself.
+  - Tab and Shift+Tab are trapped, and focus that escapes is pulled back.
+  - Escape closes it (unless `canClose: false`, which is used while busy).
+  - Only the top dialog on the stack reacts.
+  - **On close,** focus returns to the opener, or to `returnFocus()` when the opener is gone or `preferReturnFocus()` says so.
+- **`ConfirmDialog`:**
+  - The title is a question ("Delete this post?"). The body says what happens and whether it can be undone.
+  - Buttons: `Cancel` (ghost, `data-autofocus`), then the confirm button.
+    - The confirm button repeats the verb: `Delete`, `Clear history`, `Replace thumbnail`.
+    - It is `--danger` for destructive actions and `--primary` otherwise.
+- A mousedown on the backdrop itself closes the dialog unless it is busy.
+
+### 4.9 Menus
+- **User menu** (wide only, F034 § 0.3): follows the APG menu-button pattern.
+  - `aria-haspopup="menu"` and `aria-expanded`, plus `aria-controls` while open.
+  - ↓, Enter or Space opens it on the first item. ↑ opens it on the last item.
+  - ↑ and ↓ wrap, and Home and End work.
+  - Escape returns focus to the button. Tab closes it.
+  - Choosing an item always closes the menu.
+  - Log out returns focus to the button, or to `#pf-main` if the button is gone.
+- **Menu sheet** (860 px and below, F034 § 0.5):
+  - A right-docked `role="dialog"` at `min(360px, 88vw)`, full width at 480 px and below. It uses `useModal`.
+  - Focus starts on `Close menu`, so phones don't pop up the keyboard.
+  - It locks page scroll, and every row is at least 44 px tall.
+  - It closes on a route change, on Escape, on ✕, on a backdrop mousedown and on the breakpoint.
+- **Studio Open menu** and **bell panel**: these are popovers at z 45. The bell panel becomes a fixed sheet at 860 px and below.
+
+### 4.10 Shared states
+| State | Component | Rule |
+|---|---|---|
+| Page loading | `PageLoading({ label })` | centred 28 px `Spinner` with `role="status"` and `aria-busy`. Used by `RequireAuth` and Notifications. |
+| Section loading | skeletons (`Skeleton`, `aria-hidden`) | Must mirror the final layout, plus a `pf-sr-only` `role="status"` line ("Loading feed"). Missing on the Game, Edit and Collection skeletons (finding A8). |
+| Page error | `PageError({ error, onRetry, what })` | 404 → `NotFoundPage what=…`; else `ErrorState headingLevel={2}` in a page container |
+| Section error | `ErrorState` | `⚠`; `Something went wrong` + message, or `Can't reach the server` + `Check your connection and try again.` (status 0); `Try again` button |
+| Inline load failure | `LoadError` | muted small line + `Retry` link button |
+| Load more status | `LoadMoreStatus` + `applyLoadMoreFocus` | always-mounted `role="status"`; focus rules review 14 L1 / review 16 L2 (§ 5.1) |
+| Empty | `EmptyState({ icon, title, children, action, headingLevel })` | dashed box, 72 px icon tile, h3 (h2 under the page h1). **Title: short, no trailing period** (finding W1). Body: what will appear here and how. One action at most, primary only when it is the page's main way forward |
+| Small empty | `p.pf-muted` | inside a panel or section that already has a heading (e.g. `No screenshots yet. Press 📷 while playing to capture one.`) |
+| 404 | `NotFoundPage({ what })` | `h1` `Game over — {what} not found`, `Back to the arcade` (primary) + `Get help` |
+
+### 4.11 Forms and validation
+- **Layout:**
+  - `.pf-form` is a grid with an 18 px gap.
+  - Each `.pf-field` holds a `.pf-label` (600, `0.9rem`, `text-2`), the control, then a `.pf-field__hint` or `.pf-field__error`.
+  - `.pf-form__actions` is right-aligned and wraps. The order is Cancel (ghost), then the primary.
+  - `.pf-form__row2` has two columns, and one at 640 px and below.
+- **Inputs:**
+  - `.pf-input`: `bg-2`, a 1 px border (`--pf-border-input` *(proposed)*), `radius-sm`, and 10 × 12 px padding.
+  - Focus: an `accent-2` border and a 3 px `rgba(139,108,255,.25)` ring.
+  - The focus rule must keep `outline: 2px solid transparent` (not `none`), so that Windows forced-colours mode still shows focus (finding C11).
+- **Required fields:** `<span class="pf-req">*</span>` in the label. Optional fields add `(optional)` in muted small text.
+- **Validation:**
+  - Validate on submit. Revalidate as the user types after the first submit (`touched`).
+  - Each error is a `.pf-field__error` with an `id`. The control gets `aria-invalid="true"` and `aria-describedby="{hintId} {errorId}"`.
+  - On a failed submit, **focus the first invalid control.**
+  - A form-level error goes in an `Alert` (`role="alert"`) above the actions.
+  - Settings, `CollectionFormDialog`, `ProfileLinksEditor` and `ReleaseNotesField` follow this. Register and `GameFields` (Upload and Edit) don't (finding A1).
+- **Counters:** `{n}/{max}` as a hint under textareas.
+- **Switch (`.pf-switch`):**
+  - A visually hidden checkbox with a 44 × 24 track. The track is `success` when on, and the knob moves 20 px.
+  - The label text sits next to it, and the focus ring is drawn on the track.
+- **File drop (`FileDrop`):** a dashed 96 px zone that is keyboard reachable, shows a preview for images, and uses `role="alert"` for errors.
+
+### 4.12 Toasts, alerts and live regions
+- **Toasts:**
+  - Bottom right, `min(380px, 100vw - 32px)`, z 1000. At most five are shown at a time.
+  - Each toast has a 4 px left bar in the info, success or error colour.
+  - **Timing:** 4.5 s (errors 7 s). A toast with an action stays at least 10 s. The timer pauses while the toasts are hovered or focused.
+  - **Semantics:** the region is `role="region"` with `aria-live="polite"`. Each toast is `role="status"`, or `role="alert"` for errors.
+  - **Copy:** the title is a past-tense fact ("Report sent", "Link copied"). The optional body is one sentence.
+- **`Alert`:** error (`role="alert"`), info or success (`role="status"`). Inline, inside forms and panels.
+- **Live regions in use:**
+
+  | Region | Purpose |
+  |---|---|
+  | `#pf-route-announcer` | page title after navigation (F048) |
+  | `LoadMoreStatus` | load-more results and failures |
+  | `CopyLinkButton` and Collection | `Link copied` |
+  | Play history | removal status |
+  | Player | screenshot announcements |
+  | Studio | save state |
+  | Search | the `Searching…` / summary status |
+  | Mention autocomplete | result count |
+
+  **Rule:** a region is always mounted and empty until it has something to say. Clear it, then set the text after a delay of 100 ms or more when the same text might repeat.
+
+### 4.13 Lightboxes
+- **Screenshot and post-image lightboxes** use `.pf-modal--wide.pf-lightbox` and `useModal`. ← and → move between images, and the counter reads "2 of 4".
+- **Images:** every image has alt text, or `alt=""` when a caption or neighbouring text already describes it. Post images show an `ALT` badge when alt text is set.
+
+### 4.14 Pagination and load more
+- **Numbered pagination** (`Pagination`): used where results have a total (Browse, Dashboard, Play history, Tag, Search).
+  - `‹ Prev`, page numbers with gaps, `Next ›`, all ghost buttons. The current page has `aria-current="page"`.
+  - After paging, focus goes to the page's `h1` and it is scrolled into view (the F036 and F043 rule).
+- **Load more:** used for cursor feeds (Feed, Notifications, posts, replies, galleries).
+  - The button reads `Load more`, and `Show more …` for nested lists.
+  - `LoadMoreStatus` sits under it, and focus follows `applyLoadMoreFocus`.
+- **End of list beyond the last page:** `EmptyState headingLevel={2}` "No more games" with a link back to page 1.
+
+### 4.15 Avatars, thumbnails and the player
+- **`Avatar`:**
+  - Shows the image, or the initial on `hsl(hash 55% 35%)`.
+  - White initials fail 4.5:1 on 137 of 360 hues (the worst is 3.65:1 at yellow), so the hue lightness should drop to 30 % (finding C6).
+  - It is decorative (`aria-hidden`) unless it is the only label.
+- **`Thumbnail`:** 16:9, with a `FallbackArt` pixel sprite under the image. A broken image hides itself.
+- **Player bar:** the title, then the icon buttons Restart, Controls (⌨), Mute, Screenshot (📷) and Fullscreen. The game runs in a sandboxed iframe, and the UI never reaches into it.
+
+---
+
+## 5. Interaction rules
+
+### 5.1 Focus after actions
+| Action | Focus goes to |
+|---|---|
+| Navigation to another page (PUSH/POP after the first) | the new page's `h1` (F048), else `#pf-main` + title announced; opt-outs: Help `?topic=`, post `?reply=`, game `?comment=`, Posts heading after delete |
+| Profile section change | stays on the section link, else the current section link, else the shell h1; title announced |
+| Paging / filter change in place | the page `h1` or the results summary `h2` (`tabIndex=-1`, `:focus:not(:focus-visible)` hides the ring for pointer users) |
+| Dialog opens | `[data-autofocus]` (Cancel in confirms, Close in the sheet), else first focusable |
+| Dialog closes | the opener; when the opener was deleted, the item that took its place, else the previous, else the list heading |
+| Item removed from a list (history, tray, collection items, blocked users) | the item that took its place, else the previous one, else the list heading / empty-state action |
+| Load more | stays on the button; when it goes away, the first new item (`cellFocusTargets`); on failure, the status line's Retry |
+| Menu item chosen | route change → new h1; current page → the menu button |
+| Log out | the user-menu button, else `#pf-main` |
+| Form submit fails validation | the first invalid control *(rule; see finding A1)* |
+| Form submit fails on the server | stays on the submit button; the `Alert` (`role="alert"`) is read |
+
+Programmatic focus targets that aren't controls get `tabIndex={-1}` and the CSS pair:
+
+```css
+X:focus:not(:focus-visible) { outline: none; }
+```
+
+Never write `X:focus { outline: none }` without a `:focus-visible` rule after it. `.pf-muted-list__title` does this today (finding A5).
+
+### 5.2 Announcements
+- Page changes: `#pf-route-announcer` (polite, atomic). It reads `document.title` without the ` · Pixelforge Arcade` suffix.
+- Async results: a `role="status"` line next to the control that started them.
+- Errors that need immediate attention: `role="alert"`, used sparingly for form-level errors and the desktop offline banner.
+- Don't announce what focus already announces.
+- `Spinner` carries `role="status"` and an `aria-label`. Inside a button this adds "Loading" to the button's name, so busy buttons should pass the busy text as the label instead (finding A7).
+
+### 5.3 Reduced motion
+See § 2.6. Nothing moves, slides, pops or shimmers without `prefers-reduced-motion: no-preference`, and every highlight has a static equivalent.
+
+### 5.4 Keyboard models
+| Widget | Model |
+|---|---|
+| User menu | APG menu button (§ 4.9) |
+| Menu sheet, dialogs | modal dialog: trap, Escape, return focus |
+| Tabs | APG tabs, automatic activation (Feed, Notifications, Admin, Leaderboard); manual where switching is costly |
+| Mention autocomplete | textarea keeps the textbox role; `aria-autocomplete="list"`, `aria-activedescendant` into a `listbox`; ↑/↓ wrap, Enter/Tab insert, Escape closes until the query changes |
+| Lightbox | ←/→ previous/next, Escape closes |
+| Key capture (controls) | capture mode announced; Escape cancels |
+| Skip link | first Tab stop, `Skip to content` → focuses `#pf-main` (no hash change, so it works under the hash router) |
+
+### 5.5 Touch targets
+- **The rule:** at 640 px and below, every interactive control has a hit area of at least **44 × 44 px**.
+  - The visible shape may be smaller when padding or a pseudo-element extends the hit area.
+  - Controls placed side by side keep at least 8 px between hit areas.
+- **Above 640 px,** the WCAG 2.2 AA minimum applies: 24 × 24 px, or enough spacing.
+- **Today:**
+  - The menu sheet rows and the sheet's close button meet the rule.
+  - These are below 44 px: `pf-btn--sm` (32), `pf-iconbtn` (36), the header's Log in (32) and ☰ (36), tabs (about 33), chips (30), and `pf-linkbtn` comment and post actions (about 20).
+  - The fix is finding N5 *(proposed, UI-POLISH-1 § 4)*.
+
+### 5.6 Colour is never the only signal
+- Selected or current states pair colour with weight and a bar (§ 4.6).
+- Errors pair red with text.
+- The "Updated" badge pairs green with a label.
+- Hearts pair pink with a filled shape and a count.
+- The switch pairs green with the knob position.
+
+### 5.7 Forced colours (Windows High Contrast)
+- Don't use `outline: none` as the only focus style. Use `outline: 2px solid transparent`, so the system colour appears.
+- Selected tabs and nav items need a border or outline that survives forced colours. The inset `box-shadow` bar is dropped in forced-colours mode, so add `@media (forced-colors: active) { … { outline: 2px solid Highlight } }`.
+- The mention list already does this (`styles.css` 8509).
+
+---
+
+## 6. Writing style for UI text
+
+### 6.1 Voice
+- Friendly, plain and short. Talk to the player as "you".
+- Exclamation marks are allowed only in celebrations ("Welcome back, Mia!", "Game uploaded!") and the empty arcade invitation.
+- **US English:** favorites, color, canceled. "favourites" in the home hero is an exception to fix (finding W3).
+
+### 6.2 Capitalisation and punctuation
+- **Sentence case everywhere:** buttons, headings, tabs, menu items, labels and toasts. Proper nouns keep their capitals: Pixelforge Arcade, Studio.
+  - The desktop native menu mixes Title Case ("My Profile", "Play History", "Take Screenshot", "Toggle Fullscreen") with sentence case ("Browse games", "Upload game", "Help and FAQ"). Use sentence case there too (finding W6).
+- **Buttons and links** have no end punctuation, except an ellipsis when another step follows: `Local folder…`, `New from template…`.
+- **Empty-state titles** have no full stop. Body sentences do.
+- **Ellipsis and quote characters** are real characters (`…` `“ ”` `’`). New source files build them with `String.fromCodePoint` (ASCII-only source rule).
+
+### 6.3 Standard words
+| Concept | Use | Don't use |
+|---|---|---|
+| authentication | **Log in**, **Log out**, **Sign up** | Sign in, Sign out, Register, Login (as a verb) |
+| account creation page | h1 `Create your account`, button `Sign up` | |
+| uploading | page and menu `Upload a game`, header `+ Upload`, submit `Upload game` | Upload new game |
+| retrying | `Try again` (page/section `ErrorState`), `Retry` (inline `LoadError`/`LoadMoreStatus`) | Reload, Refresh |
+| more items | `Load more` (cursor lists), `Show more …` (nested replies/collections), `See all →` (shelf to full page) | More, View all |
+| going back | `Back to the {thing}` (`Back to the arcade`, `Back to the game`, `Back to the first page`) | `Back to game`, `‹ Back` |
+| destructive | verb + object in the dialog title (`Delete this post?`), the bare verb on the button (`Delete`), `This can't be undone.` when true | Are you sure? |
+| privacy | `Only you can see this …` | |
+
+### 6.4 Messages
+- **Load failures:** `Couldn't load {thing}.` + `Retry` (sentence, full stop). Not "Could not", not "Failed to".
+- **Network:** `Can't reach the server` / `Check your connection and try again.`
+- **Validation:** say what is allowed, not what is wrong: `3–24 characters: letters, numbers and underscores.`, `At least 8 characters.`, `Title is required.`
+- **Server errors:** `errorMessage(err)` (the server's sentence), never a status code alone.
+- **Counts:** `formatCount` (`1.2k`), `plural(n, "game", "games")`; never "game(s)".
+- **Dates:** `formatDate` (the viewer's locale with a short month: `Dec 18, 2026` in en-US), `formatMonthYear` for "Joined".
+
+---
+
+## 7. Platform constraints
+- **Sandboxed game iframe:**
+  - Games run in `sandbox` iframes. The UI never styles or reads inside them.
+  - Player controls live in the bar outside the frame.
+  - The native menu's Screenshot and Controls items dispatch `PLAYER_SCREENSHOT_EVENT` and `PLAYER_CONTROLS_EVENT`, and do nothing when no player is mounted (finding A4).
+- **Desktop hash router:**
+  - Never use bare `href="#id"` for in-page jumps without a click handler that calls `preventDefault`. The skip link and the Docs table of contents do this.
+  - Shared URLs use `appShareUrl` (the server origin), not `#/` URLs.
+- **Native menu:** it only navigates (`ROUTES` in `apps/desktop/src/nativeMenu.ts`) or dispatches events. Every menu destination must be a real route with an `h1`, so F048 can land focus there.
+- **Shared package:**
+  - `apps/desktop/src/__tests__` render the real UI. Selectors they rely on include `main h1`, `.pf-creators h1`, `main a.pf-chip`, `.pf-post__pinned`, `.pf-tag-tile`, `.pf-alert--error`, `[role="alert"]`, `[role="status"]`, `label[for="pf-search-input"]`, the footer and sheet link texts, `Browse games`, `Creators` and `Recently active`.
+  - A UI change that alters any of these must say so in its spec.
+- **ASCII-only source in new UI files:** non-ASCII text (`…`, `→`, `✎`, `·`) is built with `String.fromCodePoint`.
+- **Desktop chrome:** `apps/desktop/src/desktop.css` (`.pfd-*`) uses the `--pf-*` tokens with fallbacks.
+
+---
+
+## 8. Known gaps and inconsistencies
+Each gap is tracked in the audit with a file:line reference and a fix.
+
+| Id | Gap |
+|---|---|
+| G1 | No spacing tokens. Gaps and paddings are written out in raw px (§ 2.5). |
+| G2 | No type scale: 31 `font-size` values, and five below `0.72rem` (§ 2.4). Seven `h1` sizes (V1). 34 `!important`s, mostly on heading sizes. |
+| G3 | 38 raw hex colours outside `:root`, including near-duplicate tints and five spellings of on-accent text (§ 2.1). |
+| G4 | Raw radii and z-indexes (§ 2.2, § 2.3). |
+| G5 | Off-scale breakpoints (§ 3). |
+| G6 | Four tab implementations with three selected styles (§ 4.6). |
+| G7 | Focus-reset rules for programmatic targets are written per component, more than 20 times. A shared `.pf-focus-target` class would replace them (review 9's CSS test asserts two of them by name). |
+| G8 | Four local reduced-motion checks instead of `scrollBehavior()` (§ 2.6). |
+| G9 | No placeholder colour token. Browsers apply their defaults; they currently pass contrast, but nothing guarantees it. |
+| G10 | Not every page uses `PageHeader` (§ 4.7). |
+
+## 9. Changelog
+- **2026-12-18:** first version, from the code at `f223feb`, F034, F041/F048 and reviews 1–16. It goes with AUDIT-2026-12-18-1 and UI-POLISH-1.
