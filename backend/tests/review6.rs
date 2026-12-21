@@ -434,6 +434,11 @@ async fn l3_hidden_mutes_do_not_count_and_can_be_removed() {
     assert_eq!(mute_rows(&t, &kai_id).await, 500);
     let r = send_empty(&t, Method::PUT, &game_mute_uri(&fresh), Some(&kai)).await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    // F040: the shared cap's message.
+    assert_eq!(
+        r.json()["error"]["message"],
+        webgame_server::notifications::MUTE_CAP_MESSAGE
+    );
 
     // The creator unpublishes both games: the two mutes vanish from the list and the cap.
     set_published(&t, &mia, &hidden, false).await;
@@ -451,6 +456,10 @@ async fn l3_hidden_mutes_do_not_count_and_can_be_removed() {
     let extra = game(&t, &mia, "Extra", true).await;
     let r = send_empty(&t, Method::PUT, &game_mute_uri(&extra), Some(&kai)).await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        r.json()["error"]["message"],
+        webgame_server::notifications::MUTE_CAP_MESSAGE
+    );
 
     // DELETE works whatever the game's visibility.
     let r = send_empty(&t, Method::DELETE, &game_mute_uri(&hidden), Some(&kai)).await;

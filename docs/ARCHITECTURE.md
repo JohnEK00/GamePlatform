@@ -2208,6 +2208,7 @@ Search page with the F036 tags index (spec: `docs/features/F033-search-page.md`;
     WHERE g.published = 1 AND t.tag LIKE ?2 ESCAPE '\';
     ```
   - **Counts** (`GET /api/search`): four capped counts, each `SELECT COUNT(*) FROM (SELECT 1 FROM … WHERE … LIMIT 1001)` and then `min(n, 1000)` in Rust. Games reuse `games::list_filter` with only `q` set (so the count equals what `GET /api/games?q=` would page through); people, collections and tags reuse the `WHERE` clauses above (tags: `SELECT t.tag … GROUP BY t.tag LIMIT 1001` inside).
+  - **As shipped in F040 (filtered tag `total` and capped count):** both now take the matching tags from one pass over the `(tag, game_id)` index (`t.tag LIKE ?2 ESCAPE` grouped by tag), and keep a tag only if `EXISTS` a published game carrying it (stopping at the first; the published-id set is built at most once per query). Results equal the `JOIN … GROUP BY` form above (`filtered_tag_counts_match_the_group_by_form`). `search dragon castle` 60 → 34 ms at the F049 scale.
   - **`GET /api/games?sort=relevance`** (`games.rs`). When `q` is non-empty, `list_games` uses this `ORDER BY` and appends its four binds after the `list_filter` binds (before `LIMIT`/`OFFSET`); the count query is unchanged:
     ```sql
     ORDER BY CASE WHEN g.title LIKE ? ESCAPE '\' THEN 0          -- like_escape(q)
@@ -3372,7 +3373,7 @@ There is one migration, `0036_f040.sql`, after which the next free number become
   - The heart handler order: auth → `REPLY_META_SQL` (404) → `Limit::Heart` → own reply (422) → `blocks::ensure_can_interact(actor, [reply author])` (403) → `REPLY_HEART_INSERT_SQL` → `notify_pool` (`Kind::PostReplyHeart`, `Dedupe::Actor`, `group_key` = `reply:{id}`, `post_id` = the reply's post, `event_post_reply_id` = the reply) → `REPLY_HEARTS_SQL`.
   - The un-heart handler: auth → 404 → `Limit::Heart` → `REPLY_UNHEART_SQL` → `retract_pool(author, PostReplyHeart, reply:{id}, actor)` → `REPLY_HEARTS_SQL`.
   - Routes: `.route("/post-replies/{id}/heart", put(heart_post_reply).delete(unheart_post_reply))`.
-- **`Post.notificationsMuted`** (`routes/posts.rs`): `Option<bool>` with `skip_serializing_if = "Option::is_none"`. Only `get_post` sets it (`POST_MUTED_SQL` when signed in, else `false`). `posts_for` and every list leave it `None`, so lists gain no per-item probe.
+- **`Post.notificationsMuted`** (`routes/posts.rs`): `Option<bool>` with `skip_serializing_if = "Option::is_none"`. Only `get_post` sets it (as shipped: a column of `post_permalink_sql()`, the post's own row query, when signed in, so the permalink keeps its query count; else `false`). `posts_for` and every list leave it `None`, so lists gain no per-item probe.
 - **Explore collections exclusion** (`collections_snapshot.rs`, `routes/collections.rs`):
   ```sql
   -- explore_rows_sql(): the snapshot refresh; explore_ids_sql() with c.owner_id added (same WHERE and ORDER BY)

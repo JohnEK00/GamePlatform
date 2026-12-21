@@ -168,7 +168,9 @@ export function NotificationsPage() {
     const texts =
       action.target === "game"
         ? { muted: muteToastText.gameMuted(title), unmuted: muteToastText.gameUnmuted(title) }
-        : { muted: muteToastText.threadMuted, unmuted: muteToastText.threadUnmuted };
+        : action.target === "post"
+          ? { muted: muteToastText.postMuted, unmuted: muteToastText.postUnmuted }
+          : { muted: muteToastText.threadMuted, unmuted: muteToastText.threadUnmuted };
     const undo = async () => {
       try {
         await setMute(action.target, action.id, false);

@@ -278,8 +278,8 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F049 | Full-text search: FTS5 trigram candidate indexes for games and collections, results identical to today (with F050 and F052 in one quality round) | S | shipped |
 | F050 | Tag collections cost: the 16 hottest tags' collection lists from a snapshot (folded into F049) | S | shipped |
 | F052 | Feed and comments cost: an (actor, kind, id) index for the feed, comment counts from existing indexes (folded into F049) | S | shipped |
-| F042b | Block users, part 2: block from posts, replies and comments; hide blocked curators' collections; `Blocked` on follower lists (F042 follow-up; one round with F040) | S | specced |
-| F040 | Post threads 2: mute a post's notifications and hearts on replies (with F042b) | S | specced |
+| F042b | Block users, part 2: block from posts, replies and comments; hide blocked curators' collections; `Blocked` on follower lists (F042 follow-up; one round with F040) | S | shipped |
+| F040 | Post threads 2: mute a post's notifications and hearts on replies (with F042b) | S | shipped |
 | F053 | Edit posts and replies: a 24-hour edit window with an `Edited` label, mentions re-resolved | S | proposed |
 | F054 | #tags in posts: link `#tag` to tag pages, and a Posts section on tag pages | M | proposed |
 | F055 | Saved posts: bookmark posts privately and read them on a `/me/saved` page | S | proposed |
@@ -714,7 +714,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: attaching no longer requires visiting the game or collection page first, and a half-written dev log survives a page change.
 - **Areas**: frontend only (dialog, composer, local draft). No backend changes: F030's `POST /api/posts` already takes either id.
 
-### F040: Post threads 2: mute a post and hearts on replies (S, specced → [spec](features/F040-post-mutes-reply-hearts-and-blocks-2.md); one M round with F042b)
+### F040: Post threads 2: mute a post and hearts on replies (S, shipped 2026-12-21 → [spec](features/F040-post-mutes-reply-hearts-and-blocks-2.md); one M round with F042b)
 - **Specced 2026-12-21.** The shape:
   - **Post mutes:** a new `post_mutes` table, `PUT`/`DELETE /api/notifications/mutes/posts/{postId}`, and `Post.notificationsMuted` on `GET /api/posts/{id}` only. A mute silences every notification whose `postId` is the post (`postReply`, `postHeart`, `postReplyHeart`, post and reply `mention`) and marks the unread ones read. Post rows join `GET /api/notifications/mutes`, and one cap of 500 now covers games, threads and posts.
   - **Reply hearts:** `post_reply_hearts`, `post_replies.hearts`, `PUT`/`DELETE /api/post-replies/{id}/heart` (`Limit::Heart`, 403 on a block with the reply's author), `PostReply.hearts`/`myHeart`, and the kind `postReplyHeart` (per reply, actor dedupe) under the existing `postHearts` switch.
@@ -770,7 +770,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: with posts and replies (F030/F031) players talk to each other directly. A personal block is the basic safety tool every social platform needs, and it doesn't wait for an admin.
 - **Areas**: backend (`user_blocks` table, `PUT`/`DELETE /api/users/{u}/block`, `GET /api/users/me/blocks`; checks in the follow, reply, comment, heart and notification write paths and read-time filters), frontend (block buttons, collapsed items, Settings list), desktop (verification). No engine changes.
 
-### F042b: Block users, part 2 (S, specced inside F040 → [spec](features/F040-post-mutes-reply-hearts-and-blocks-2.md) § 0.10–0.12; added 2026-12-14; split out of F042)
+### F042b: Block users, part 2 (S, shipped 2026-12-21 with F040 → [spec](features/F040-post-mutes-reply-hearts-and-blocks-2.md) § 0.10–0.12; added 2026-12-14; split out of F042)
 - **Specced 2026-12-21, as one round with F040.** The shape:
   - `Block` (`Block @{u}`) next to `Report` on posts, post replies and comments, opening the F042a dialog from one app-level host (`BlockActionProvider`). After a block, every item by that user on the page collapses, and focus lands on the placeholder's `Show`.
   - Explore collections (a per-request exclusion over the snapshot, which now keeps owner ids) and collection search (a `NOT EXISTS` on the owner, `LIKE` and FTS forms) leave out blocked curators, with correct totals.

@@ -1107,16 +1107,31 @@ fn assert_items_by_collection(plan: &[String], label: &str) {
 }
 
 /// Review 14 H1: the collections search reads `collections.published_games` and no
-/// `collection_games` / `games` row (no correlated subquery).
+/// `collection_games` / `games` row (no correlated subquery other than the F040 block probe).
 fn assert_collections_only(plan: &[String], label: &str) {
     assert!(has(plan, |d| d == "SCAN c"), "{label}: {plan:?}");
+    // F040: the one subquery is the viewer's block probe, by `user_blocks`' primary key.
+    assert!(has(plan, |d| d == BLOCK_PROBE), "{label}: {plan:?}");
+    let rest = without_block_probe(plan);
     assert!(
-        !has(plan, |d| d.contains("SUBQUERY 1")
+        !has(&rest, |d| d.contains("SUBQUERY")
             || d.contains(" cg ")
             || d.starts_with("SEARCH g")
             || d.starts_with("SCAN g")),
         "{label}: {plan:?}"
     );
+}
+
+/// F040: `bl` by its primary key (the collections block probe).
+const BLOCK_PROBE: &str =
+    "SEARCH bl USING COVERING INDEX sqlite_autoindex_user_blocks_1 (blocker_id=? AND blocked_id=?)";
+
+/// F040: the plan without the block probe's subquery header and its `bl` search.
+fn without_block_probe(plan: &[String]) -> Vec<String> {
+    plan.iter()
+        .filter(|d| !d.starts_with("SEARCH bl ") && !d.contains("SCALAR SUBQUERY"))
+        .cloned()
+        .collect()
 }
 
 /// The tags statements read `game_tags` once through a covering index and the published ids
@@ -1232,7 +1247,16 @@ async fn search_query_plans_with_statistics() {
         assert!(!has(&plan, |d| d.starts_with("SCAN u")), "{plan:?}");
         assert_collections_only(&plan, "collections page");
         let plan = plan_of(conn, &collections_total_sql(false), &cols[..3]).await;
-        assert_eq!(plan, ["SCAN c"], "collections total");
+        // F040: plus the block probe.
+        assert!(
+            has(&plan, |d| d == BLOCK_PROBE),
+            "collections total: {plan:?}"
+        );
+        assert_eq!(
+            without_block_probe(&plan),
+            ["SCAN c"],
+            "collections total: {plan:?}"
+        );
         let plan = plan_of(conn, &collections_capped_sql(false), &cols[..3]).await;
         assert_collections_only(&plan, "collections count");
 

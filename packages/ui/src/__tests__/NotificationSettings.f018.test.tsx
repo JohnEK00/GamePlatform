@@ -78,7 +78,8 @@ describe("Settings → Notifications (F018)", () => {
 
   it("Muted: empty state", async () => {
     await setup();
-    expect(await screen.findByText("You haven't muted any games or threads.")).toBeTruthy();
+    // F040 section 0.9: the list covers posts too.
+    expect(await screen.findByText("You haven't muted any games, threads or posts.")).toBeTruthy();
     expect(within(mutedSection()!).getByRole("heading", { level: 3, name: "Muted" })).toBeTruthy();
   });
 
@@ -118,7 +119,7 @@ describe("Settings → Notifications (F018)", () => {
     fireEvent.click(within(section).getByRole("button", { name: "Unmute Space Dodge" }));
     expect(unmuteGame).toHaveBeenCalledWith("g1");
     expect(await screen.findByText("You'll get notifications for Space Dodge again")).toBeTruthy();
-    expect(await screen.findByText("You haven't muted any games or threads.")).toBeTruthy();
+    expect(await screen.findByText("You haven't muted any games, threads or posts.")).toBeTruthy();
   });
 
   it("Muted: shows the count line from 400 mutes on", async () => {

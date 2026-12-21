@@ -10,9 +10,11 @@ import {
   BLOCKED_USERS_INTRO,
   BLOCKED_USERS_LOADING,
   BLOCKED_USERS_TITLE,
+  blockActionLabel,
   blockButtonLabel,
   blockDialogTitle,
   blockedIdsOf,
+  blockedItemKey,
   blockedNoticeTitle,
   blockedToast,
   blockRateLimitText,
@@ -51,7 +53,8 @@ describe("blocks.ts (F042)", () => {
     expect(BLOCK_DIALOG_POINTS).toEqual([
       "You'll stop following each other, and neither of you can follow the other.",
       "Neither of you can reply to, heart or comment on the other's posts, comments and games.",
-      "Their posts, replies, comments and screenshots will be hidden from you, and you won't get notifications from them.",
+      // F042b (F040 spec section 0.10): collections were added.
+      "Their posts, replies, comments, screenshots and collections will be hidden from you, and you won't get notifications from them.",
     ]);
     expect(BLOCK_DIALOG_NOTE).toBe(
       "They won't be notified, but they may notice they can't follow you or reply to you. You can unblock them at any time in Settings.",
@@ -89,15 +92,24 @@ describe("blocks.ts (F042)", () => {
     expect(showBlocksCount(900)).toBe(true);
   });
 
+  // F042b (F040 spec section 0.14) changed both answers.
   it("Help entries", () => {
     expect(HELP_BLOCK_HOW).toEqual({
       q: "How do I block someone?",
-      a: `Open their profile and choose Block. You can see and unblock everyone you've blocked in Settings ${String.fromCharCode(0x2192)} Blocked users.`,
+      a: `Open their profile and choose Block, or choose Block on one of their posts, replies or comments. You can see and unblock everyone you've blocked in Settings ${String.fromCharCode(0x2192)} Blocked users.`,
     });
     expect(HELP_BLOCK_WHAT.q).toBe("What happens when I block someone?");
     expect(HELP_BLOCK_WHAT.a).toBe(
-      "You stop following each other, and neither of you can follow, reply to, heart or comment on the other's posts, comments and games. Their posts, replies and comments are hidden from you (you can still choose Show), and you won't get notifications from them. They aren't notified. Blocking doesn't remove anything they already posted; report it if it breaks the rules.",
+      "You stop following each other, and neither of you can follow, reply to, heart or comment on the other's posts, replies, comments and games. Their posts, replies, comments and collections are hidden from you (you can still choose Show), and you won't get notifications from them. They aren't notified. Blocking doesn't remove anything they already posted; report it if it breaks the rules.",
     );
+  });
+
+  it("F042b: the block action label and the placeholder key", () => {
+    expect(blockActionLabel("sam")).toBe("Block @sam");
+    expect(blockedItemKey("reply", "r1")).toBe("reply:r1");
+    expect(blockedItemKey("collection", "c1")).toBe("collection:c1");
+    expect(showItemLabel("collection")).toBe("Show collection");
+    expect(showItemAriaLabel("collection", "sam")).toBe("Show collection by @sam");
   });
 
   it("isValidBlockedUser", () => {

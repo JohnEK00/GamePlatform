@@ -173,6 +173,15 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
       },
       // F046 section 0.13.
       { q: MENTION_HELP_QUESTION, a: MENTION_HELP_ANSWER },
+      // F040 section 0.14.
+      {
+        q: "How do I stop notifications from one post?",
+        a: "Open the post and choose Mute post, or choose Mute this post on one of its notifications. You won't get notifications about replies, hearts or mentions in that post. Unmute it on the post, or in Settings under Notifications, Muted.",
+      },
+      {
+        q: "Can I heart a reply?",
+        a: "Yes. Press the heart under any reply that isn't yours. The person who wrote it gets a notification unless they've turned off Hearts on my posts.",
+      },
     ],
   },
   {

@@ -902,7 +902,12 @@ async fn mute_cap_is_500_and_re_mute_is_not_counted() {
     .unwrap();
     assert_eq!(mute_rows(&t, &kai_id).await, 500);
 
-    let cap = "You can mute at most 500 games and threads; unmute some in Settings";
+    // F040: the shared cap's message (games, threads and posts).
+    let cap = webgame_server::notifications::MUTE_CAP_MESSAGE;
+    assert_eq!(
+        cap,
+        "You can mute at most 500 games, threads and posts; unmute some in Settings"
+    );
     for uri in [game_mute_uri(&g), thread_mute_uri(&root)] {
         let r = send_empty(&t, Method::PUT, &uri, Some(&kai)).await;
         assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{uri}");
@@ -960,6 +965,10 @@ async fn mute_list_order_shape_and_visibility() {
     assert_eq!(game_row["threadId"], Value::Null);
     assert_eq!(game_row["excerpt"], Value::Null);
     assert_eq!(game_row["path"], format!("/games/{g1}"));
+    // F040: game and thread rows carry `post: null`.
+    assert_eq!(game_row["post"], Value::Null);
+    assert_eq!(thread["post"], Value::Null);
+    assert!(game_row.get("post").is_some() && thread.get("post").is_some());
 
     // An invisible game's mute is kept but not listed; it comes back on re-publish.
     let patch = |published: bool| {

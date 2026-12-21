@@ -34,7 +34,8 @@ const commentMention = (over: Partial<Notification> = {}): Notification =>
 describe("mention notifications (F046 section 0.5)", () => {
   it("is a known kind", () => {
     expect(NOTIFICATION_KINDS).toContain("mention");
-    expect(NOTIFICATION_KINDS[NOTIFICATION_KINDS.length - 1]).toBe("mention");
+    // F040 appends "postReplyHeart" after it.
+    expect(NOTIFICATION_KINDS.slice(-2)).toEqual(["mention", "postReplyHeart"]);
     expect(isKnownNotification(postMention())).toBe(true);
   });
 
@@ -70,12 +71,16 @@ describe("mention notifications (F046 section 0.5)", () => {
     expect(shown.body).toBe("Mia mentioned you in a post");
   });
 
-  it("muteActionFor: comment -> the thread; post and reply -> null", () => {
+  // F040 section 0.8 changed post and reply mentions: they mute their post.
+  it("muteActionFor: comment -> the thread; post and reply -> the post", () => {
     expect(muteActionFor(commentMention())).toEqual({ target: "thread", id: "c1", label: "Mute thread on Pixel Peaks" });
     expect(muteActionFor(commentMention({ threadId: null }))).toBeNull();
-    expect(muteActionFor(postMention())).toBeNull();
-    expect(muteActionFor(replyMention())).toBeNull();
+    const post = { target: "post", id: postMention().postId, label: "Mute this post" };
+    expect(post.id).toBeTruthy();
+    expect(muteActionFor(postMention())).toEqual(post);
+    expect(muteActionFor(replyMention())).toEqual({ ...post, id: replyMention().postId });
     // A post mention never offers a thread mute, even with stray fields.
-    expect(muteActionFor(postMention({ threadId: "c9" }))).toBeNull();
+    expect(muteActionFor(postMention({ threadId: "c9" }))).toEqual(post);
+    expect(muteActionFor(postMention({ postId: null, threadId: "c9" }))).toBeNull();
   });
 });

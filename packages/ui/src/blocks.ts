@@ -12,8 +12,8 @@ export const BLOCKS_COUNT_FROM = 900;
 /** The server's 403 message for any interaction refused by a block (either direction). */
 export const BLOCKED_SERVER_MESSAGE = "You can't interact with this user";
 
-/** What a collapsed item is (section 0.13). */
-export type BlockedItemKind = "post" | "reply" | "comment" | "screenshot";
+/** What a collapsed item is (section 0.13). F042b (F040 spec section 0.11) adds "collection". */
+export type BlockedItemKind = "post" | "reply" | "comment" | "screenshot" | "collection";
 
 // ---------- Profile controls and the dialog (section 0.12) ----------
 
@@ -22,11 +22,17 @@ export const UNBLOCK_BUTTON_TEXT = "Unblock";
 export const blockButtonLabel = (u: string) => `Block @${u}`;
 export const unblockButtonLabel = (u: string) => `Unblock @${u}`;
 
+/** F042b (F040 spec section 0.10): the accessible name of `Block` on a post, a reply or a comment. */
+export const blockActionLabel = (u: string) => `Block @${u}`;
+/** F042b: the root attribute value of a collapsed item (`{kind}:{id}`), for focus after a block. */
+export const blockedItemKey = (kind: BlockedItemKind, id: string) => `${kind}:${id}`;
+
 export const blockDialogTitle = (u: string) => `Block @${u}?`;
 export const BLOCK_DIALOG_POINTS: readonly string[] = [
   "You'll stop following each other, and neither of you can follow the other.",
   "Neither of you can reply to, heart or comment on the other's posts, comments and games.",
-  "Their posts, replies, comments and screenshots will be hidden from you, and you won't get notifications from them.",
+  // F042b (F040 spec section 0.10): collections were added.
+  "Their posts, replies, comments, screenshots and collections will be hidden from you, and you won't get notifications from them.",
 ];
 export const BLOCK_DIALOG_NOTE =
   "They won't be notified, but they may notice they can't follow you or reply to you. You can unblock them at any time in Settings.";
@@ -85,11 +91,12 @@ export function showBlocksCount(total: number): boolean {
 
 export const HELP_BLOCK_HOW = {
   q: "How do I block someone?",
-  a: `Open their profile and choose Block. You can see and unblock everyone you've blocked in Settings ${RIGHT_ARROW} Blocked users.`,
+  // F042b (F040 spec section 0.14): Block on posts, replies and comments.
+  a: `Open their profile and choose Block, or choose Block on one of their posts, replies or comments. You can see and unblock everyone you've blocked in Settings ${RIGHT_ARROW} Blocked users.`,
 } as const;
 export const HELP_BLOCK_WHAT = {
   q: "What happens when I block someone?",
-  a: "You stop following each other, and neither of you can follow, reply to, heart or comment on the other's posts, comments and games. Their posts, replies and comments are hidden from you (you can still choose Show), and you won't get notifications from them. They aren't notified. Blocking doesn't remove anything they already posted; report it if it breaks the rules.",
+  a: "You stop following each other, and neither of you can follow, reply to, heart or comment on the other's posts, replies, comments and games. Their posts, replies, comments and collections are hidden from you (you can still choose Show), and you won't get notifications from them. They aren't notified. Blocking doesn't remove anything they already posted; report it if it breaks the rules.",
 } as const;
 
 // ---------- Validation ----------

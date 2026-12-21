@@ -211,7 +211,7 @@ Tests assert the texts, orders, ids and attributes below verbatim. `·` is U+00B
 - The post card actions row wraps as today; `Mute post` and `Block` wrap with it.
 - Reply and comment link buttons keep the 44 px hit area at 640 px and below (UI-POLISH-1).
 - The collapsed collection card keeps the card's cell size at every grid width.
-- The Settings → Muted post row stacks like the thread rows at 480 px.
+- The Settings → Muted post row stacks like the thread rows (at 520 px).
 
 ## 1. Goal and user stories
 **Goal:** let people control busy conversations (mute a post, appreciate a reply) and act on someone at the moment they misbehave (block from the item), and make follow lists a place to find people to follow.
@@ -268,7 +268,7 @@ Tests assert the texts, orders, ids and attributes below verbatim. `·` is U+00B
     - `Kind::ALL` length 12;
     - the F018 cap message in `tests/f018.rs` and `tests/review6.rs` becomes `MUTE_CAP_MESSAGE`;
     - the F018 `NotificationMute` comparisons tolerate `"post": null`;
-    - `tests/f049.rs` collection plan assertions gain the block probe (§ 6). Every other plan test passes unchanged.
+    - `tests/f049.rs` collection plan assertions gain the block probe (§ 6). (As shipped: the `f033` collection plan tests gain the block probe too.)
 11. **`tests/f040.rs`** (§ 6).
 
 **Acceptance:** from `backend/`: `CARGO_INCREMENTAL=0 cargo test -j 2` (every suite), `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`, then `cargo test --release --test f040 -- --ignored --nocapture f040_cost` with the baseline and after tables in the hand-off. No new crates.
@@ -392,8 +392,8 @@ None. Not dispatched.
     - `POST_MUTES_LIST_SQL`: `pm` through `idx_post_mutes_user_created (user_id=?)`, `p` through `sqlite_autoindex_posts_1 (id=?)`, `u` through `sqlite_autoindex_users_1 (id=?)`, and no temp B-tree;
     - `REPLY_HEART_INSERT_SQL`: `post_replies` by `sqlite_autoindex_post_replies_1 (id=?)`; `MY_REPLY_HEARTS_SQL`: `json_each` first, then `sqlite_autoindex_post_reply_hearts_1 (reply_id=? AND user_id=?)`;
     - `post_replies_page_sql()` keeps the F031 plan (`idx_post_replies_post_created`, no temp B-tree) with the new column;
-    - `IS_FOLLOWING_SQL` (follow lists): `sqlite_autoindex_follows_1 (follower_id=? AND followee_id=?)`;
-    - `explore_rows_sql()`: the same plan as `explore_ids_sql()` (review 13);
+    - `IS_FOLLOWING_SQL` (follow lists): `sqlite_autoindex_follows_1 (follower_id=? AND followee_id=?)`; (as shipped: with statistics SQLite may pick `idx_follows_followee_follower (followee_id=? AND follower_id=?)`, the same point lookup; the test accepts either)
+    - `explore_rows_sql()`: the same plan as `explore_ids_sql()` (review 13); (as shipped: same plan, but no longer covering, since `owner_id` is read from the row)
     - the collection search page, total and capped count, `LIKE` and FTS forms: today's plans (F049), plus `bl` through `sqlite_autoindex_user_blocks_1 (blocker_id=? AND blocked_id=?)`.
   - **Every statement:** no `SCAN` of `post_mutes`, `post_reply_hearts`, `post_replies`, `notifications`, `follows` or `user_blocks`.
 - **Cost test `f040_cost`** (`#[ignore]`):
@@ -444,3 +444,21 @@ As listed in § 4 desktop-dev.
 6. Open Kai's followers: every row has Follow, Mia's own row says `You`, and Sam (if listed) shows `Blocked`.
 7. Keyboard only: steps 2 and 4, with focus visible throughout. At 375 px, the post actions row wraps and the follow list rows keep the button on the right.
 8. On desktop, steps 1, 2 and 4 against a LAN server; the OS notification for the reply heart shows no reply text.
+
+## Implementation notes (as shipped, 2026-12-21)
+
+- **Backend:** migration `0036_f040.sql` (verbatim from ARCHITECTURE), `notifications.rs`, `routes/{notifications,post_replies,posts,collections,search,follows}.rs`, `collections_snapshot.rs`. Tests: `tests/f040.rs` (17 tests plus `f040_query_plans_with_statistics`) and the ignored `tests/f040/cost.rs`; f018/review6 cap message, f049/f033 collection plans gain the block probe, f043 whole-object comparison, f008 trigger list.
+- **Frontend:** `MutePostButton`, `BlockActionProvider`/`useBlockAction`/`BlockItemButton`/`ProfileBlockScope` in `Block.tsx`, reply hearts in `PostThread`/`HeartButton`, collapse in `CollectionCard`, Follow buttons on `FollowListPage`, `postReplyHeart` in `notifications.ts`, post rows in `MutedList`, Help entries. 13 new test files.
+- **Desktop:** `f040.desktop.test.tsx` (5 tests); `WebGameProviders` already includes `BlockActionProvider`, so no source change.
+
+**Departures**
+1. **Profile pages:** items written by the profile's user show no per-item `Block` (`ProfileBlockScope`); the header's Block covers them. Items by others keep theirs.
+2. **Focus after a block from content** runs from an effect after the dialog's closing commit, then one animation frame (found by the desktop test). Order: that item's placeholder, any placeholder for the user, `#pf-main`.
+3. **`Post.notificationsMuted`** is a column of the permalink's own row query (`post_permalink_sql()`), not a separate `POST_MUTED_SQL` probe; `post_muted` is gone.
+4. **`PostPage`** keeps `notificationsMuted` across the lock toggle (the lock response doesn't carry it).
+5. **Reply link buttons** get the 44 px target at <= 640 px (missed by UI-POLISH-1).
+6. **`MutePostButton`** hides when the notifications API is unsupported (the F018 rule). Its visible text on `/notifications` is `Mute this post`.
+7. **Plans:** `IS_FOLLOWING_SQL` may use `idx_follows_followee_follower` with statistics (same point lookup). `explore_rows_sql()` keeps the `explore_ids_sql()` plan but is no longer covering.
+8. **Extra (review 17 follow-up):** the filtered tag `total`/capped count now find matching tags from the `(tag, game_id)` index and probe for one published game each. `search dragon castle` 60.4 -> 34.2 ms (budget 60 kept); results proven equal on 15 terms.
+
+**Measured** (release, `f040_cost`, medians of 20): reply heart 1.11 ms (budget 10); mute post with 50 unread 0.83 (10); mutes list of 500 2.57 (30); notifications limit 50 1.77 (10); collections with 1,000 blocks p1 / last 2.35 / 2.84 (5); search/collections `pixel` p2 with 1,000 blocks 19.9 (45); followers page 0.38 (5); permalink 0.25 vs baseline 0.24. The baselines in `cost.rs` are hard-coded medians from this machine, and the permalink budget (baseline x 1.1) has about 24 us of headroom; expect it to need re-baselining on other hardware.

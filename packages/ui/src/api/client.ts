@@ -90,6 +90,8 @@ import type {
   PostReply,
   CreatePostReplyRequest,
   PostHeartResponse,
+  PostReplyHeartResponse,
+  FollowListUser,
   SearchCounts,
   PersonResult,
   SearchQuery,
@@ -649,10 +651,11 @@ export class ApiClient {
   setFollowing(username: string, follow: boolean): Promise<FollowResponse> {
     return follow ? this.followUser(username) : this.unfollowUser(username);
   }
-  listFollowers(username: string, query: PageQuery = {}): Promise<Page<UserRef>> {
+  /** F040: items carry `isFollowing` for the viewer (older servers omit it). */
+  listFollowers(username: string, query: PageQuery = {}): Promise<Page<FollowListUser>> {
     return this.request(`/api/users/${encodeURIComponent(username)}/followers`, { query: { page: query.page, perPage: query.perPage } });
   }
-  listFollowing(username: string, query: PageQuery = {}): Promise<Page<UserRef>> {
+  listFollowing(username: string, query: PageQuery = {}): Promise<Page<FollowListUser>> {
     return this.request(`/api/users/${encodeURIComponent(username)}/following`, { query: { page: query.page, perPage: query.perPage } });
   }
   /** F035: the Explore creators directory (public). Sends only present keys, in the order sort, page, perPage. */
@@ -759,6 +762,14 @@ export class ApiClient {
   /** Idempotent; never 404s. */
   unmuteThread(commentId: string): Promise<MuteState> {
     return this.request(`/api/notifications/mutes/threads/${encodeURIComponent(commentId)}`, { method: "DELETE" });
+  }
+  /** F040: idempotent. Marks the caller's unread notifications about the post read; 404 `Post not found`; 422 cap. */
+  mutePost(postId: string): Promise<MuteState> {
+    return this.request(`/api/notifications/mutes/posts/${encodeURIComponent(postId)}`, { method: "PUT" });
+  }
+  /** F040: idempotent; never 404s. */
+  unmutePost(postId: string): Promise<MuteState> {
+    return this.request(`/api/notifications/mutes/posts/${encodeURIComponent(postId)}`, { method: "DELETE" });
   }
 
   // ---------- F008: Collections ----------
@@ -881,6 +892,13 @@ export class ApiClient {
   /** PUT or DELETE depending on `heart`. */
   setPostHeart(id: string, heart: boolean): Promise<PostHeartResponse> {
     return heart ? this.heartPost(id) : this.unheartPost(id);
+  }
+  /**
+   * F040: PUT (heart) or DELETE (un-heart) `/api/post-replies/{id}/heart`; idempotent. PUT: 404 `Reply not found`,
+   * 422 on your own reply, 403 while a block exists with the reply's author, 429 `Limit::Heart`.
+   */
+  setPostReplyHeart(id: string, heart: boolean): Promise<PostReplyHeartResponse> {
+    return this.request(`/api/post-replies/${encodeURIComponent(id)}/heart`, { method: heart ? "PUT" : "DELETE" });
   }
   /** Author or admin: turn replies off (idempotent). Returns the post as the caller sees it. */
   lockPost(id: string): Promise<Post> {

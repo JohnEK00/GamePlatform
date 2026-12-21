@@ -12,7 +12,8 @@ const F024: NotificationSettings = { comments: true, replies: true, hearts: true
 const F031: NotificationSettings = { ...F024, postReplies: true, postHearts: false };
 
 const REPLIES = { key: "postReplies", label: "Replies to my posts", hint: "Someone replies to a post you wrote, or answers your reply on a post." };
-const HEARTS = { key: "postHearts", label: "Hearts on my posts", hint: "Someone hearts a post you wrote." };
+// F040 section 0.14: the hint now covers post replies too (the label is unchanged).
+const HEARTS = { key: "postHearts", label: "Hearts on my posts", hint: "Someone hearts a post or a post reply you wrote." };
 
 async function setup(settings: NotificationSettings) {
   localStorage.setItem("webgame.token", "tok");

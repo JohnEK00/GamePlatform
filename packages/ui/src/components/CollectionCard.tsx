@@ -2,6 +2,8 @@ import { Link } from "react-router-dom";
 import type { CollectionSummary } from "../api/types";
 import { collectionPath, gamesLabel } from "../collections";
 import { useResolveUrl } from "../context/config";
+import { blockedItemKey } from "../blocks";
+import { BlockedItem, useBlockedCollapse } from "./Block";
 import { Skeleton } from "./common";
 
 /** "🔒 Private" badge (the emoji is decorative; "Private" is visible text). */
@@ -56,14 +58,25 @@ export type CollectionCardProps = {
   showOwner?: boolean;
 };
 
-/** One link per card (the title, stretched over the card); the cover is decorative. */
-export function CollectionCard({ collection: c, showOwner = true }: CollectionCardProps) {
+/**
+ * One link per card (the title, stretched over the card); the cover is decorative. F042b (F040 spec section 0.11): a
+ * collection whose owner the viewer blocked is collapsed to a placeholder with `Show collection` (outside a
+ * `BlockRevealProvider`; never your own), which reveals the card and focuses its title link.
+ */
+export function CollectionCard(props: CollectionCardProps) {
+  const c = props.collection;
+  const { collapsed, show, focusRef } = useBlockedCollapse(c.owner?.id);
+  if (collapsed) return <BlockedItem kind="collection" username={c.owner.username} onShow={show} itemKey={blockedItemKey("collection", c.id)} />;
+  return <CollectionCardView {...props} linkRef={focusRef} />;
+}
+
+function CollectionCardView({ collection: c, showOwner = true, linkRef }: CollectionCardProps & { linkRef?: (el: HTMLElement | null) => void }) {
   return (
     <article className="pf-card pf-collection-card">
       <CollectionCover coverUrls={c.coverUrls} />
       <div className="pf-card__body">
         <h3 className="pf-card__title pf-collection-card__title">
-          <Link to={collectionPath(c)} className="pf-collection-card__link">
+          <Link to={collectionPath(c)} className="pf-collection-card__link" ref={linkRef}>
             {c.title}
           </Link>
         </h3>

@@ -78,13 +78,14 @@ describe("HelpPage (F037)", () => {
     }
   });
 
+  // F042b (F040 spec section 0.14) changed both answers.
   it("F042: the two block entries close the reporting topic, verbatim", async () => {
     await setup();
     const section = document.querySelector<HTMLElement>('section[aria-labelledby="help-reporting"]')!;
     const text = section.textContent!;
-    const how = `Open their profile and choose Block. You can see and unblock everyone you've blocked in Settings ${String.fromCharCode(0x2192)} Blocked users.`;
+    const how = `Open their profile and choose Block, or choose Block on one of their posts, replies or comments. You can see and unblock everyone you've blocked in Settings ${String.fromCharCode(0x2192)} Blocked users.`;
     const what =
-      "You stop following each other, and neither of you can follow, reply to, heart or comment on the other's posts, comments and games. Their posts, replies and comments are hidden from you (you can still choose Show), and you won't get notifications from them. They aren't notified. Blocking doesn't remove anything they already posted; report it if it breaks the rules.";
+      "You stop following each other, and neither of you can follow, reply to, heart or comment on the other's posts, replies, comments and games. Their posts, replies, comments and collections are hidden from you (you can still choose Show), and you won't get notifications from them. They aren't notified. Blocking doesn't remove anything they already posted; report it if it breaks the rules.";
     expect(within(section).getByText(how)).toBeTruthy();
     expect(within(section).getByText(what)).toBeTruthy();
     expect(text.indexOf("How do I block someone?")).toBeLessThan(text.indexOf(how));
@@ -92,14 +93,31 @@ describe("HelpPage (F037)", () => {
     expect(text.indexOf("What happens when I block someone?")).toBeLessThan(text.indexOf(what));
   });
 
-  it("F046: the mentions entry closes the posts topic, verbatim", async () => {
+  // F040 section 0.14 appends two entries after it, so it is now the third from last.
+  it("F046: the mentions entry follows How do I control notifications?, verbatim", async () => {
     await setup();
     const section = document.querySelector<HTMLElement>('section[aria-labelledby="help-posts"]')!;
     const answer =
       "Type @ and the start of a username in a post, reply or comment, then choose a person from the list. They get a notification unless they've turned off Mentions of me in Settings, and the name links to their profile. Only the first 5 people you mention in each post, reply or comment are linked and notified. People who blocked you, or whom you blocked, aren't notified and aren't suggested.";
     const qs = Array.from(section.querySelectorAll("h3")).map((h) => h.textContent);
-    expect(qs[qs.length - 1]).toBe("How do @mentions work?");
+    expect(qs.slice(-4, -1)).toEqual(["How do I control notifications?", "How do @mentions work?", "How do I stop notifications from one post?"]);
     expect(within(section).getByText(answer)).toBeTruthy();
+  });
+
+  it("F040: the post mute and reply heart entries close the posts topic, verbatim and in order", async () => {
+    await setup();
+    const section = document.querySelector<HTMLElement>('section[aria-labelledby="help-posts"]')!;
+    const hs = Array.from(section.querySelectorAll("h3"));
+    const mute = "How do I stop notifications from one post?";
+    const heart = "Can I heart a reply?";
+    expect(hs.slice(-2).map((h) => h.textContent)).toEqual([mute, heart]);
+    const answerOf = (q: string) => hs.find((h) => h.textContent === q)!.nextElementSibling!.textContent;
+    expect(answerOf(mute)).toBe(
+      "Open the post and choose Mute post, or choose Mute this post on one of its notifications. You won't get notifications about replies, hearts or mentions in that post. Unmute it on the post, or in Settings under Notifications, Muted.",
+    );
+    expect(answerOf(heart)).toBe(
+      "Yes. Press the heart under any reply that isn't yours. The person who wrote it gets a notification unless they've turned off Hearts on my posts.",
+    );
   });
 
   it("questions per topic", async () => {
@@ -126,6 +144,9 @@ describe("HelpPage (F037)", () => {
       "How do I control notifications?",
       // F046 section 0.13.
       "How do @mentions work?",
+      // F040 section 0.14.
+      "How do I stop notifications from one post?",
+      "Can I heart a reply?",
     ]);
     // F042 section 0.16: the two block entries after the existing ones.
     expect(qs("reporting")).toEqual([

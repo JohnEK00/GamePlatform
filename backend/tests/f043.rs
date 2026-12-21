@@ -706,7 +706,12 @@ async fn game_posts_list() {
     );
 
     // Each item is the GET /api/posts/{id} shape for this viewer.
-    let single = get_ok(&t, "/api/posts/p24", Some(&tok)).await;
+    // (F040: but for `notificationsMuted`, which only the permalink carries.)
+    let mut single = get_ok(&t, "/api/posts/p24", Some(&tok)).await;
+    assert_eq!(
+        single.as_object_mut().unwrap().remove("notificationsMuted"),
+        Some(Value::Bool(false))
+    );
     let listed = get_ok(&t, &format!("/api/games/{g}/posts?perPage=1"), Some(&tok)).await;
     assert_eq!(items(&listed)[0], single);
     assert_eq!(single["attachment"]["type"], "game");

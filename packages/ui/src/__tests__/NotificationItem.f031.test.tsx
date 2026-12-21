@@ -27,7 +27,8 @@ function renderItem(item: Notification, showMute = false) {
 afterEach(() => vi.restoreAllMocks());
 
 describe("NotificationItem post kinds (F031 § 0.9)", () => {
-  it("postReply: link to the reply, summary, excerpt and the 💬 glyph; no Mute", () => {
+  // F040 section 0.8: post kinds now offer Mute this post (they had none in F031).
+  it("postReply: link to the reply, summary, excerpt and the speech balloon glyph; Mute this post", () => {
     const { container } = renderItem(
       base({ id: "1", kind: "postReply", ownsThread: true, excerpt: "Can't wait for world 3!", path: "/p/p1?reply=r1" }),
       true,
@@ -41,6 +42,15 @@ describe("NotificationItem post kinds (F031 § 0.9)", () => {
     expect(glyph.textContent).toBe("💬");
     expect(glyph.getAttribute("aria-hidden")).toBe("true");
     expect(container.querySelector(".pf-notif__kind--post-heart")).toBeNull();
+    const mute = container.querySelector(".pf-notif__mute")!;
+    expect(mute.textContent).toBe("Mute this post");
+    expect(mute.getAttribute("aria-label")).toBe("Mute this post");
+    // Still only one link per item; the mute button sits after it.
+    expect(container.querySelectorAll("li a")).toHaveLength(1);
+  });
+
+  it("no Mute without a postId", () => {
+    const { container } = renderItem(base({ id: "3", kind: "postReply", postId: null, excerpt: "x", path: "/p/p1?reply=r1" }), true);
     expect(container.querySelector(".pf-notif__mute")).toBeNull();
   });
 
@@ -54,6 +64,6 @@ describe("NotificationItem post kinds (F031 § 0.9)", () => {
     expect(glyph.getAttribute("aria-hidden")).toBe("true");
     // Not the comment "♥ Creator" mark.
     expect(container.querySelector(".pf-heart-creator")).toBeNull();
-    expect(container.querySelector(".pf-notif__mute")).toBeNull();
+    expect(container.querySelector(".pf-notif__mute")!.textContent).toBe("Mute this post");
   });
 });

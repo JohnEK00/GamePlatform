@@ -2,7 +2,7 @@ import { Fragment, type MouseEvent } from "react";
 import { Link } from "react-router-dom";
 import type { Notification } from "../api/types";
 import { useApi } from "../context/config";
-import { isKnownNotification, muteActionFor, notificationParts, safeNotificationPath, screenshotThumb, type MuteAction } from "../notifications";
+import { isKnownNotification, MUTE_THIS_POST_LABEL, muteActionFor, notificationParts, safeNotificationPath, screenshotThumb, type MuteAction } from "../notifications";
 import { timeAgo } from "../util";
 import { Avatar } from "./common";
 
@@ -22,8 +22,8 @@ export type NotificationItemProps = {
   /** "panel": one-line excerpt; "page": up to 2 lines. */
   variant?: "panel" | "page";
   /**
-   * F018 § 2.3: show the "Mute game" / "Mute thread" button after the link (the full page only). Items without a
-   * mute target (follows, missing fields) get none.
+   * F018 section 2.3: show the "Mute game" / "Mute thread" (F040: "Mute this post") button after the link (the full page
+   * only). Items without a mute target (follows, missing fields) get none.
    */
   showMute?: boolean;
   /** F018: the mute button was activated. */
@@ -90,7 +90,7 @@ export function NotificationItem({ item, onActivate, variant = "panel", showMute
                 💬
               </span>
             )}
-            {item.kind === "postHeart" && (
+            {(item.kind === "postHeart" || item.kind === "postReplyHeart") && (
               <span className="pf-notif__kind pf-notif__kind--post-heart" aria-hidden="true">
                 ♥
               </span>
@@ -116,7 +116,7 @@ export function NotificationItem({ item, onActivate, variant = "panel", showMute
             if (!muteBusy) onMute?.(item, mute);
           }}
         >
-          {mute.target === "thread" ? "Mute thread" : "Mute game"}
+          {mute.target === "thread" ? "Mute thread" : mute.target === "post" ? MUTE_THIS_POST_LABEL : "Mute game"}
         </button>
       )}
     </li>

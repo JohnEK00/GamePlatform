@@ -7,7 +7,9 @@ import { useAuth } from "../context/auth";
 import { useToast } from "../context/toast";
 import { hasPostSocial, linkifyPost, postPath, repliesLinkLabel, repliesLinkText } from "../posts";
 import { errorMessage, formatDate, timeAgo } from "../util";
-import { BlockedItem, useBlockedCollapse } from "./Block";
+import { blockedItemKey } from "../blocks";
+import { BlockedItem, BlockItemButton, useBlockedCollapse } from "./Block";
+import { MutePostButton } from "./MutePostButton";
 import { Avatar, ConfirmDialog, Skeleton } from "./common";
 import { HeartButton, type HeartState } from "./HeartButton";
 import { PostAttachmentCard } from "./PostAttachmentCard";
@@ -71,7 +73,8 @@ const FLAG = String.fromCodePoint(0x2691);
  */
 export function PostCard(props: PostCardProps) {
   const { collapsed, show, focusRef } = useBlockedCollapse(props.post.author.id);
-  if (collapsed) return <BlockedItem kind="post" username={props.post.author.username} onShow={show} />;
+  if (collapsed)
+    return <BlockedItem kind="post" username={props.post.author.username} onShow={show} itemKey={blockedItemKey("post", props.post.id)} />;
   return <PostCardView {...props} rootRef={focusRef} />;
 }
 
@@ -125,6 +128,8 @@ function PostCardView({
   };
 
   const showPin = !!pinControl && isAuthor;
+  // F040 section 0.7: the permalink only, signed in, and only when the server sent the field.
+  const showMute = inThread && !!user && typeof post.notificationsMuted === "boolean";
 
   /** F045 section 0.8: pin (`on`) or unpin; the dialog (if open) closes either way. */
   const doPin = async (on: boolean) => {
@@ -184,7 +189,7 @@ function PostCardView({
       {post.body ? <PostBody body={post.body} mentions={post.mentions} /> : null}
       <PostImages post={post} />
       {post.attachment && !hideAttachment ? <PostAttachmentCard attachment={post.attachment} /> : null}
-      {(social || canDelete || showReport || showPin) && (
+      {(social || canDelete || showReport || showPin || showMute) && (
         <div className={`pf-post__actions${social ? " pf-post__actions--social" : ""}`}>
           {social && (
             <HeartButton
@@ -199,6 +204,7 @@ function PostCardView({
               <span aria-hidden="true">💬</span> {repliesLinkText(replyCount)}
             </Link>
           )}
+          {showMute && <MutePostButton postId={post.id} muted={post.notificationsMuted} authorName={name} />}
           {showPin && (
             <button
               type="button"
@@ -210,6 +216,8 @@ function PostCardView({
               {pinned ? "Unpin" : "Pin to profile"}
             </button>
           )}
+          {/* F042b (F040 spec section 0.10): right before Delete or Report. */}
+          <BlockItemButton user={author} kind="post" id={post.id} variant="button" className="pf-post__block" />
           {canDelete ? (
             <button
               type="button"

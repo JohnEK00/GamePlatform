@@ -700,6 +700,16 @@ export {
 export type { BlockedItemKind } from "./blocks";
 export type { BlockResponse, BlockedUser, BlockedIds } from "./api/types";
 
+// F040 + F042b: post mutes, reply hearts, Block on content, collapsed collections, follow-list Follow buttons
+// (PostReplyHeartResponse, MutedPost, FollowListUser come from "./api/types")
+export { BlockActionProvider, useBlockAction, BlockItemButton, blockFocusTarget, ProfileBlockScope } from "./components/Block";
+export type { BlockAction, BlockActionItem, BlockItemButtonProps } from "./components/Block";
+export { blockActionLabel, blockedItemKey } from "./blocks";
+export { MutePostButton, MUTE_POST_TEXT, UNMUTE_POST_TEXT, mutePostLabel } from "./components/MutePostButton";
+export type { MutePostButtonProps } from "./components/MutePostButton";
+export { MUTED_LIST_ERROR, MUTED_LIST_LOADING, MUTED_LIST_EMPTY } from "./components/MutedList";
+export { MUTE_THIS_POST_LABEL } from "./notifications";
+
 // F046: @mentions (MentionSuggestion, MentionSuggestions come from "./api/types")
 export {
   MENTIONS_MAX,

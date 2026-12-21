@@ -30,7 +30,8 @@ describe("BlockDialog (F042)", () => {
     expect(Array.from(dialog.querySelectorAll("li")).map((li) => li.textContent)).toEqual([
       "You'll stop following each other, and neither of you can follow the other.",
       "Neither of you can reply to, heart or comment on the other's posts, comments and games.",
-      "Their posts, replies, comments and screenshots will be hidden from you, and you won't get notifications from them.",
+      // F042b (F040 spec section 0.10): collections were added to point 3.
+      "Their posts, replies, comments, screenshots and collections will be hidden from you, and you won't get notifications from them.",
     ]);
     expect(within(dialog).getByText(
       "They won't be notified, but they may notice they can't follow you or reply to you. You can unblock them at any time in Settings.",

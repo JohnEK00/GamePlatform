@@ -9,7 +9,9 @@ import {
   BLOCK_DIALOG_CONFIRM,
   BLOCK_DIALOG_NOTE,
   BLOCK_DIALOG_POINTS,
+  blockActionLabel,
   blockButtonLabel,
+  blockedItemKey,
   blockDialogTitle,
   blockedIdsOf,
   blockedNoticeTitle,
@@ -262,12 +264,27 @@ export type BlockedItemProps = {
    * deep link or a focus request for the item still lands somewhere.
    */
   id?: string;
+  /**
+   * F042b (F040 spec section 0.10): `{kind}:{id}` of the item this placeholder replaced (`data-blocked-item`), so
+   * focus can land on its `Show` button after a block from that item.
+   */
+  itemKey?: string;
 };
 
-/** F042 section 0.13: `Hidden: you blocked @{u}.` with a `Show {kind}` button. */
-export function BlockedItem({ kind, username, onShow, id }: BlockedItemProps) {
+/**
+ * F042 section 0.13: `Hidden: you blocked @{u}.` with a `Show {kind}` button. F042b: the root carries
+ * `data-blocked-item` (with `itemKey`) and `data-blocked-user` (the username lowercased).
+ */
+export function BlockedItem({ kind, username, onShow, id, itemKey }: BlockedItemProps) {
   return (
-    <div className="pf-blocked-item" data-kind={kind} id={id} tabIndex={id ? -1 : undefined}>
+    <div
+      className="pf-blocked-item"
+      data-kind={kind}
+      data-blocked-item={itemKey}
+      data-blocked-user={username.toLowerCase()}
+      id={id}
+      tabIndex={id ? -1 : undefined}
+    >
       <p className="pf-muted pf-small">{hiddenItemText(username)}</p>
       <button type="button" className="pf-linkbtn" aria-label={showItemAriaLabel(kind, username)} onClick={onShow}>
         {showItemLabel(kind)}
@@ -289,14 +306,21 @@ export type BlockDialogProps = {
   followState?: FollowState;
   /** After a successful block (the dialog is closing). */
   onBlocked?: () => void;
+  /**
+   * F042b: where focus goes after a successful block (read when the dialog closes). Default: the blocked-profile
+   * notice heading.
+   */
+  returnFocus?: () => HTMLElement | null | undefined;
 };
+
+const noticeHeading = () => document.getElementById(BLOCKED_NOTICE_TITLE_ID);
 
 /**
  * F042 section 0.12: `Block @{u}?` with the three points and the note. Focus starts on Cancel; Escape, Cancel and the
  * backdrop close it (focus back on Block). A successful block toasts, updates the follow store, refreshes the bell and
- * moves focus to the blocked-profile notice heading.
+ * moves focus to the blocked-profile notice heading (or to `returnFocus`).
  */
-export function BlockDialog({ open, user, onClose, followState, onBlocked }: BlockDialogProps) {
+export function BlockDialog({ open, user, onClose, followState, onBlocked, returnFocus = noticeHeading }: BlockDialogProps) {
   const blocks = useBlocks();
   const follows = useFollows();
   const notifications = useNotifications();
@@ -310,7 +334,7 @@ export function BlockDialog({ open, user, onClose, followState, onBlocked }: Blo
     initialFocus: "[data-block-cancel]",
     canClose: !busy,
     preferReturnFocus: () => done.current,
-    returnFocus: () => document.getElementById(BLOCKED_NOTICE_TITLE_ID),
+    returnFocus,
   });
 
   useEffect(() => {
@@ -380,6 +404,146 @@ export function BlockDialog({ open, user, onClose, followState, onBlocked }: Blo
         </div>
       </div>
     </div>
+  );
+}
+
+// ---------- The block action on items (F042b, F040 spec section 0.10) ----------
+
+/** The item a `Block` button sits on. */
+export type BlockActionItem = { kind: BlockedItemKind; id: string };
+/** Opens the app's block dialog for `user`, from `item`. */
+export type BlockAction = (user: UserRef, item: BlockActionItem) => void;
+
+const BlockActionContext = createContext<BlockAction | null>(null);
+
+const NOOP_BLOCK_ACTION: BlockAction = () => {};
+
+function placeholderButton(attr: string, value: string): HTMLElement | null {
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>(`[${attr}]`))) {
+    if (el.getAttribute(attr) !== value) continue;
+    const b = el.querySelector<HTMLElement>("button");
+    if (b) return b;
+  }
+  return null;
+}
+
+/**
+ * Section 0.10: the `Show` button of the placeholder that replaced the item (`[data-blocked-item]`), else the first
+ * `Show` button of any placeholder for the user (`[data-blocked-user]`), else null.
+ */
+export function blockFocusTarget(username: string, item: BlockActionItem): HTMLElement | null {
+  return placeholderButton("data-blocked-item", blockedItemKey(item.kind, item.id)) ?? placeholderButton("data-blocked-user", username.toLowerCase());
+}
+
+const nextFrame = (cb: () => void) => {
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => cb());
+  else setTimeout(cb, 16);
+};
+
+type ActionState = { user: UserRef; item: BlockActionItem; open: boolean };
+
+/**
+ * F042b (F040 spec section 0.10): hosts the one block dialog of the app (items can't host it: they unmount when they
+ * collapse). `useBlockAction()` opens it. Cancel, Escape and the backdrop return focus to the opener; after a block,
+ * focus moves on the next animation frame (with `preventScroll`) to the placeholder's `Show` button
+ * (`blockFocusTarget`), else to `#pf-main`. Must sit inside `BlocksProvider`, `FollowProvider`, the notifications and
+ * toast providers.
+ */
+export function BlockActionProvider({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<ActionState | null>(null);
+  const open = useCallback<BlockAction>((user, item) => setState({ user, item, open: true }), []);
+  const onClose = useCallback(() => setState((s) => (s && s.open ? { ...s, open: false } : s)), []);
+  // Set by a successful block; acted on after the commit that closed the dialog (the store change that collapses
+  // the items was made before the close, so it has rendered by then).
+  const pendingFocus = useRef<ActionState | null>(null);
+  const onBlocked = () => {
+    pendingFocus.current = state;
+  };
+  const closed = !!state && !state.open;
+  useEffect(() => {
+    const done = pendingFocus.current;
+    if (!closed || !done) return;
+    pendingFocus.current = null;
+    const { user, item } = done;
+    nextFrame(() => {
+      const target = blockFocusTarget(user.username, item);
+      if (target) {
+        target.focus({ preventScroll: true });
+        return;
+      }
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active !== document.body && active.isConnected) return;
+      document.getElementById("pf-main")?.focus({ preventScroll: true });
+    });
+  }, [closed, state]);
+  return (
+    <BlockActionContext.Provider value={open}>
+      {children}
+      {state && (
+        <BlockDialog
+          open={state.open}
+          user={state.user}
+          onClose={onClose}
+          onBlocked={onBlocked}
+          // After a block, focus moves on the frame after the closing commit (the effect above).
+          returnFocus={() => null}
+        />
+      )}
+    </BlockActionContext.Provider>
+  );
+}
+
+const ProfileBlockScopeContext = createContext<string | null>(null);
+
+/**
+ * F042b: the profile page of `userId`. Inside it, `BlockItemButton` renders nothing on that user's own items (the
+ * profile header's Block covers them); items by other users keep theirs.
+ */
+export function ProfileBlockScope({ userId, children }: { userId: string; children: ReactNode }) {
+  return <ProfileBlockScopeContext.Provider value={userId}>{children}</ProfileBlockScopeContext.Provider>;
+}
+
+/** Section 0.10: opens the app's block dialog; a no-op outside `BlockActionProvider`. */
+export function useBlockAction(): BlockAction {
+  return useContext(BlockActionContext) ?? NOOP_BLOCK_ACTION;
+}
+
+export type BlockItemButtonProps = {
+  /** The item's author. */
+  user: UserRef;
+  kind: BlockedItemKind;
+  /** The item's id (`data-blocked-item="{kind}:{id}"` on its placeholder). */
+  id: string;
+  /** `button`: a ghost small button (post cards); `link`: a link button (replies and comments). */
+  variant: "button" | "link";
+  className?: string;
+};
+
+/**
+ * Section 0.10: `Block` on a post, a reply or a comment. Renders nothing signed out, when blocks aren't supported, on
+ * your own item, when the author is already blocked (a revealed item), on the author's own profile page
+ * (`ProfileBlockScope`) or outside `BlockActionProvider`.
+ */
+export function BlockItemButton({ user, kind, id, variant, className }: BlockItemButtonProps) {
+  const action = useContext(BlockActionContext);
+  const profileOwner = useContext(ProfileBlockScopeContext);
+  const blocks = useBlocks();
+  const { user: me } = useAuth();
+  if (!action || !blocks.supported || !me) return null;
+  if (profileOwner && profileOwner === user.id) return null;
+  if (me.id === user.id || me.username.toLowerCase() === user.username.toLowerCase()) return null;
+  if (blocks.isBlocked(user.id)) return null;
+  const base = variant === "button" ? "pf-btn pf-btn--ghost pf-btn--sm" : "pf-linkbtn";
+  return (
+    <button
+      type="button"
+      className={className ? `${base} ${className}` : base}
+      aria-label={blockActionLabel(user.username)}
+      aria-haspopup="dialog"
+      onClick={() => action(user, { kind, id })}
+    >
+      {BLOCK_BUTTON_TEXT}
+    </button>
   );
 }
 

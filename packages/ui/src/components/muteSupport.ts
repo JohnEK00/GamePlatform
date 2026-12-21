@@ -13,6 +13,9 @@ export const muteToastText = {
   gameUnmuted: (title: string) => `You'll get notifications for ${title} again`,
   threadMuted: "Thread muted. Replies, hearts and pins in it won't notify you.",
   threadUnmuted: "Thread unmuted.",
+  /** F040 section 0.7. */
+  postMuted: "Post muted. Replies, hearts and mentions in it won't notify you.",
+  postUnmuted: "Post unmuted.",
 } as const;
 
 /** `setMute(target, id, muted)`: PUT / DELETE the mute and adopt `MuteState.unread`. Rejects on failure. */
@@ -22,7 +25,17 @@ export function useSetMute(): (target: MuteTarget, id: string, muted: boolean) =
   return useCallback(
     async (target, id, muted) => {
       const call =
-        target === "game" ? (muted ? api.muteGame(id) : api.unmuteGame(id)) : muted ? api.muteThread(id) : api.unmuteThread(id);
+        target === "game"
+          ? muted
+            ? api.muteGame(id)
+            : api.unmuteGame(id)
+          : target === "post"
+            ? muted
+              ? api.mutePost(id)
+              : api.unmutePost(id)
+            : muted
+              ? api.muteThread(id)
+              : api.unmuteThread(id);
       const r = await call;
       if (r && typeof r.unread === "number") syncUnread(r.unread);
       return { muted: r && typeof r.muted === "boolean" ? r.muted : muted, unread: r?.unread ?? 0 };

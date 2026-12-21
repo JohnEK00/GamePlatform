@@ -4,7 +4,8 @@ import { commentPermalink } from "../api/comments";
 import type { Comment, UserRef } from "../api/types";
 import { linkifyMentions, mentionPath } from "../mentions";
 import { formatDate, timeAgo } from "../util";
-import { BlockedItem, useBlockedCollapse } from "./Block";
+import { blockedItemKey } from "../blocks";
+import { BlockedItem, BlockItemButton, useBlockedCollapse } from "./Block";
 import { Avatar } from "./common";
 import { HeartButton, type HeartState } from "./HeartButton";
 import { ReportButton } from "./Report";
@@ -76,7 +77,16 @@ export function CommentBody({ body, mentions }: { body: string; mentions?: reado
  */
 export function CommentItem(props: CommentItemProps) {
   const { collapsed, show, focusRef } = useBlockedCollapse(props.comment.author.id);
-  if (collapsed) return <BlockedItem kind="comment" username={props.comment.author.username} onShow={show} id={`comment-${props.comment.id}`} />;
+  if (collapsed)
+    return (
+      <BlockedItem
+        kind="comment"
+        username={props.comment.author.username}
+        onShow={show}
+        id={`comment-${props.comment.id}`}
+        itemKey={blockedItemKey("comment", props.comment.id)}
+      />
+    );
   return <CommentItemView {...props} rootRef={focusRef} />;
 }
 
@@ -198,6 +208,8 @@ function CommentItemView({
               {c.locked ? "Unlock" : "Lock"}
             </button>
           )}
+          {/* F042b (F040 spec section 0.10): after the owner tools and before Report. */}
+          <BlockItemButton user={c.author} kind="comment" id={c.id} variant="link" className="pf-comment__block" />
           {viewerId && !isAuthor && (
             <ReportButton targetType="comment" targetId={c.id} targetLabel={`comment by ${name}`} className="pf-linkbtn pf-comment__report">
               Report

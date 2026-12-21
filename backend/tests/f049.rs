@@ -1005,6 +1005,51 @@ const OLD_FEED_SQL: &str = "\
     LEFT JOIN achievements a ON a.game_id = e.game_id AND a.ach_id = e.ach_id \
     ORDER BY e.id DESC LIMIT ?3";
 
+/// F040: an F033 collections statement with the viewer's block probe (`viewer` = its bind)
+/// appended to the `LIKE` terms, the text `collections_where` produces.
+fn with_block_probe(old: &str, viewer: &str) -> String {
+    let terms = "c.description LIKE ?3 ESCAPE '\\')";
+    assert_eq!(old.matches(terms).count(), 1, "{old}");
+    old.replacen(
+        terms,
+        &format!(
+            "{terms} AND NOT EXISTS (SELECT 1 FROM user_blocks bl INDEXED BY \
+             sqlite_autoindex_user_blocks_1 WHERE bl.blocker_id = {viewer} \
+             AND bl.blocked_id = c.owner_id)"
+        ),
+        1,
+    )
+}
+
+/// F040: the plan lines of the block probe (`bl` by its primary key, under its subquery).
+fn without_block_probe(plan: &[String]) -> Vec<String> {
+    // The probe's correlated subquery takes the first subquery number, so the remaining
+    // `(subquery-N)` labels are renumbered 1, 2, ... in order of appearance.
+    let mut seen: Vec<String> = Vec::new();
+    plan.iter()
+        .filter(|d| !d.starts_with("SEARCH bl ") && !d.contains("SCALAR SUBQUERY"))
+        .map(|d| {
+            let Some(at) = d.find("(subquery-") else {
+                return d.clone();
+            };
+            let start = at + "(subquery-".len();
+            let end = start + d[start..].find(')').unwrap_or(0);
+            let n = d[start..end].to_string();
+            let k = match seen.iter().position(|s| *s == n) {
+                Some(k) => k,
+                None => {
+                    seen.push(n);
+                    seen.len() - 1
+                }
+            };
+            format!("{}{}{}", &d[..start], k + 1, &d[end..])
+        })
+        .collect()
+}
+
+const BLOCK_PROBE: &str =
+    "SEARCH bl USING COVERING INDEX sqlite_autoindex_user_blocks_1 (blocker_id=? AND blocked_id=?)";
+
 fn coll_binds(q: &str) -> Vec<B<'static>> {
     let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
     vec![
@@ -1191,10 +1236,20 @@ fn match_expressions_and_eligibility() {
     assert_eq!(fts::collections_match("say \"hi\""), "\"say \"\"hi\"\"\"");
     assert!(fts::eligible("abc") && !fts::eligible("ab") && !fts::eligible("a\0bc"));
     assert_eq!(FTS_MIN_CHARS, 3);
-    // The FTS forms keep today's tiers and terms; the LIKE forms are today's text.
-    assert_eq!(collections_page_sql(false), LIKE_COLLECTIONS_PAGE);
-    assert_eq!(collections_total_sql(false), LIKE_COLLECTIONS_TOTAL);
-    assert_eq!(collections_capped_sql(false), LIKE_COLLECTIONS_CAPPED);
+    // The FTS forms keep today's tiers and terms; the LIKE forms are today's text plus (F040)
+    // the viewer's block probe right after the `LIKE` terms.
+    assert_eq!(
+        collections_page_sql(false),
+        with_block_probe(LIKE_COLLECTIONS_PAGE, "?6")
+    );
+    assert_eq!(
+        collections_total_sql(false),
+        with_block_probe(LIKE_COLLECTIONS_TOTAL, "?4")
+    );
+    assert_eq!(
+        collections_capped_sql(false),
+        with_block_probe(LIKE_COLLECTIONS_CAPPED, "?4")
+    );
     for (q, fts) in [("ab", false), ("a", false), ("a\0bc", false), ("abc", true)] {
         let f = list_filter(
             &ListQuery {
@@ -2709,35 +2764,31 @@ async fn f049_query_plans_with_statistics() {
             &format!("games capped, opened {when}"),
         );
 
-        // Collections.
-        for q in ["pixel", "zqxj"] {
+        // Collections. F040: with the viewer bound (signed in and anonymous), each candidate's
+        // owner is probed in `user_blocks` by its primary key.
+        for (q, viewer) in [
+            ("pixel", B::S("u000000")),
+            ("zqxj", B::S("u000000")),
+            ("pixel", B::Null),
+        ] {
             let m = fts::collections_match(q);
             let cb = coll_binds(q);
             let page: Vec<B> = cb
                 .iter()
                 .copied()
-                .chain([B::I(24), B::I(0), B::S(&m)])
+                .chain([B::I(24), B::I(0), B::S(&m), viewer])
                 .collect();
-            let label = format!("collections {q}, opened {when}");
-            assert_fts_plan(
-                &plan_of(conn, &collections_page_sql(true), &page).await,
-                "c",
-                true,
-                &label,
-            );
-            let total: Vec<B> = cb.iter().copied().chain([B::S(&m)]).collect();
-            assert_fts_plan(
-                &plan_of(conn, &collections_total_sql(true), &total).await,
-                "c",
-                false,
-                &label,
-            );
-            assert_fts_plan(
-                &plan_of(conn, &collections_capped_sql(true), &total).await,
-                "c",
-                false,
-                &label,
-            );
+            let label = format!("collections {q} {viewer:?}, opened {when}");
+            let plan = plan_of(conn, &collections_page_sql(true), &page).await;
+            assert_fts_plan(&plan, "c", true, &label);
+            assert!(has(&plan, |d| d == BLOCK_PROBE), "{label}: {plan:?}");
+            let total: Vec<B> = cb.iter().copied().chain([B::S(&m), viewer]).collect();
+            for sql in [collections_total_sql(true), collections_capped_sql(true)] {
+                let plan = plan_of(conn, &sql, &total).await;
+                assert_fts_plan(&plan, "c", false, &label);
+                assert!(has(&plan, |d| d == BLOCK_PROBE), "{label}: {plan:?}");
+                assert!(!scans(&plan, "bl"), "{label}: {plan:?}");
+            }
         }
 
         // The LIKE fallback: today's text, so today's plan.
@@ -2770,12 +2821,33 @@ async fn f049_query_plans_with_statistics() {
             plan_of(conn, &new_sql, &nb).await,
             plan_of(conn, &old_sql, &obinds).await
         );
+        // F040: the LIKE collection statements are today's plans plus the block probe.
         let cb = coll_binds("ab");
-        let pb: Vec<B> = cb.iter().copied().chain([B::I(24), B::I(0)]).collect();
+        let old_pb: Vec<B> = cb.iter().copied().chain([B::I(24), B::I(0)]).collect();
+        let pb: Vec<B> = cb
+            .iter()
+            .copied()
+            .chain([B::I(24), B::I(0), B::S("u000000")])
+            .collect();
+        let plan = plan_of(conn, &collections_page_sql(false), &pb).await;
+        assert!(has(&plan, |d| d == BLOCK_PROBE), "{plan:?}");
         assert_eq!(
-            plan_of(conn, &collections_page_sql(false), &pb).await,
-            plan_of(conn, LIKE_COLLECTIONS_PAGE, &pb).await
+            without_block_probe(&plan),
+            plan_of(conn, LIKE_COLLECTIONS_PAGE, &old_pb).await
         );
+        let tb: Vec<B> = cb.iter().copied().chain([B::S("u000000")]).collect();
+        for (new, old) in [
+            (collections_total_sql(false), LIKE_COLLECTIONS_TOTAL),
+            (collections_capped_sql(false), LIKE_COLLECTIONS_CAPPED),
+        ] {
+            let plan = plan_of(conn, &new, &tb).await;
+            assert!(has(&plan, |d| d == BLOCK_PROBE), "{plan:?}");
+            assert_eq!(
+                without_block_probe(&plan),
+                plan_of(conn, old, &cb).await,
+                "{new}"
+            );
+        }
 
         // The feed.
         for cursor in [B::Null, B::I(10000)] {

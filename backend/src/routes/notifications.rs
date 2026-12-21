@@ -205,8 +205,6 @@ pub async fn put_settings(
 /// Path ids longer than this read as unknown (404) without touching the database.
 pub const MAX_ID_BYTES: usize = 64;
 
-const CAP_MESSAGE: &str = "You can mute at most 500 games and threads; unmute some in Settings";
-
 async fn mute_state(state: &AppState, user: &AuthUser, muted: bool) -> AppResult<Json<MuteState>> {
     let (unread, _) = notif::unread_count(&state.db, &user.id).await?;
     Ok(Json(MuteState { muted, unread }))
@@ -238,7 +236,7 @@ pub async fn mute_game(
     fetch_visible_game(&state, &game_id, Some(&user.id)).await?;
     match notif::mute_game(&state.db, &user.id, &game_id, Utc::now()).await? {
         MuteResult::Muted => mute_state(&state, &user, true).await,
-        MuteResult::CapReached => Err(AppError::validation(CAP_MESSAGE)),
+        MuteResult::CapReached => Err(AppError::validation(notif::MUTE_CAP_MESSAGE)),
         MuteResult::Gone => Err(AppError::not_found("Game")),
     }
 }
@@ -283,9 +281,48 @@ pub async fn mute_thread(
     }
     match notif::mute_thread(&state.db, &user.id, &comment_id, Utc::now()).await? {
         MuteResult::Muted => mute_state(&state, &user, true).await,
-        MuteResult::CapReached => Err(AppError::validation(CAP_MESSAGE)),
+        MuteResult::CapReached => Err(AppError::validation(notif::MUTE_CAP_MESSAGE)),
         MuteResult::Gone => Err(AppError::not_found("Comment")),
     }
+}
+
+/// F040 `PUT /api/notifications/mutes/posts/{postId}` (idempotent; body ignored): auth →
+/// `Limit::Notifications` → unknown or over-long id (404) → mute under the shared cap (422) and
+/// mark the post's unread notifications read. Blocks don't matter (a mute isn't an interaction).
+pub async fn mute_post(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiPath(post_id): ApiPath<String>,
+) -> AppResult<Json<MuteState>> {
+    limit(&state, &user)?;
+    if post_id.len() > MAX_ID_BYTES {
+        return Err(AppError::not_found("Post"));
+    }
+    let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM posts WHERE id = ?")
+        .bind(&post_id)
+        .fetch_optional(&state.db)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::not_found("Post"));
+    }
+    match notif::mute_post(&state.db, &user.id, &post_id, Utc::now()).await? {
+        MuteResult::Muted => mute_state(&state, &user, true).await,
+        MuteResult::CapReached => Err(AppError::validation(notif::MUTE_CAP_MESSAGE)),
+        MuteResult::Gone => Err(AppError::not_found("Post")),
+    }
+}
+
+/// F040 `DELETE /api/notifications/mutes/posts/{postId}` (idempotent; never 404).
+pub async fn unmute_post(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiPath(post_id): ApiPath<String>,
+) -> AppResult<Json<MuteState>> {
+    limit(&state, &user)?;
+    if post_id.len() <= MAX_ID_BYTES {
+        notif::unmute_post(&state.db, &user.id, &post_id).await?;
+    }
+    mute_state(&state, &user, false).await
 }
 
 /// `DELETE /api/notifications/mutes/threads/{commentId}` (idempotent; never 404).

@@ -178,8 +178,18 @@ pub const PERSON_GAMES_SQL: &str = "SELECT owner_id, COUNT(*) FROM games \
 /// `collections` with no other table read. `+c.visibility` keeps the scan on the table: the
 /// `LIKE` reads every public row anyway and the tier order needs a sort, so walking
 /// `idx_collections_public_updated` only adds a lookup per row.
-const COLLECTIONS_WHERE: &str = "+c.visibility = 'public' AND c.published_games > 0 \
-     AND (c.title LIKE ?3 ESCAPE '\\' OR c.description LIKE ?3 ESCAPE '\\')";
+///
+/// F040 (F042b): and the owner isn't blocked by the viewer bound at `viewer_param` (`NULL`
+/// when anonymous: no filter), one `user_blocks` primary-key probe per matching row.
+/// `viewer_param` is a fixed bind name from Rust, never input.
+fn collections_where(viewer_param: &str) -> String {
+    format!(
+        "+c.visibility = 'public' AND c.published_games > 0 \
+         AND (c.title LIKE ?3 ESCAPE '\\' OR c.description LIKE ?3 ESCAPE '\\') \
+         AND {}",
+        blocks::not_blocked_by(viewer_param, "c.owner_id")
+    )
+}
 
 /// F049: the FTS form's `FROM collections_fts f CROSS JOIN collections c NOT INDEXED …` with the
 /// owner `CROSS JOIN`ed after it.
@@ -190,9 +200,10 @@ const COLLECTIONS_FTS_SELECT_FROM: &str = "FROM collections_fts f \
 /// `?3` = `like_contains(q)`, `?4` = limit, `?5` = offset. `COLLECTION_SELECT`'s owner join
 /// becomes a `CROSS JOIN` (collections first, the owner by primary key). F049: with `fts`, the
 /// candidates come from `collections_fts` (`?6` = [`fts::collections_match`]) and each is
-/// re-checked with the unchanged `COLLECTIONS_WHERE`.
+/// re-checked with the unchanged [`collections_where`]. F040: the viewer (or `NULL`) is `?6`
+/// in the `LIKE` form and `?7` in the FTS form.
 pub fn collections_page_sql(fts: bool) -> String {
-    let (select, matched) = if fts {
+    let (select, matched, filter) = if fts {
         (
             COLLECTION_SELECT.replacen(
                 "FROM collections c JOIN users u",
@@ -200,15 +211,17 @@ pub fn collections_page_sql(fts: bool) -> String {
                 1,
             ),
             "collections_fts MATCH ?6 AND ",
+            collections_where("?7"),
         )
     } else {
         (
             COLLECTION_SELECT.replacen("JOIN users u", "CROSS JOIN users u", 1),
             "",
+            collections_where("?6"),
         )
     };
     format!(
-        "{select} WHERE {matched}{COLLECTIONS_WHERE} \
+        "{select} WHERE {matched}{filter} \
          ORDER BY CASE WHEN c.title LIKE ?1 ESCAPE '\\' THEN 0 \
                        WHEN c.title LIKE ?2 ESCAPE '\\' THEN 1 \
                        WHEN c.title LIKE ?3 ESCAPE '\\' THEN 2 \
@@ -218,19 +231,22 @@ pub fn collections_page_sql(fts: bool) -> String {
     )
 }
 
-/// The `FROM … WHERE …` of the collections count statements (FTS: `?4` = the match).
+/// The `FROM … WHERE …` of the collections count statements (FTS: `?4` = the match). F040: the
+/// viewer (or `NULL`) is `?4` in the `LIKE` form and `?5` in the FTS form.
 fn collections_from_where(fts: bool) -> String {
     if fts {
         format!(
-            "FROM {} WHERE collections_fts MATCH ?4 AND {COLLECTIONS_WHERE}",
-            fts::COLLECTIONS_FTS_FROM
+            "FROM {} WHERE collections_fts MATCH ?4 AND {}",
+            fts::COLLECTIONS_FTS_FROM,
+            collections_where("?5")
         )
     } else {
-        format!("FROM collections c WHERE {COLLECTIONS_WHERE}")
+        format!("FROM collections c WHERE {}", collections_where("?4"))
     }
 }
 
-/// Collections `total` (binds `?1`–`?3`; only `?3` is used; F049 FTS: `?4` = the match).
+/// Collections `total` (binds `?1`–`?3`; only `?3` is used; F049 FTS: `?4` = the match; F040:
+/// then the viewer).
 pub fn collections_total_sql(fts: bool) -> String {
     format!("SELECT COUNT(*) {}", collections_from_where(fts))
 }
@@ -302,9 +318,30 @@ pub fn tags_page_sql(filtered: bool, sort: TagSort) -> String {
     }
 }
 
+/// The distinct tags matching `?2` that at least one published game has: the same set as
+/// `SELECT t.tag {tags_from_where(true)} GROUP BY t.tag`, for the two filtered counts.
+///
+/// With statistics, SQLite runs that `GROUP BY` form by walking the published ids and seeking
+/// `game_tags` by `game_id` for each, then sorting for the `GROUP BY` (about 37 ms at the
+/// f049_cost scale whatever the term, and 100 ms for a term matching every tag). Here the
+/// `LIKE` runs once per row over the covering `(tag, game_id)` index, in tag order (so
+/// `DISTINCT` needs no sort), and only a matching tag probes its own rows against the
+/// published id list, stopping at the first hit (11 ms for a term matching nothing). The `+`
+/// keeps that list from driving the probe (one `(tag, game_id)` seek per published id per
+/// tag), and the list keeps a per-row `games` seek out of it (review 13). A tag held only by
+/// unpublished games costs one list probe per row, as the scan form would.
+const TAGS_MATCHING_PUBLISHED: &str = "\
+    SELECT m.tag FROM (SELECT DISTINCT t.tag FROM game_tags t WHERE t.tag LIKE ?2 ESCAPE '\\') m \
+    WHERE EXISTS (SELECT 1 FROM game_tags t2 WHERE t2.tag = m.tag \
+                  AND +t2.game_id IN (SELECT g.id FROM games g WHERE g.published = 1))";
+
 /// Tags `total` (filtered: binds `?1` = `q'`, `?2` = pattern; unfiltered: no binds).
 pub fn tags_total_sql(filtered: bool) -> String {
-    format!("SELECT COUNT(DISTINCT t.tag) {}", tags_from_where(filtered))
+    if filtered {
+        format!("SELECT COUNT(*) FROM ({TAGS_MATCHING_PUBLISHED})")
+    } else {
+        format!("SELECT COUNT(DISTINCT t.tag) {}", tags_from_where(false))
+    }
 }
 
 /// Review 14 M1: every tag of a published game with its count, unordered (the tags snapshot,
@@ -318,10 +355,14 @@ pub fn tags_all_sql() -> String {
 
 /// `GET /api/search` tags count (binds as [`tags_total_sql`]).
 pub fn tags_capped_sql(filtered: bool) -> String {
-    capped(&format!(
-        "SELECT t.tag {} GROUP BY t.tag",
-        tags_from_where(filtered)
-    ))
+    if filtered {
+        capped(TAGS_MATCHING_PUBLISHED)
+    } else {
+        capped(&format!(
+            "SELECT t.tag {} GROUP BY t.tag",
+            tags_from_where(false)
+        ))
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -591,7 +632,8 @@ pub async fn search_counts(
     Ok(Json(gated(&state, &key, counts(st, q, viewer_id)).await?))
 }
 
-/// F042: `viewer_id` drops the users the viewer blocked from the people count.
+/// F042: `viewer_id` drops the users the viewer blocked from the people count (F040: and the
+/// collections whose owner the viewer blocked from the collections count).
 async fn counts(state: AppState, q: String, viewer_id: Option<String>) -> AppResult<SearchCounts> {
     // Games: the `GET /api/games?q=` filter (published only, no owner).
     let (games_sql, binds) = games_capped_sql(&q)?;
@@ -623,7 +665,8 @@ async fn counts(state: AppState, q: String, viewer_id: Option<String>) -> AppRes
     if use_fts {
         cq = cq.bind(fts::collections_match(&q));
     }
-    let collections = cq.fetch_one(&state.db).await?;
+    // F040: the viewer's blocked curators are left out (`?4`, or `?5` after the match).
+    let collections = cq.bind(&viewer_id).fetch_one(&state.db).await?;
 
     let tag = tags_term(&q);
     let tags = if tag.is_empty() {
@@ -808,7 +851,8 @@ async fn collections(
     if let Some(m) = &matched {
         pq = pq.bind(m);
     }
-    let rows = pq.fetch_all(&state.db).await?;
+    // F040: the viewer (or `NULL`) after the other binds: `?6`, or `?7` after the match.
+    let rows = pq.bind(&viewer_id).fetch_all(&state.db).await?;
     let total = match total_from_page(page, per_page, offset, rows.len()) {
         Some(n) => n,
         None => {
@@ -820,7 +864,8 @@ async fn collections(
             if let Some(m) = &matched {
                 tq = tq.bind(m);
             }
-            tq.fetch_one(&state.db).await?
+            // F040: `?4`, or `?5` after the match.
+            tq.bind(&viewer_id).fetch_one(&state.db).await?
         }
     };
     let rows = collections_from_rows(&rows)?;

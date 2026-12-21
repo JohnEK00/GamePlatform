@@ -1,12 +1,14 @@
 //! F002 follows: PUT/DELETE /api/users/{username}/follow, GET …/followers and …/following.
 
+use std::collections::HashSet;
+
 use axum::Json;
 use axum::extract::State;
 use serde::Serialize;
 use sqlx::SqlitePool;
 
 use crate::AppState;
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, MaybeAuthUser};
 use crate::blocks;
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiPath, ApiQuery};
@@ -14,6 +16,7 @@ use crate::models::{Page, UserRef, now_rfc3339, user_ref_from_row};
 use crate::notifications::{self as notif, Dedupe, Kind, NewNotification};
 use crate::ratelimit::Limit;
 use crate::routes::comments::PageQuery;
+use crate::routes::creators::IS_FOLLOWING_SQL;
 use crate::routes::games::{limit_user, page_offset, parse_paging};
 
 /// A user may follow at most this many users.
@@ -164,15 +167,27 @@ pub async fn delete_follow(
     }))
 }
 
+/// F040 `FollowListUser`: a `UserRef` plus whether the viewer follows that user.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FollowListUser {
+    #[serde(flatten)]
+    pub user: UserRef,
+    /// The viewer follows this user; false when anonymous and on the viewer's own row.
+    pub is_following: bool,
+}
+
 /// One page of the users on the `other` side of `follows` rows whose `side` is `user_id`,
-/// newest follow first.
+/// newest follow first. F040: with a viewer, one `creators::IS_FOLLOWING_SQL` batch per
+/// non-empty page sets `isFollowing`; rows are never filtered.
 async fn list_side(
     state: &AppState,
+    viewer: Option<&str>,
     username: &str,
     query: PageQuery,
     side: &str,
     other: &str,
-) -> AppResult<Json<Page<UserRef>>> {
+) -> AppResult<Json<Page<FollowListUser>>> {
     let (page, per_page) = parse_paging(query.page.as_deref(), query.per_page.as_deref(), 24)?;
     let user_id = resolve_user_id(&state.db, username).await?;
     // `side`/`other` are the two static column names, never user input.
@@ -191,10 +206,32 @@ async fn list_side(
     .bind(page_offset(page, per_page))
     .fetch_all(&state.db)
     .await?;
-    let items = rows
+    let users = rows
         .iter()
         .map(|r| user_ref_from_row(r, "u_"))
         .collect::<Result<Vec<_>, _>>()?;
+    let followed: HashSet<String> = match viewer {
+        Some(v) if !users.is_empty() => {
+            let ids: Vec<&str> = users.iter().map(|u| u.id.as_str()).collect();
+            let ids_json = serde_json::to_string(&ids)
+                .map_err(|e| AppError::Internal(format!("json: {e}")))?;
+            sqlx::query_scalar::<_, String>(IS_FOLLOWING_SQL)
+                .bind(v)
+                .bind(ids_json)
+                .fetch_all(&state.db)
+                .await?
+                .into_iter()
+                .collect()
+        }
+        _ => HashSet::new(),
+    };
+    let items = users
+        .into_iter()
+        .map(|user| FollowListUser {
+            is_following: viewer != Some(user.id.as_str()) && followed.contains(&user.id),
+            user,
+        })
+        .collect();
     Ok(Json(Page {
         items,
         total,
@@ -203,20 +240,38 @@ async fn list_side(
     }))
 }
 
-/// GET /api/users/{username}/followers: who follows the user.
+/// GET /api/users/{username}/followers: who follows the user (F040: optional viewer).
 pub async fn list_followers(
     State(state): State<AppState>,
+    viewer: MaybeAuthUser,
     ApiPath(username): ApiPath<String>,
     ApiQuery(query): ApiQuery<PageQuery>,
-) -> AppResult<Json<Page<UserRef>>> {
-    list_side(&state, &username, query, "followee_id", "follower_id").await
+) -> AppResult<Json<Page<FollowListUser>>> {
+    list_side(
+        &state,
+        viewer.id(),
+        &username,
+        query,
+        "followee_id",
+        "follower_id",
+    )
+    .await
 }
 
-/// GET /api/users/{username}/following: whom the user follows.
+/// GET /api/users/{username}/following: whom the user follows (F040: optional viewer).
 pub async fn list_following(
     State(state): State<AppState>,
+    viewer: MaybeAuthUser,
     ApiPath(username): ApiPath<String>,
     ApiQuery(query): ApiQuery<PageQuery>,
-) -> AppResult<Json<Page<UserRef>>> {
-    list_side(&state, &username, query, "follower_id", "followee_id").await
+) -> AppResult<Json<Page<FollowListUser>>> {
+    list_side(
+        &state,
+        viewer.id(),
+        &username,
+        query,
+        "follower_id",
+        "followee_id",
+    )
+    .await
 }

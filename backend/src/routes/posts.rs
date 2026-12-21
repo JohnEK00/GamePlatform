@@ -167,6 +167,10 @@ pub struct Post {
     pub images: Vec<PostImage>,
     /// F046: the users resolved when the post was written, in first-appearance order (0–5).
     pub mentions: Vec<UserRef>,
+    /// F040: `GET /api/posts/{id}` only (the viewer muted this post; false when not or when
+    /// anonymous). `None`, so absent, on every other response: lists pay no per-item probe.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notifications_muted: Option<bool>,
 }
 
 /// `PostHeartResponse` (API § F031).
@@ -201,6 +205,20 @@ pub const POST_SELECT: &str = "SELECT p.id, p.author_id, p.body, p.attachment_ty
      u.id AS a_id, u.username AS a_username, u.display_name AS a_display_name, \
      u.avatar_ext AS a_avatar_ext, u.avatar_version AS a_avatar_version \
      FROM posts p CROSS JOIN users u ON u.id = p.author_id";
+
+/// F040 `GET /api/posts/{id}`: [`POST_SELECT`] plus `notifications_muted`, the
+/// [`crate::notifications::POST_MUTED_SQL`] probe as a column (`?1` post id, `?2` viewer id
+/// or NULL: false when anonymous).
+pub fn post_permalink_sql() -> String {
+    POST_SELECT.replacen(
+        " FROM posts p ",
+        ", (?2 IS NOT NULL AND EXISTS (SELECT 1 FROM post_mutes pm \
+           INDEXED BY sqlite_autoindex_post_mutes_1 \
+           WHERE pm.user_id = ?2 AND pm.post_id = p.id)) AS notifications_muted \
+         FROM posts p ",
+        1,
+    ) + " WHERE p.id = ?1"
+}
 
 /// F030 profile list page (`?1` author id, `?2` limit, `?3` offset). A test asserts the plan
 /// walks `idx_posts_author_created` without a temp B-tree sort.
@@ -469,6 +487,7 @@ pub(crate) async fn posts_for(
             pinned: r.try_get::<Option<String>, _>("pinned_at")?.is_some(),
             images: images.get(&id).cloned().unwrap_or_default(),
             mentions: mentions.get(&id).cloned().unwrap_or_default(),
+            notifications_muted: None,
             id,
         });
     }
@@ -624,13 +643,28 @@ pub async fn create_post(
     Ok((StatusCode::CREATED, Json(post)))
 }
 
-/// `GET /api/posts/{id}` (🔓, no rate limit).
+/// `GET /api/posts/{id}` (🔓, no rate limit). F040: the only response with
+/// `notificationsMuted` (one `post_mutes` probe when signed in).
 pub async fn get_post(
     State(state): State<AppState>,
     viewer: MaybeAuthUser,
     ApiPath(id): ApiPath<String>,
 ) -> AppResult<Json<Post>> {
-    Ok(Json(load_post(&state, &id, viewer.id()).await?))
+    // F040: `notificationsMuted` is a column of the post's own row statement (one primary-key
+    // probe of `post_mutes`), so the permalink keeps its statement count.
+    let row = sqlx::query(&post_permalink_sql())
+        .bind(&id)
+        .bind(viewer.id())
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::not_found(NOT_FOUND))?;
+    let muted: bool = row.try_get("notifications_muted")?;
+    let mut post = posts_for(&state, std::slice::from_ref(&row), viewer.id())
+        .await?
+        .pop()
+        .ok_or_else(|| AppError::not_found(NOT_FOUND))?;
+    post.notifications_muted = Some(muted);
+    Ok(Json(post))
 }
 
 #[derive(Debug, Deserialize, Default)]

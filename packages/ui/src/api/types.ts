@@ -600,6 +600,12 @@ export type FollowResponse = {
   followers: number;
 };
 
+/**
+ * F040: an item of `GET /api/users/{u}/followers` and `.../following`. `isFollowing`: the viewer follows this user
+ * (false when anonymous and on the viewer's own row). Older servers omit it: treat as false.
+ */
+export type FollowListUser = UserRef & { isFollowing?: boolean };
+
 /** F021 adds "collectionUpdated"; F015 adds "screenshotPosted"; F030 adds "postCreated". */
 export type FeedItemKind =
   | "gamePublished"
@@ -791,7 +797,9 @@ export type NotificationKind =
   | "postReply"
   | "postHeart"
   /** F046 */
-  | "mention";
+  | "mention"
+  /** F040: a heart on the recipient's post reply (setting `postHearts`). */
+  | "postReplyHeart";
 
 /** F024: the newest remaining screenshot of a `screenshotPosted` notification. */
 export type NotificationScreenshot = {
@@ -849,7 +857,10 @@ export type Notification = {
   collection?: NotificationCollection | null;
   /** F024: screenshotPosted only; null for every other kind. Older servers omit it (treat as null). */
   screenshot?: NotificationScreenshot | null;
-  /** F031: postReply / postHeart: the post; null for every other kind. Older servers omit it (treat as null). */
+  /**
+   * F031: postReply / postHeart: the post; F040: postReplyHeart (the reply's post) and post / reply mentions; null for
+   * every other kind. Older servers omit it (treat as null).
+   */
   postId?: string | null;
   /** F046: mention only (where the mention is); null for every other kind. Older servers omit it (treat as null). */
   mentionIn?: "post" | "postReply" | "comment" | null;
@@ -893,7 +904,7 @@ export type NotificationSettings = {
   screenshots?: boolean;
   /** F031: "postReply" kind. Older servers omit it: hide the switch. */
   postReplies?: boolean;
-  /** F031: "postHeart" kind. Older servers omit it: hide the switch. */
+  /** F031: "postHeart" kind (F040: and "postReplyHeart"). Older servers omit it: hide the switch. */
   postHearts?: boolean;
   /** F046: "mention" kind. Older servers omit it: hide the switch. */
   mentions?: boolean;
@@ -901,17 +912,29 @@ export type NotificationSettings = {
 
 // ---- F018: notification mutes ----
 
-export type MuteTarget = "game" | "thread";
+/** F040 adds "post". Clients ignore mute rows with an unknown target. */
+export type MuteTarget = "game" | "thread" | "post";
+
+/** F040: the post of a post mute row. */
+export type MutedPost = {
+  id: string;
+  author: UserRef;
+};
 
 export type NotificationMute = {
   target: MuteTarget;
-  /** The game (for threads: the thread's game). */
-  game: NotificationGame;
-  /** thread: the top-level comment id; game: null. */
+  /** The game (for threads: the thread's game). F040: null on post rows. */
+  game: NotificationGame | null;
+  /** thread: the top-level comment id; game and post: null. */
   threadId: string | null;
-  /** thread: first 80 chars of the top-level comment's current body (plain text); game: null. */
+  /** F040: post rows only; null (or absent on older servers) for game and thread rows. */
+  post?: MutedPost | null;
+  /**
+   * thread: first 80 chars of the top-level comment's current body (plain text); post: the first 80 code points of
+   * the post body, null when the body is empty; game: null.
+   */
   excerpt: string | null;
-  /** game: "/games/{gameId}"; thread: "/games/{gameId}?comment={threadId}". */
+  /** game: "/games/{gameId}"; thread: "/games/{gameId}?comment={threadId}"; post: "/p/{postId}". */
   path: string;
   /** RFC3339 millis Z, when it was muted. */
   createdAt: string;
@@ -1085,6 +1108,11 @@ export type Post = {
    * (at most 5; [] when none).
    */
   mentions?: UserRef[];
+  /**
+   * F040. `GET /api/posts/{id}` only; absent = muting not supported here. The viewer muted this post's notifications
+   * (false when not, and when anonymous).
+   */
+  notificationsMuted?: boolean;
 };
 
 /** F038: one image of a post. */
@@ -1142,7 +1170,14 @@ export type PostReply = {
   path: string;
   /** F046. Older servers omit it: no links. As `Post.mentions`. */
   mentions?: UserRef[];
+  /** F040. Older servers omit them: no heart. Distinct users who hearted the reply (>= 0). */
+  hearts?: number;
+  /** F040. The viewer hearted the reply; false when anonymous. */
+  myHeart?: boolean;
 };
+
+/** F040: `PUT` / `DELETE /api/post-replies/{id}/heart`. The state and count after the request. */
+export type PostReplyHeartResponse = { hearted: boolean; hearts: number };
 
 /** F031: `POST /api/posts/{id}/replies`. */
 export type CreatePostReplyRequest = {

@@ -2,7 +2,7 @@
 import type { Notification, NotificationKind, UserRef } from "./api/types";
 
 /** Kinds this client knows how to render. Others are ignored (API § F007). */
-export const NOTIFICATION_KINDS: readonly NotificationKind[] = ["comment", "reply", "heart", "follow", "gamePublished", "pinned", "addedToCollection", "screenshotPosted", "postReply", "postHeart", "mention"];
+export const NOTIFICATION_KINDS: readonly NotificationKind[] = ["comment", "reply", "heart", "follow", "gamePublished", "pinned", "addedToCollection", "screenshotPosted", "postReply", "postHeart", "mention", "postReplyHeart"];
 
 export function isKnownNotification(n: unknown): n is Notification {
   if (!n || typeof n !== "object") return false;
@@ -83,6 +83,9 @@ export function notificationParts(n: Notification): NotificationPart[] {
     }
     case "postHeart":
       return [...who, t(" hearted your post")];
+    case "postReplyHeart":
+      // F040 section 0.6: the shared actor phrase; never the reply's text.
+      return [...who, t(" hearted your reply")];
     case "mention":
       // F046 section 0.5: one actor; never any body text. A missing or unknown `mentionIn` gets the short form.
       switch (n.mentionIn) {
@@ -112,13 +115,18 @@ export function screenshotThumb(item: Notification): string | null {
   return typeof thumb === "string" && thumb !== "" ? thumb : null;
 }
 
-/** F018 § 2.3: the "Mute" action of an item on the /notifications page, or null when it has none. */
-export type MuteAction = { target: "game" | "thread"; id: string; label: string };
+/** F018 section 2.3: the "Mute" action of an item on the /notifications page, or null when it has none. F040 adds "post". */
+export type MuteAction = { target: "game" | "thread" | "post"; id: string; label: string };
+
+/** F040 section 0.8: the label of a post mute action on /notifications. */
+export const MUTE_THIS_POST_LABEL = "Mute this post";
 
 export function muteActionFor(n: Notification): MuteAction | null {
   if (!isKnownNotification(n)) return null;
   const title = n.game?.title || "this game";
   const threadId = typeof n.threadId === "string" && n.threadId ? n.threadId : null;
+  const postId = typeof n.postId === "string" && n.postId ? n.postId : null;
+  const postAction: MuteAction | null = postId ? { target: "post", id: postId, label: MUTE_THIS_POST_LABEL } : null;
   switch (n.kind) {
     case "reply":
     case "heart":
@@ -133,10 +141,12 @@ export function muteActionFor(n: Notification): MuteAction | null {
       return { target: "game", id: n.game.id, label: `Mute game: ${title}` };
     case "postReply":
     case "postHeart":
-      // F031 § 0.9: no game and no thread, so nothing to mute (post mutes are F040).
-      return null;
+    case "postReplyHeart":
+      // F040 section 0.8: the post, when the item names one.
+      return postAction;
     case "mention":
-      // F046 section 0.5: comment mentions mute their thread; post and reply mentions have nothing to mute (F040).
+      // F046 section 0.5: comment mentions mute their thread. F040 section 0.8: post and reply mentions mute the post.
+      if (n.mentionIn === "post" || n.mentionIn === "postReply") return postAction;
       if (n.mentionIn !== "comment" || !threadId) return null;
       return { target: "thread", id: threadId, label: `Mute thread on ${title}` };
     default:

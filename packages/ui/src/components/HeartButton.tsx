@@ -12,8 +12,11 @@ export type HeartButtonProps = {
   interactive: boolean;
   /** Called with the optimistic state, then the server's, or the previous state when the request fails. */
   onChange?: (next: HeartState) => void;
-  /** F031: what is hearted, used in the aria-label ("Heart comment by …" / "Heart post by …"). Default "comment". */
-  subject?: "comment" | "post";
+  /**
+   * F031: what is hearted, used in the aria-label ("Heart comment by ..." / "Heart post by ..."; F040: "Heart reply by ...").
+   * Default "comment".
+   */
+  subject?: "comment" | "post" | "reply";
   /**
    * F031: performs the toggle instead of `api.setCommentHeart` (e.g. `api.setPostHeart`) and resolves with the
    * server's state. Same optimistic update and rollback.

@@ -5,9 +5,10 @@
 //! the F030 body rules ([`validate_post_body`]). A reply may answer another reply of the same
 //! post, which only records the answered reply's author (`reply_to_user_id`). Creating a reply
 //! notifies the post's author and the `replyTo` user (`postReply`, best effort, after commit).
-//! The heart and lock handlers live in `posts.rs`.
+//! The post heart and lock handlers live in `posts.rs`; F040 reply hearts live here
+//! (`PUT`/`DELETE /api/post-replies/{id}/heart`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::State;
@@ -24,7 +25,9 @@ use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::mentions::{self, MentionItem, NotifyItem};
 use crate::models::{Page, UserRef, now_rfc3339, user_ref_from_row};
-use crate::notifications::{self as notif, Dedupe, Kind, NewNotification, post_group};
+use crate::notifications::{
+    self as notif, Dedupe, Kind, NewNotification, post_group, reply_heart_group,
+};
 use crate::ratelimit::Limit;
 use crate::routes::games::{limit_user, page_offset, parse_paging};
 use crate::routes::posts::{post_meta, validate_post_body};
@@ -59,6 +62,18 @@ pub struct PostReply {
     pub path: String,
     /// F046: the users resolved when the reply was written, in first-appearance order (0–5).
     pub mentions: Vec<UserRef>,
+    /// F040: distinct users who hearted the reply (>= 0).
+    pub hearts: i64,
+    /// F040: the viewer hearted it; false when anonymous.
+    pub my_heart: bool,
+}
+
+/// F040 `PostReplyHeartResponse`: the state and count after the request.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PostReplyHeartResponse {
+    pub hearted: bool,
+    pub hearts: i64,
 }
 
 /// `CreatePostReplyRequest`. `null` and absent `replyToId` both mean "answering the post".
@@ -81,8 +96,10 @@ pub struct CreatePostReplyBody {
 /// `idx_posts_author_created` also covers `id` and `author_id`, and on a small table the
 /// planner preferred scanning it for every reply). The inner joins match exactly one row each
 /// (foreign keys), so results are unchanged.
+///
+/// F040: `r.hearts` (the reply heart count) follows `r.created_at`.
 pub const REPLY_SELECT: &str = "SELECT r.id, r.post_id, r.author_id, r.body, r.created_at, \
-     p.author_id AS post_author_id, \
+     r.hearts, p.author_id AS post_author_id, \
      u.id AS a_id, u.username AS a_username, u.display_name AS a_display_name, \
      u.avatar_ext AS a_avatar_ext, u.avatar_version AS a_avatar_version, \
      t.id AS t_id, t.username AS t_username, t.display_name AS t_display_name, \
@@ -129,6 +146,54 @@ pub const GUARDED_INSERT_SQL: &str = "\
       AND (?8 = 1 OR (SELECT locked_at FROM posts WHERE id = ?2) IS NULL) \
       AND (SELECT COUNT(*) FROM post_replies WHERE post_id = ?2) < ?7";
 
+/// F040 (`?1` reply): the reply's author and post; 404 when none.
+pub const REPLY_META_SQL: &str = "SELECT author_id, post_id FROM post_replies \
+     INDEXED BY sqlite_autoindex_post_replies_1 WHERE id = ?1";
+
+/// F040 (`?1` reply, `?2` user, `?3` now): `rows_affected` = 1 → notify. Never
+/// `INSERT OR REPLACE` (its implicit delete would skip the counter trigger).
+pub const REPLY_HEART_INSERT_SQL: &str = "INSERT OR IGNORE INTO post_reply_hearts \
+     (reply_id, user_id, created_at) \
+     SELECT ?1, ?2, ?3 \
+     WHERE EXISTS (SELECT 1 FROM post_replies INDEXED BY sqlite_autoindex_post_replies_1 \
+                   WHERE id = ?1)";
+
+/// F040 (`?1` reply, `?2` user): `rows_affected` = 1 → retract.
+pub const REPLY_UNHEART_SQL: &str =
+    "DELETE FROM post_reply_hearts WHERE reply_id = ?1 AND user_id = ?2";
+
+/// F040 (`?1` reply): the count after the change (404 when the reply vanished).
+pub const REPLY_HEARTS_SQL: &str = "SELECT hearts FROM post_replies \
+     INDEXED BY sqlite_autoindex_post_replies_1 WHERE id = ?1";
+
+/// F040 `myHeart` (`?1` viewer, `?2` JSON array of the response's reply ids): once per
+/// response, signed in only. Driven from the id list, one primary-key probe each.
+pub const MY_REPLY_HEARTS_SQL: &str = "SELECT j.value FROM json_each(?2) j \
+     CROSS JOIN post_reply_hearts h INDEXED BY sqlite_autoindex_post_reply_hearts_1 \
+     ON h.reply_id = j.value AND h.user_id = ?1";
+
+/// F040: the ids of `ids` that `viewer` hearted (empty when anonymous or `ids` is empty).
+async fn my_reply_hearts(
+    state: &AppState,
+    viewer: Option<&str>,
+    ids: &[String],
+) -> AppResult<HashSet<String>> {
+    let Some(viewer) = viewer else {
+        return Ok(HashSet::new());
+    };
+    if ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let json = serde_json::to_string(ids).map_err(|e| AppError::Internal(format!("json: {e}")))?;
+    Ok(sqlx::query_scalar::<_, String>(MY_REPLY_HEARTS_SQL)
+        .bind(viewer)
+        .bind(json)
+        .fetch_all(&state.db)
+        .await?
+        .into_iter()
+        .collect())
+}
+
 /// The ids of `rows` (selected with [`REPLY_SELECT`]), for [`mentions::for_replies`].
 fn reply_ids(rows: &[SqliteRow]) -> AppResult<Vec<String>> {
     Ok(rows
@@ -138,12 +203,14 @@ fn reply_ids(rows: &[SqliteRow]) -> AppResult<Vec<String>> {
 }
 
 /// Replies for `rows` (selected with [`REPLY_SELECT`]) as `viewer` sees them, in row order.
-/// `mentions` is the F046 batch for these rows ([`mentions::for_replies`]).
+/// `mentions` is the F046 batch for these rows ([`mentions::for_replies`]); `hearted` is the
+/// F040 set of reply ids the viewer hearted ([`MY_REPLY_HEARTS_SQL`]).
 pub(crate) fn replies_from_rows(
     rows: &[SqliteRow],
     viewer: Option<&str>,
     admin: bool,
     mentions: &HashMap<String, Vec<UserRef>>,
+    hearted: &HashSet<String>,
 ) -> AppResult<Vec<PostReply>> {
     let mut out = Vec::with_capacity(rows.len());
     for r in rows {
@@ -168,6 +235,8 @@ pub(crate) fn replies_from_rows(
             by_post_author: author_id == post_author_id,
             can_delete,
             mentions: mentions.get(&id).cloned().unwrap_or_default(),
+            hearts: r.try_get("hearts")?,
+            my_heart: hearted.contains(&id),
             post_id,
             id,
         });
@@ -218,8 +287,10 @@ pub async fn list_post_replies(
         .fetch_all(&state.db)
         .await?;
     let admin = is_admin(&state, viewer.id()).await?;
-    let mentioned = mentions::for_replies(&state.db, &reply_ids(&rows)?).await?;
-    let items = replies_from_rows(&rows, viewer.id(), admin, &mentioned)?;
+    let ids = reply_ids(&rows)?;
+    let mentioned = mentions::for_replies(&state.db, &ids).await?;
+    let hearted = my_reply_hearts(&state, viewer.id(), &ids).await?;
+    let items = replies_from_rows(&rows, viewer.id(), admin, &mentioned, &hearted)?;
     Ok(Json(Page {
         items,
         total,
@@ -359,12 +430,14 @@ pub async fn create_post_reply(
         .await?
         .ok_or_else(|| AppError::not_found(REPLY))?;
     let mentioned = mentions::for_replies(&state.db, std::slice::from_ref(&id)).await?;
-    // The caller wrote it, so `canDelete` is true without the admin lookup.
+    // The caller wrote it, so `canDelete` is true without the admin lookup, and (F040) it has
+    // no heart of theirs (you can't heart your own reply).
     let reply = replies_from_rows(
         std::slice::from_ref(&row),
         Some(&user.id),
         false,
         &mentioned,
+        &HashSet::new(),
     )?
     .pop()
     .ok_or_else(|| AppError::not_found(REPLY))?;
@@ -413,4 +486,110 @@ pub async fn delete_post_reply(
     }
     remove_post_reply(&state, &id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------------------------------------------------------------------------
+// F040 hearts on post replies
+// ---------------------------------------------------------------------------
+
+/// F040: the reply's `(author_id, post_id)`; 404 `Reply not found` for an unknown id.
+async fn reply_meta(state: &AppState, id: &str) -> AppResult<(String, String)> {
+    sqlx::query_as(REPLY_META_SQL)
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::not_found(REPLY))
+}
+
+/// The reply's current heart count; 404 when it vanished meanwhile.
+async fn reply_hearts(state: &AppState, id: &str) -> AppResult<i64> {
+    sqlx::query_scalar(REPLY_HEARTS_SQL)
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::not_found(REPLY))
+}
+
+/// `PUT /api/post-replies/{id}/heart` (🔒, idempotent): auth → 404 → `Limit::Heart` (429) → own
+/// reply (422) → a block either way with the reply's author (403) → insert (a new heart
+/// notifies the reply's author, actor dedupe) → `{ hearted: true, hearts }`. Works on locked
+/// posts.
+pub async fn heart_post_reply(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiPath(id): ApiPath<String>,
+) -> AppResult<Json<PostReplyHeartResponse>> {
+    let (author_id, post_id) = reply_meta(&state, &id).await?;
+    limit_user(&state, Limit::Heart, &user.id)?;
+    if author_id == user.id {
+        return Err(AppError::validation("You can't heart your own reply"));
+    }
+    // F042: only the reply's author is checked, never the post's.
+    blocks::ensure_can_interact(&state, &user.id, &[Some(&author_id)]).await?;
+    let now = Utc::now();
+    let inserted = sqlx::query(REPLY_HEART_INSERT_SQL)
+        .bind(&id)
+        .bind(&user.id)
+        .bind(notif::stamp(now))
+        .execute(&state.db)
+        .await?
+        .rows_affected();
+    if inserted > 0 {
+        notif::notify_pool(
+            &state.db,
+            &NewNotification {
+                recipient_id: author_id,
+                kind: Kind::PostReplyHeart,
+                group_key: reply_heart_group(&id),
+                game_id: None,
+                comment_id: None,
+                actor_id: user.id.clone(),
+                event_comment_id: None,
+                event_screenshot_id: None,
+                dedupe: Dedupe::Actor,
+                thread_id: None,
+                collection_id: None,
+                post_id: Some(post_id),
+                event_post_reply_id: Some(id.clone()),
+                now,
+            },
+        )
+        .await;
+    }
+    Ok(Json(PostReplyHeartResponse {
+        hearted: true,
+        hearts: reply_hearts(&state, &id).await?,
+    }))
+}
+
+/// `DELETE /api/post-replies/{id}/heart` (🔒, idempotent; never refused by a block): auth → 404
+/// → `Limit::Heart` (429) → delete (a removed heart retracts the author's unread event) →
+/// `{ hearted: false, hearts }`.
+pub async fn unheart_post_reply(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiPath(id): ApiPath<String>,
+) -> AppResult<Json<PostReplyHeartResponse>> {
+    let (author_id, _) = reply_meta(&state, &id).await?;
+    limit_user(&state, Limit::Heart, &user.id)?;
+    let removed = sqlx::query(REPLY_UNHEART_SQL)
+        .bind(&id)
+        .bind(&user.id)
+        .execute(&state.db)
+        .await?
+        .rows_affected();
+    if removed > 0 {
+        notif::retract_pool(
+            &state.db,
+            &author_id,
+            Kind::PostReplyHeart,
+            &reply_heart_group(&id),
+            &user.id,
+        )
+        .await;
+    }
+    Ok(Json(PostReplyHeartResponse {
+        hearted: false,
+        hearts: reply_hearts(&state, &id).await?,
+    }))
 }

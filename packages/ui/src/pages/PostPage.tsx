@@ -12,6 +12,16 @@ import { profilePath } from "../profile";
 import { postShareUrl } from "../share";
 import { useAsync, useDocumentTitle } from "../util";
 import type { PostsLocationState } from "./ProfileSections";
+import { blockedItemKey } from "../blocks";
+
+/**
+ * F040 section 0.4: `notificationsMuted` comes only from `GET /api/posts/{id}`. A post from another response (the lock
+ * toggle) keeps the permalink's value, so `Mute post` doesn't disappear or reset.
+ */
+function keepMuted(prev: Post, next: Post): Post {
+  if (typeof next.notificationsMuted === "boolean" || typeof prev.notificationsMuted !== "boolean") return next;
+  return { ...next, notificationsMuted: prev.notificationsMuted };
+}
 
 /**
  * F030 § 0.15: `/p/:id`, the permalink of one post (public). F031 § 0.16: the reply thread below it, with
@@ -69,6 +79,7 @@ export function PostPage() {
         <BlockedItem
           kind="post"
           username={post.author.username}
+          itemKey={blockedItemKey("post", post.id)}
           onShow={() => {
             // A `?reply=` target is focused by the thread instead.
             focusPost.current = replyId === null;
@@ -91,7 +102,7 @@ export function PostPage() {
           </Link>
         </div>
         {typeof post.replyCount === "number" && (
-          <PostThread post={post} replyId={replyId} onPostChange={(next) => setLocal((l) => (l && l.post.id === next.id ? { ...l, post: next } : l))} />
+          <PostThread post={post} replyId={replyId} onPostChange={(next) => setLocal((l) => (l && l.post.id === next.id ? { ...l, post: keepMuted(l.post, next) } : l))} />
         )}
       </BlockRevealProvider>
     </div>

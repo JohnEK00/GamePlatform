@@ -26,7 +26,7 @@ function renderItem(item: Notification, showMute = false) {
 afterEach(() => vi.restoreAllMocks());
 
 describe("NotificationItem mention (F046 section 0.5)", () => {
-  it("post: summary, excerpt as text, the @ icon after the other kind icons; no Mute", () => {
+  it("post: summary, excerpt as text, the @ icon after the other kind icons; Mute this post", () => {
     const { container } = renderItem(
       notif({ id: "1", kind: "mention", mentionIn: "post", game: null, commentId: null, threadId: null, postId: "p1", excerpt: "Thanks @bob!", path: "/p/p1" }),
       true,
@@ -42,7 +42,10 @@ describe("NotificationItem mention (F046 section 0.5)", () => {
     expect(icon.getAttribute("aria-hidden")).toBe("true");
     // The icon sits in the meta line, before the time.
     expect(icon.nextElementSibling!.tagName).toBe("TIME");
-    expect(container.querySelector(".pf-notif__mute")).toBeNull();
+    // F040 section 0.8: a post mention offers Mute this post (it had no Mute in F046).
+    const mute = container.querySelector(".pf-notif__mute")!;
+    expect(mute.textContent).toBe("Mute this post");
+    expect(mute.getAttribute("aria-label")).toBe("Mute this post");
   });
 
   it("comment: the game title and a Mute thread button", () => {

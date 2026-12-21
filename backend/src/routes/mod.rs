@@ -140,6 +140,11 @@ pub fn api_router() -> Router<AppState> {
             "/post-replies/{id}",
             delete(post_replies::delete_post_reply),
         )
+        // F040 hearts on post replies
+        .route(
+            "/post-replies/{id}/heart",
+            put(post_replies::heart_post_reply).delete(post_replies::unheart_post_reply),
+        )
         .route(
             "/posts/{id}/heart",
             put(posts::heart_post).delete(posts::unheart_post),
@@ -189,6 +194,11 @@ pub fn api_router() -> Router<AppState> {
         .route(
             "/notifications/mutes/threads/{commentId}",
             put(notifications::mute_thread).delete(notifications::unmute_thread),
+        )
+        // F040 post mutes
+        .route(
+            "/notifications/mutes/posts/{postId}",
+            put(notifications::mute_post).delete(notifications::unmute_post),
         )
         // games
         .route(

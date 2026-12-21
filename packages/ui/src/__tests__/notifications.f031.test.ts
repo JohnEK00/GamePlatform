@@ -63,10 +63,14 @@ describe("F031 notification summaries (spec § 0.9)", () => {
     expect(notificationParts(postHeart()).some((p) => p.type === "title")).toBe(false);
   });
 
-  it("muteActionFor is null for both, even with a game or threadId", () => {
-    expect(muteActionFor(postReply())).toBeNull();
-    expect(muteActionFor(postHeart())).toBeNull();
-    expect(muteActionFor(postReply({ threadId: "c1", game: { id: "g1", title: "X", thumbnailUrl: null } }))).toBeNull();
+  // F040 section 0.8 changed this: both mute their post (never a game or a thread, even with stray fields).
+  it("muteActionFor mutes the post for both, even with a game or threadId; null without postId", () => {
+    const action = { target: "post", id: "p1", label: "Mute this post" };
+    expect(muteActionFor(postReply())).toEqual(action);
+    expect(muteActionFor(postHeart())).toEqual(action);
+    expect(muteActionFor(postReply({ threadId: "c1", game: { id: "g1", title: "X", thumbnailUrl: null } }))).toEqual(action);
+    expect(muteActionFor(postReply({ postId: null }))).toBeNull();
+    expect(muteActionFor(postHeart({ postId: "", threadId: "c1", game: { id: "g1", title: "X", thumbnailUrl: null } }))).toBeNull();
   });
 
   it("osNotificationText equals notificationText and never contains the excerpt", () => {

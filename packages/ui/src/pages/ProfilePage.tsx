@@ -4,7 +4,7 @@ import type { UserProfileResponse } from "../api/types";
 import { useApi } from "../context/config";
 import { useAuth } from "../context/auth";
 import { PageError } from "../components/PageStates";
-import { BLOCKED_NOTICE_TITLE_ID, BlockedNotice, BlockRevealProvider, useProfileBlocked } from "../components/Block";
+import { BLOCKED_NOTICE_TITLE_ID, BlockedNotice, BlockRevealProvider, ProfileBlockScope, useProfileBlocked } from "../components/Block";
 import { useCollectionsSupported } from "../components/collectionsSupport";
 import { ProfileHeader, ProfileHeaderSkeleton } from "../components/ProfileHeader";
 import { profilePath } from "../profile";
@@ -184,8 +184,11 @@ function ProfileShell({ profile, isMe, reload }: { profile: UserProfileResponse;
       )}
       {/* Always the same tree, so an unblock doesn't remount the open section. */}
       <BlockRevealProvider enabled={blocked && revealed}>
-        {showSections && <ProfileTabs profile={profile} />}
-        {showSections && <Outlet context={ctx} />}
+        {/* F042b: the header's Block covers this user's items; other people's items keep theirs. */}
+        <ProfileBlockScope userId={profile.user.id}>
+          {showSections && <ProfileTabs profile={profile} />}
+          {showSections && <Outlet context={ctx} />}
+        </ProfileBlockScope>
       </BlockRevealProvider>
     </div>
   );

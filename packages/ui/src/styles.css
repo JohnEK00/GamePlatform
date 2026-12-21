@@ -8366,6 +8366,80 @@ a.pf-tag-tile:focus-visible {
 .pf-blocked-item[data-kind="screenshot"] > p {
   max-width: 100%;
 }
+/* F042b: a collapsed collection card fills its grid cell (stretched to the row), centred like the screenshot tile. */
+.pf-blocked-item[data-kind="collection"] {
+  height: 100%;
+  min-height: 160px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 16px;
+  text-align: center;
+  border-radius: var(--pf-radius);
+}
+.pf-blocked-item[data-kind="collection"] > p {
+  max-width: 100%;
+}
+
+/* F040 + F042b: Mute post and Block on cards, Block on comments. Block and Report stay together at the row's end. */
+.pf-post__actions--social > .pf-post__block {
+  margin-left: auto;
+}
+.pf-post__actions--social > .pf-post__block + .pf-btn:last-child {
+  margin-left: 0;
+}
+.pf-comment__block {
+  margin-left: auto;
+}
+.pf-comment__block + .pf-comment__report {
+  margin-left: 0;
+}
+
+/* F040: post rows in Settings -> Muted. */
+.pf-muted-list__post {
+  color: var(--pf-text);
+  font-weight: 600;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pf-muted-list__post:hover {
+  text-decoration: underline;
+}
+.pf-muted-list__excerpt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* F042b: follow lists, Follow (or Blocked / You) on the right; the name truncates. */
+.pf-userlist__who {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pf-userlist__who .pf-userlink {
+  min-width: 0;
+}
+.pf-userlist__who .pf-avatar {
+  flex-shrink: 0;
+}
+.pf-userlist__who .pf-userlink > span:last-child,
+.pf-userlist__handle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pf-userlist__actions {
+  flex-shrink: 0;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+}
 
 /* Blocked-profile notice, between the header and the sections. */
 .pf-blocked-notice {
@@ -8638,12 +8712,14 @@ a.pf-tag-tile:focus-visible {
     min-height: 36px; /* + the 8 px .pf-chips gap = a 44 px pitch */
   }
   .pf-comment__actions .pf-linkbtn,
-  .pf-post__actions .pf-linkbtn {
+  .pf-post__actions .pf-linkbtn,
+  .pf-post-reply__actions .pf-linkbtn {
     display: inline-flex;
     align-items: center;
     min-height: var(--pf-hit);
   }
-  .pf-comment__actions {
+  .pf-comment__actions,
+  .pf-post-reply__actions {
     row-gap: 0;
   }
   /* The heart pill stays 26 px tall visually; its hit area grows to 44 px inside the (now 44 px) action row. */

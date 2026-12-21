@@ -1,7 +1,9 @@
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { isApiError } from "../api/client";
 import { useApi } from "../context/config";
+import { useAuth } from "../context/auth";
 import { EmptyState, ErrorState, Pagination, Skeleton, UserLink } from "../components/common";
+import { FollowButton } from "../components/Follow";
 import { PageHeader } from "../components/PageHeader";
 import { useAsync, useDocumentTitle } from "../util";
 import { NotFoundPage } from "./NotFoundPage";
@@ -14,6 +16,7 @@ export type FollowListMode = "followers" | "following";
 export function FollowListPage({ mode }: { mode: FollowListMode }) {
   const { username = "" } = useParams();
   const api = useApi();
+  const { user: me } = useAuth();
   const [params, setParams] = useSearchParams();
   const page = Math.max(1, Number(params.get("page")) || 1);
   const list = useAsync(
@@ -57,12 +60,31 @@ export function FollowListPage({ mode }: { mode: FollowListMode }) {
         <EmptyState headingLevel={2} icon="👥" title={mode === "followers" ? "No followers yet." : "Not following anyone yet."} />
       ) : (
         <ul className="pf-userlist">
-          {list.data.items.map((u) => (
-            <li key={u.id} className="pf-userlist__row">
-              <UserLink user={u} size={36} />
-              <span className="pf-muted pf-small">@{u.username}</span>
-            </li>
-          ))}
+          {list.data.items.map((u) => {
+            const isMe = !!me && (me.id === u.id || me.username.toLowerCase() === u.username.toLowerCase());
+            return (
+              <li key={u.id} className="pf-userlist__row">
+                <span className="pf-userlist__who">
+                  <UserLink user={u} size={36} />
+                  <span className="pf-muted pf-small pf-userlist__handle">@{u.username}</span>
+                </span>
+                {/* F042b (F040 spec section 0.12): `You` on your own row; elsewhere Follow (or `Blocked`). */}
+                <span className="pf-userlist__actions">
+                  {isMe ? (
+                    <span className="pf-muted pf-small">You</span>
+                  ) : (
+                    <FollowButton
+                      username={u.username}
+                      displayName={u.displayName || u.username}
+                      isFollowing={u.isFollowing === true}
+                      userId={u.id}
+                      variant="compact"
+                    />
+                  )}
+                </span>
+              </li>
+            );
+          })}
         </ul>
       )}
       {list.data && !list.error && (

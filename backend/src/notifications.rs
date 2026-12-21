@@ -39,10 +39,12 @@ pub enum Kind {
     PostHeart,
     /// F046: someone mentioned the recipient in a post, a post reply or a comment.
     Mention,
+    /// F040: someone hearted the recipient's post reply.
+    PostReplyHeart,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 11] = [
+    pub const ALL: [Kind; 12] = [
         Kind::Comment,
         Kind::Reply,
         Kind::Heart,
@@ -54,6 +56,7 @@ impl Kind {
         Kind::PostReply,
         Kind::PostHeart,
         Kind::Mention,
+        Kind::PostReplyHeart,
     ];
 
     /// The `NotificationKind` string (also the stored `kind` column). Since F018 the column has
@@ -71,6 +74,7 @@ impl Kind {
             Kind::PostReply => "postReply",
             Kind::PostHeart => "postHeart",
             Kind::Mention => "mention",
+            Kind::PostReplyHeart => "postReplyHeart",
         }
     }
 
@@ -89,6 +93,8 @@ impl Kind {
             Kind::PostReply => "post_replies",
             Kind::PostHeart => "post_hearts",
             Kind::Mention => "mentions",
+            // F040: reply hearts share the `postHearts` setting.
+            Kind::PostReplyHeart => "post_hearts",
         }
     }
 
@@ -123,6 +129,11 @@ pub fn collection_group(collection_id: &str, game_id: &str) -> String {
 /// F031: the `postReply` / `postHeart` group of one post (groups are per kind).
 pub fn post_group(post_id: &str) -> String {
     format!("post:{post_id}")
+}
+
+/// F040: the `postReplyHeart` group of one post reply.
+pub fn reply_heart_group(reply_id: &str) -> String {
+    format!("reply:{reply_id}")
 }
 
 /// F046: the `mention` group of one post (one notification per recipient and item).
@@ -217,17 +228,64 @@ pub struct NewNotification {
     pub thread_id: Option<String>,
     /// F021: the collection of an `addedToCollection` notification; else `None`.
     pub collection_id: Option<String>,
-    /// F031: the post of a `postReply` / `postHeart` notification; else `None`.
+    /// F031: the post of a `postReply` / `postHeart` notification (F046: and of post or reply
+    /// mentions; F040: and the reply's post of `postReplyHeart`); else `None`. F040: a post mute
+    /// of this post suppresses the notification.
     pub post_id: Option<String>,
-    /// F031 `postReply`: the new reply; else `None`.
+    /// F031 `postReply`: the new reply (F040 `postReplyHeart`: the hearted reply); else `None`.
     pub event_post_reply_id: Option<String>,
     pub now: DateTime<Utc>,
 }
 
-/// F018 `MUTED(?1, ?5, ?9)`: a game mute of `?5`, or a mute of thread `?9` (thread mutes also
-/// store their game). `?5 IS NULL` (follow) never matches; `?9 IS NULL` matches game mutes only.
-const MUTED: &str = "EXISTS (SELECT 1 FROM notification_mutes m \
-     WHERE m.user_id = ?1 AND m.game_id = ?5 AND (m.thread_id IS NULL OR m.thread_id = ?9))";
+/// `MUTED(?1, ?5, ?9, ?11)`, parenthesised:
+/// - F018: a game mute of `?5`, or a mute of thread `?9` (thread mutes also store their game).
+///   `?5 IS NULL` (follow, post kinds) never matches; `?9 IS NULL` matches game mutes only.
+/// - F040: or a post mute of `?11` (the notification's `post_id`) by the recipient, one
+///   primary-key probe of `post_mutes`. `?11 IS NULL` (every kind without a post) never matches.
+pub const MUTED: &str = "(EXISTS (SELECT 1 FROM notification_mutes m \
+     WHERE m.user_id = ?1 AND m.game_id = ?5 AND (m.thread_id IS NULL OR m.thread_id = ?9)) \
+     OR (?11 IS NOT NULL AND EXISTS (SELECT 1 FROM post_mutes pm \
+       INDEXED BY sqlite_autoindex_post_mutes_1 WHERE pm.user_id = ?1 AND pm.post_id = ?11)))";
+
+/// The restore statement of [`try_notify`] (binds `?1`–`?11` in [`NewNotification`] order:
+/// recipient, kind, group, actor, game, comment, now, dedupe code, thread, collection, post;
+/// `?6`, `?7` and `?10` are unused). `{col}` is the kind's fixed setting column.
+pub fn restore_sql(kind: Kind) -> String {
+    let col = kind.setting_column();
+    format!(
+        "UPDATE notification_events SET retracted_at = NULL \
+         WHERE retracted_at IS NOT NULL AND (?8 = 2 OR actor_id = ?4) \
+         AND notification_id IN \
+         (SELECT id FROM notifications WHERE recipient_id = ?1 AND kind = ?2 \
+          AND group_key = ?3) \
+         AND NOT EXISTS (SELECT 1 FROM notification_settings s WHERE s.user_id = ?1 \
+           AND s.{col} = 0) \
+         AND NOT {MUTED}"
+    )
+}
+
+/// The insert statement of [`try_notify`] (binds `?1`–`?11` as [`restore_sql`]).
+pub fn insert_sql(kind: Kind) -> String {
+    let col = kind.setting_column();
+    format!(
+        "INSERT INTO notifications (recipient_id, kind, group_key, game_id, comment_id, \
+         collection_id, post_id, created_at, updated_at) \
+         SELECT ?1, ?2, ?3, ?5, ?6, ?10, ?11, ?7, ?7 \
+         WHERE NOT EXISTS (SELECT 1 FROM notification_settings s WHERE s.user_id = ?1 \
+           AND s.{col} = 0) \
+         AND NOT {MUTED} \
+         AND (?8 = 0 \
+           OR (?8 = 1 AND NOT EXISTS (SELECT 1 FROM notifications d \
+             JOIN notification_events e ON e.notification_id = d.id \
+             WHERE d.recipient_id = ?1 AND d.kind = ?2 AND d.group_key = ?3 \
+             AND e.actor_id = ?4)) \
+           OR (?8 = 2 AND NOT EXISTS (SELECT 1 FROM notifications d \
+             WHERE d.recipient_id = ?1 AND d.kind = ?2 AND d.group_key = ?3))) \
+         ON CONFLICT (recipient_id, kind, group_key) WHERE read_at IS NULL \
+         DO UPDATE SET updated_at = excluded.updated_at \
+         RETURNING id"
+    )
+}
 
 /// Record one event for one recipient (best effort; failures are logged). `conn` must not be
 /// inside a transaction: the write runs in its own `BEGIN IMMEDIATE` transaction (M1).
@@ -257,6 +315,9 @@ pub async fn notify_pool(pool: &SqlitePool, n: &NewNotification) {
 /// F042: the first statement is the block check (`blocks::BLOCKED_EITHER_SQL`): while a block
 /// exists in either direction between the recipient and the actor, nothing is written and no
 /// retracted event is restored. It runs before the settings and mute checks, for every kind.
+///
+/// F040: the mute check ([`MUTED`]) also covers post mutes, through the notification's
+/// `post_id` (`?11`, bound in both statements).
 async fn try_notify(conn: &mut SqliteConnection, n: &NewNotification) -> sqlx::Result<()> {
     let kind = n.kind.as_str();
     let now = stamp(n.now);
@@ -264,25 +325,33 @@ async fn try_notify(conn: &mut SqliteConnection, n: &NewNotification) -> sqlx::R
     if crate::blocks::blocked_either(&mut tx, &n.recipient_id, &n.actor_id).await? {
         return tx.commit().await;
     }
-    // `{col}` is a fixed column name from `Kind::setting_column`.
-    let col = n.kind.setting_column();
     let dedupe = n.dedupe.code();
     if n.dedupe != Dedupe::None {
         // L1: the actor re-joins a group they were retracted from (actor dedupe), or a
         // withdrawn group comes back (group dedupe: every actor's events): restore and keep
-        // `updated_at`, so the item neither moves nor counts as new activity. Review 5 L5 and
-        // F018: not when the recipient has turned the kind off or muted the game or thread
-        // since (the insert below is suppressed too).
-        let restored = sqlx::query(&format!(
-            "UPDATE notification_events SET retracted_at = NULL \
-             WHERE retracted_at IS NOT NULL AND (?8 = 2 OR actor_id = ?4) \
-             AND notification_id IN \
-             (SELECT id FROM notifications WHERE recipient_id = ?1 AND kind = ?2 \
-              AND group_key = ?3) \
-             AND NOT EXISTS (SELECT 1 FROM notification_settings s WHERE s.user_id = ?1 \
-               AND s.{col} = 0) \
-             AND NOT {MUTED}"
-        ))
+        // `updated_at`, so the item neither moves nor counts as new activity. Review 5 L5,
+        // F018 and F040: not when the recipient has turned the kind off or muted the game,
+        // thread or post since (the insert below is suppressed too).
+        let restored = sqlx::query(&restore_sql(n.kind))
+            .bind(&n.recipient_id)
+            .bind(kind)
+            .bind(&n.group_key)
+            .bind(&n.actor_id)
+            .bind(&n.game_id)
+            .bind(&n.comment_id)
+            .bind(&now)
+            .bind(dedupe)
+            .bind(&n.thread_id)
+            .bind(&n.collection_id)
+            .bind(&n.post_id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        if restored > 0 {
+            return tx.commit().await;
+        }
+    }
+    let id: Option<i64> = sqlx::query_scalar(&insert_sql(n.kind))
         .bind(&n.recipient_id)
         .bind(kind)
         .bind(&n.group_key)
@@ -292,44 +361,10 @@ async fn try_notify(conn: &mut SqliteConnection, n: &NewNotification) -> sqlx::R
         .bind(&now)
         .bind(dedupe)
         .bind(&n.thread_id)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-        if restored > 0 {
-            return tx.commit().await;
-        }
-    }
-    let id: Option<i64> = sqlx::query_scalar(&format!(
-        "INSERT INTO notifications (recipient_id, kind, group_key, game_id, comment_id, \
-         collection_id, post_id, created_at, updated_at) \
-         SELECT ?1, ?2, ?3, ?5, ?6, ?10, ?11, ?7, ?7 \
-         WHERE NOT EXISTS (SELECT 1 FROM notification_settings s WHERE s.user_id = ?1 \
-           AND s.{col} = 0) \
-         AND NOT {MUTED} \
-         AND (?8 = 0 \
-           OR (?8 = 1 AND NOT EXISTS (SELECT 1 FROM notifications d \
-             JOIN notification_events e ON e.notification_id = d.id \
-             WHERE d.recipient_id = ?1 AND d.kind = ?2 AND d.group_key = ?3 \
-             AND e.actor_id = ?4)) \
-           OR (?8 = 2 AND NOT EXISTS (SELECT 1 FROM notifications d \
-             WHERE d.recipient_id = ?1 AND d.kind = ?2 AND d.group_key = ?3))) \
-         ON CONFLICT (recipient_id, kind, group_key) WHERE read_at IS NULL \
-         DO UPDATE SET updated_at = excluded.updated_at \
-         RETURNING id"
-    ))
-    .bind(&n.recipient_id)
-    .bind(kind)
-    .bind(&n.group_key)
-    .bind(&n.actor_id)
-    .bind(&n.game_id)
-    .bind(&n.comment_id)
-    .bind(&now)
-    .bind(dedupe)
-    .bind(&n.thread_id)
-    .bind(&n.collection_id)
-    .bind(&n.post_id)
-    .fetch_optional(&mut *tx)
-    .await?;
+        .bind(&n.collection_id)
+        .bind(&n.post_id)
+        .fetch_optional(&mut *tx)
+        .await?;
     let Some(id) = id else {
         // Off in the recipient's settings, muted (F018), or already seen (dedupe).
         return tx.commit().await;
@@ -752,16 +787,82 @@ pub async fn prune(pool: &SqlitePool, now: DateTime<Utc>) -> sqlx::Result<u64> {
 // F018 mutes
 // ---------------------------------------------------------------------------
 
-/// Mutes per user, games and threads together (API § F018).
+/// Mutes per user: games, threads and (F040) posts together (API § F018, § F040).
 pub const MUTES_PER_USER: i64 = 500;
+
+/// F040: the 422 message of all three mute routes when the shared cap is reached.
+pub const MUTE_CAP_MESSAGE: &str =
+    "You can mute at most 500 games, threads and posts; unmute some in Settings";
 
 /// Review 6 L3: the cap counts only mutes whose game the user can still see (the same rule as
 /// [`list_mutes`]), so mutes on games that were unpublished later neither block new mutes nor
 /// disagree with the listed `total`. Hidden mutes stay in place (they apply again if the game
 /// is republished) and `DELETE` removes them regardless of visibility. Binds: `?1` = user id.
-const VISIBLE_MUTE_COUNT: &str = "SELECT COUNT(*) FROM notification_mutes vm \
+pub const VISIBLE_MUTE_COUNT: &str = "SELECT COUNT(*) FROM notification_mutes vm \
      JOIN games vg ON vg.id = vm.game_id \
      WHERE vm.user_id = ?1 AND (vg.published = 1 OR vg.owner_id = ?1)";
+
+/// F040 `?1` user, `?2` post: `Post.notificationsMuted` and the "already muted" step.
+pub const POST_MUTED_SQL: &str = "SELECT 1 FROM post_mutes INDEXED BY sqlite_autoindex_post_mutes_1 \
+     WHERE user_id = ?1 AND post_id = ?2";
+
+/// F040 `?1` user: the post half of the shared cap (posts are always visible, so every post
+/// mute counts).
+pub const POST_MUTE_COUNT_SQL: &str = "SELECT COUNT(*) FROM post_mutes \
+     INDEXED BY sqlite_autoindex_post_mutes_1 WHERE user_id = ?1";
+
+/// F040 `?1` user, `?2` post, `?3` now, `?4` = [`MUTES_PER_USER`]. 0 rows: the post still
+/// exists → the cap (422), else it was deleted (404).
+pub fn post_mute_insert_sql() -> String {
+    format!(
+        "INSERT INTO post_mutes (user_id, post_id, created_at) \
+         SELECT ?1, ?2, ?3 \
+         WHERE ({VISIBLE_MUTE_COUNT}) + ({POST_MUTE_COUNT_SQL}) < ?4 \
+           AND EXISTS (SELECT 1 FROM posts INDEXED BY sqlite_autoindex_posts_1 WHERE id = ?2) \
+         ON CONFLICT (user_id, post_id) DO NOTHING"
+    )
+}
+
+/// F040 `?1` user, `?2` post, `?3` now: every unread notification of the user about the post.
+/// `idx_notifications_post` is the F031 partial index (`post_id IS NOT NULL`).
+pub const MUTE_POST_MARK_READ_SQL: &str = "UPDATE notifications INDEXED BY idx_notifications_post \
+     SET read_at = ?3 WHERE post_id = ?2 AND recipient_id = ?1 AND read_at IS NULL";
+
+/// F040 `?1` user, `?2` post.
+pub const UNMUTE_POST_SQL: &str = "DELETE FROM post_mutes WHERE user_id = ?1 AND post_id = ?2";
+
+/// F040 `?1` user, `?2` = [`MUTE_EXCERPT_CHARS`]: the caller's post mutes, newest first.
+pub const POST_MUTES_LIST_SQL: &str = "SELECT pm.post_id, pm.created_at, \
+     substr(p.body, 1, ?2) AS excerpt, \
+     u.id AS a_id, u.username AS a_username, u.display_name AS a_display_name, \
+     u.avatar_ext AS a_avatar_ext, u.avatar_version AS a_avatar_version \
+     FROM post_mutes pm INDEXED BY idx_post_mutes_user_created \
+     CROSS JOIN posts p INDEXED BY sqlite_autoindex_posts_1 ON p.id = pm.post_id \
+     CROSS JOIN users u INDEXED BY sqlite_autoindex_users_1 ON u.id = p.author_id \
+     WHERE pm.user_id = ?1 \
+     ORDER BY pm.created_at DESC, pm.post_id DESC";
+
+/// The F018 game insert (`?1` user, `?2` game, `?3` now, `?4` cap). F040: the guard counts
+/// visible game and thread mutes plus post mutes.
+pub fn game_mute_insert_sql() -> String {
+    format!(
+        "INSERT INTO notification_mutes (user_id, game_id, thread_id, created_at) \
+         SELECT ?1, ?2, NULL, ?3 \
+         WHERE ({VISIBLE_MUTE_COUNT}) + ({POST_MUTE_COUNT_SQL}) < ?4 \
+         AND EXISTS (SELECT 1 FROM games WHERE id = ?2)"
+    )
+}
+
+/// The F018 thread insert (`?1` user, `?2` comment, `?3` now, `?4` cap), with the F040 guard.
+pub fn thread_mute_insert_sql() -> String {
+    format!(
+        "INSERT INTO notification_mutes (user_id, game_id, thread_id, created_at) \
+         SELECT ?1, c.game_id, c.id, ?3 FROM comments c \
+         WHERE c.id = ?2 AND c.parent_id IS NULL \
+         AND ({VISIBLE_MUTE_COUNT}) + ({POST_MUTE_COUNT_SQL}) < ?4 \
+         RETURNING game_id"
+    )
+}
 
 /// The result of a mute write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -795,19 +896,14 @@ pub async fn mute_game(
     if muted.is_none() {
         // The `EXISTS` guard turns a game deleted since the lookup into a 404 instead of a
         // foreign key error.
-        let inserted = sqlx::query(&format!(
-            "INSERT INTO notification_mutes (user_id, game_id, thread_id, created_at) \
-             SELECT ?1, ?2, NULL, ?3 \
-             WHERE ({VISIBLE_MUTE_COUNT}) < ?4 \
-             AND EXISTS (SELECT 1 FROM games WHERE id = ?2)"
-        ))
-        .bind(user_id)
-        .bind(game_id)
-        .bind(&now)
-        .bind(MUTES_PER_USER)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
+        let inserted = sqlx::query(&game_mute_insert_sql())
+            .bind(user_id)
+            .bind(game_id)
+            .bind(&now)
+            .bind(MUTES_PER_USER)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
         if inserted == 0 {
             let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM games WHERE id = ?")
                 .bind(game_id)
@@ -861,19 +957,13 @@ pub async fn mute_thread(
     .fetch_optional(&mut *tx)
     .await?;
     if game_id.is_none() {
-        game_id = sqlx::query_scalar(&format!(
-            "INSERT INTO notification_mutes (user_id, game_id, thread_id, created_at) \
-             SELECT ?1, c.game_id, c.id, ?3 FROM comments c \
-             WHERE c.id = ?2 AND c.parent_id IS NULL \
-             AND ({VISIBLE_MUTE_COUNT}) < ?4 \
-             RETURNING game_id"
-        ))
-        .bind(user_id)
-        .bind(comment_id)
-        .bind(&now)
-        .bind(MUTES_PER_USER)
-        .fetch_optional(&mut *tx)
-        .await?;
+        game_id = sqlx::query_scalar(&thread_mute_insert_sql())
+            .bind(user_id)
+            .bind(comment_id)
+            .bind(&now)
+            .bind(MUTES_PER_USER)
+            .fetch_optional(&mut *tx)
+            .await?;
     }
     let Some(game_id) = game_id else {
         let exists: Option<i64> =
@@ -921,13 +1011,81 @@ pub async fn unmute_thread(db: &SqlitePool, user_id: &str, comment_id: &str) -> 
     Ok(())
 }
 
-/// `NotificationMute` (API § F018).
+/// F040 `PUT …/mutes/posts/{postId}` after the route's lookup: one `BEGIN IMMEDIATE`
+/// transaction ([`POST_MUTED_SQL`] → not muted: [`post_mute_insert_sql`] under the shared cap,
+/// 0 rows → the cap or a deleted post → [`MUTE_POST_MARK_READ_SQL`]).
+pub async fn mute_post(
+    db: &SqlitePool,
+    user_id: &str,
+    post_id: &str,
+    now: DateTime<Utc>,
+) -> sqlx::Result<MuteResult> {
+    let now = stamp(now);
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let muted: Option<i64> = sqlx::query_scalar(POST_MUTED_SQL)
+        .bind(user_id)
+        .bind(post_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if muted.is_none() {
+        let inserted = sqlx::query(&post_mute_insert_sql())
+            .bind(user_id)
+            .bind(post_id)
+            .bind(&now)
+            .bind(MUTES_PER_USER)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        if inserted == 0 {
+            let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM posts WHERE id = ?")
+                .bind(post_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+            return Ok(if exists.is_some() {
+                MuteResult::CapReached
+            } else {
+                MuteResult::Gone
+            });
+        }
+    }
+    sqlx::query(MUTE_POST_MARK_READ_SQL)
+        .bind(user_id)
+        .bind(post_id)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(MuteResult::Muted)
+}
+
+/// F040: remove the caller's post mute (a no-op when there is none).
+pub async fn unmute_post(db: &SqlitePool, user_id: &str, post_id: &str) -> sqlx::Result<()> {
+    sqlx::query(UNMUTE_POST_SQL)
+        .bind(user_id)
+        .bind(post_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// F040 `MutedPost`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MutedPost {
+    pub id: String,
+    pub author: UserRef,
+}
+
+/// `NotificationMute` (API § F018, § F040).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationMute {
     pub target: &'static str,
-    pub game: NotificationGame,
+    /// Game and thread rows: the game; post rows: `null`.
+    pub game: Option<NotificationGame>,
     pub thread_id: Option<String>,
+    /// F040: post rows only; `null` for game and thread rows.
+    pub post: Option<MutedPost>,
     pub excerpt: Option<String>,
     pub path: String,
     pub created_at: String,
@@ -950,8 +1108,66 @@ pub struct MuteState {
 /// Mute excerpt length in Unicode scalar values.
 pub const MUTE_EXCERPT_CHARS: i64 = 80;
 
-/// The caller's mutes whose game is visible to them, newest first.
+/// The caller's mutes: game and thread mutes whose game is visible to them, and (F040) every
+/// post mute, newest first. Each source is read in its own order and merged by `createdAt`
+/// desc; on a tie, game and thread rows come first.
 pub async fn list_mutes(db: &SqlitePool, user_id: &str) -> sqlx::Result<Vec<NotificationMute>> {
+    let games = list_game_mutes(db, user_id).await?;
+    let posts = list_post_mutes(db, user_id).await?;
+    Ok(merge_mutes(games, posts))
+}
+
+/// Merge two lists that are each sorted newest first: `createdAt` desc, ties from `first`
+/// before `second`, each list's own order kept.
+pub fn merge_mutes(
+    first: Vec<NotificationMute>,
+    second: Vec<NotificationMute>,
+) -> Vec<NotificationMute> {
+    let mut out = Vec::with_capacity(first.len() + second.len());
+    let mut a = first.into_iter().peekable();
+    let mut b = second.into_iter().peekable();
+    loop {
+        let take_first = match (a.peek(), b.peek()) {
+            (Some(x), Some(y)) => x.created_at >= y.created_at,
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (None, None) => break,
+        };
+        let next = if take_first { a.next() } else { b.next() };
+        out.extend(next);
+    }
+    out
+}
+
+/// F040: the caller's post mutes ([`POST_MUTES_LIST_SQL`]).
+async fn list_post_mutes(db: &SqlitePool, user_id: &str) -> sqlx::Result<Vec<NotificationMute>> {
+    let rows = sqlx::query(POST_MUTES_LIST_SQL)
+        .bind(user_id)
+        .bind(MUTE_EXCERPT_CHARS)
+        .fetch_all(db)
+        .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in &rows {
+        let post_id: String = r.try_get("post_id")?;
+        let excerpt: Option<String> = r.try_get("excerpt")?;
+        out.push(NotificationMute {
+            target: "post",
+            game: None,
+            thread_id: None,
+            path: format!("/p/{post_id}"),
+            post: Some(MutedPost {
+                author: user_ref_from_row(r, "a_")?,
+                id: post_id,
+            }),
+            excerpt: excerpt.filter(|e| !e.is_empty()),
+            created_at: r.try_get("created_at")?,
+        });
+    }
+    Ok(out)
+}
+
+/// F018: the caller's game and thread mutes whose game is visible to them, newest first.
+async fn list_game_mutes(db: &SqlitePool, user_id: &str) -> sqlx::Result<Vec<NotificationMute>> {
     type Row = (
         String,
         Option<String>,
@@ -988,13 +1204,14 @@ pub async fn list_mutes(db: &SqlitePool, user_id: &str) -> sqlx::Result<Vec<Noti
                     } else {
                         "game"
                     },
-                    game: NotificationGame {
+                    game: Some(NotificationGame {
                         thumbnail_url: thumbnail_url(&game_id, thumb_ext.as_deref(), thumb_version),
                         id: game_id,
                         title,
-                    },
+                    }),
                     excerpt: thread_id.as_ref().and(excerpt),
                     thread_id,
+                    post: None,
                     path,
                     created_at,
                 }
@@ -1508,9 +1725,13 @@ pub async fn list_page(
     // F031: the newest live reply of postReply groups, then the posts (author, excerpt) and the
     // replies (excerpt). Only when the page has post kinds.
     // F046: reply mentions join the newest-live-reply batch, post mentions the post batch.
+    // F040: `postReplyHeart` joins the newest-live-reply batch (its events hold the reply).
     let post_reply_ids: Vec<i64> = bases
         .iter()
-        .filter(|b| b.kind == Kind::PostReply || b.mention_in == Some("postReply"))
+        .filter(|b| {
+            matches!(b.kind, Kind::PostReply | Kind::PostReplyHeart)
+                || b.mention_in == Some("postReply")
+        })
         .map(|b| b.id)
         .collect();
     let mut newest_reply: HashMap<i64, String> = HashMap::new();
@@ -1584,7 +1805,8 @@ pub async fn list_page(
             | Kind::AddedToCollection
             | Kind::ScreenshotPosted
             | Kind::PostReply
-            | Kind::PostHeart => None,
+            | Kind::PostHeart
+            | Kind::PostReplyHeart => None,
         }
     };
     let mut comment_ids: HashSet<String> = HashSet::new();
@@ -1673,7 +1895,7 @@ pub async fn list_page(
         let comment_id = target_of(b);
         let post = b.post_id.as_ref().and_then(|p| posts.get(p));
         let excerpt = match b.kind {
-            Kind::PostReply => newest_reply
+            Kind::PostReply | Kind::PostReplyHeart => newest_reply
                 .get(&b.id)
                 .and_then(|r| reply_excerpts.get(r))
                 .cloned(),
@@ -1715,7 +1937,8 @@ pub async fn list_page(
             | Kind::AddedToCollection
             | Kind::ScreenshotPosted
             | Kind::PostReply
-            | Kind::PostHeart => None,
+            | Kind::PostHeart
+            | Kind::PostReplyHeart => None,
         };
         let gid = b.game_id.as_deref().unwrap_or("");
         let path = match b.kind {
@@ -1729,7 +1952,7 @@ pub async fn list_page(
                 format!("/c/{}", b.collection_id.as_deref().unwrap_or(""))
             }
             Kind::ScreenshotPosted => format!("/games/{gid}?section=screenshots"),
-            Kind::PostReply => {
+            Kind::PostReply | Kind::PostReplyHeart => {
                 let pid = b.post_id.as_deref().unwrap_or("");
                 match newest_reply.get(&b.id) {
                     Some(r) => format!("/p/{pid}?reply={r}"),
@@ -1789,7 +2012,7 @@ pub async fn list_page(
             collection,
             screenshot,
             post_id: match b.kind {
-                Kind::PostReply | Kind::PostHeart => b.post_id.clone(),
+                Kind::PostReply | Kind::PostHeart | Kind::PostReplyHeart => b.post_id.clone(),
                 Kind::Mention if b.mention_in != Some("comment") => b.post_id.clone(),
                 _ => None,
             },
@@ -1843,7 +2066,11 @@ mod tests {
         assert_eq!(Kind::Pinned.as_str(), "pinned");
         assert_eq!(Kind::Pinned.setting_column(), "pins");
         assert_eq!(pin_group("c1"), "pin:c1");
-        assert_eq!(Kind::ALL.len(), 11);
+        assert_eq!(Kind::ALL.len(), 12);
+        assert_eq!(Kind::PostReplyHeart.as_str(), "postReplyHeart");
+        assert_eq!(Kind::PostReplyHeart.setting_column(), "post_hearts");
+        assert_eq!(Kind::parse("postReplyHeart"), Some(Kind::PostReplyHeart));
+        assert_eq!(reply_heart_group("r1"), "reply:r1");
         assert_eq!(Kind::Mention.as_str(), "mention");
         assert_eq!(Kind::Mention.setting_column(), "mentions");
         assert_eq!(Kind::parse("mention"), Some(Kind::Mention));
@@ -1871,6 +2098,57 @@ mod tests {
         assert_eq!(Kind::AddedToCollection.setting_column(), "collections");
         assert_eq!(collection_group("c1", "g1"), "coll:c1:g1");
         assert_eq!(Kind::parse("x"), None);
+    }
+
+    #[test]
+    fn muted_fragment_has_both_branches_parenthesised() {
+        assert!(MUTED.starts_with('(') && MUTED.ends_with(')'));
+        assert!(MUTED.contains("FROM notification_mutes m"));
+        assert!(MUTED.contains("m.game_id = ?5"));
+        assert!(MUTED.contains("m.thread_id = ?9"));
+        assert!(MUTED.contains(
+            "OR (?11 IS NOT NULL AND EXISTS (SELECT 1 FROM post_mutes pm \
+             INDEXED BY sqlite_autoindex_post_mutes_1 WHERE pm.user_id = ?1 AND pm.post_id = ?11))"
+        ));
+        // The fragment is negated as a whole in both statements.
+        for sql in [restore_sql(Kind::PostReply), insert_sql(Kind::PostReply)] {
+            assert!(sql.contains(&format!("NOT {MUTED}")), "{sql}");
+        }
+        assert!(MUTE_CAP_MESSAGE.contains("500 games, threads and posts"));
+    }
+
+    fn mute(target: &'static str, at: &str, tag: &str) -> NotificationMute {
+        NotificationMute {
+            target,
+            game: None,
+            thread_id: None,
+            post: None,
+            excerpt: Some(tag.into()),
+            path: String::new(),
+            created_at: at.into(),
+        }
+    }
+
+    #[test]
+    fn mutes_merge_newest_first_with_games_first_on_ties() {
+        let games = vec![
+            mute("game", "2026-01-03", "g3"),
+            mute("thread", "2026-01-02", "t2"),
+            mute("game", "2026-01-02", "g2"),
+            mute("game", "2026-01-01", "g1"),
+        ];
+        let posts = vec![
+            mute("post", "2026-01-04", "p4"),
+            mute("post", "2026-01-02", "pb"),
+            mute("post", "2026-01-02", "pa"),
+            mute("post", "2026-01-00", "p0"),
+        ];
+        let got: Vec<String> = merge_mutes(games, posts)
+            .into_iter()
+            .map(|m| m.excerpt.unwrap())
+            .collect();
+        assert_eq!(got, ["p4", "g3", "t2", "g2", "pb", "pa", "g1", "p0"]);
+        assert!(merge_mutes(Vec::new(), Vec::new()).is_empty());
     }
 
     #[test]

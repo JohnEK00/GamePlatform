@@ -7,8 +7,10 @@ import { useAuth } from "../context/auth";
 import { useToast } from "../context/toast";
 import { isValidPostReply, normalizePostBody, POST_BODY_MAX, POST_REPLY_CAP, postLength, REPLY_LINES_MESSAGE, validatePostBody } from "../posts";
 import { errorMessage, formatDate, timeAgo } from "../util";
-import { BlockedItem, useBlockedCollapse } from "./Block";
+import { blockedItemKey } from "../blocks";
+import { BlockedItem, BlockItemButton, useBlockedCollapse } from "./Block";
 import { Alert, Avatar, ConfirmDialog, LoadError, Spinner } from "./common";
+import { HeartButton, type HeartState } from "./HeartButton";
 import { describedBy as joinIds, useMentionAutocomplete } from "./MentionAutocomplete";
 import { PostBody } from "./PostCard";
 import { ReportButton } from "./Report";
@@ -65,7 +67,16 @@ export type PostReplyItemProps = {
  */
 export function PostReplyItem(props: PostReplyItemProps) {
   const { collapsed, show, focusRef } = useBlockedCollapse(props.reply.author.id);
-  if (collapsed) return <BlockedItem kind="reply" username={props.reply.author.username} onShow={show} id={`reply-${props.reply.id}`} />;
+  if (collapsed)
+    return (
+      <BlockedItem
+        kind="reply"
+        username={props.reply.author.username}
+        onShow={show}
+        id={`reply-${props.reply.id}`}
+        itemKey={blockedItemKey("reply", props.reply.id)}
+      />
+    );
   return <PostReplyView {...props} rootRef={focusRef} />;
 }
 
@@ -87,6 +98,10 @@ function PostReplyView({
   const profile = `/u/${encodeURIComponent(reply.author.username)}`;
   const authorId = `reply-${reply.id}-author`;
   const isAuthor = isSameUser(user, reply.author);
+  // F040 section 0.13: only when the server sent the count (older servers: no heart).
+  const hasHeart = typeof reply.hearts === "number";
+  const onHeartToggle = (on: boolean): Promise<HeartState> =>
+    api.setPostReplyHeart(reply.id, on).then((r) => ({ hearts: r.hearts, myHeart: r.hearted, creatorHeart: false }));
 
   const doDelete = async () => {
     setBusy(true);
@@ -131,6 +146,20 @@ function PostReplyView({
         </div>
         <PostBody body={reply.body} mentions={reply.mentions} />
         <div className="pf-post-reply__actions">
+          {hasHeart && (
+            <HeartButton
+              comment={{
+                id: reply.id,
+                author: reply.author,
+                hearts: Math.max(0, reply.hearts ?? 0),
+                myHeart: reply.myHeart === true,
+                creatorHeart: false,
+              }}
+              interactive={!!user && !isAuthor}
+              subject="reply"
+              onToggle={onHeartToggle}
+            />
+          )}
           {canReply && onReply && (
             <button
               type="button"
@@ -153,6 +182,8 @@ function PostReplyView({
               Delete
             </button>
           )}
+          {/* F042b (F040 spec section 0.10): after Delete and before Report. */}
+          <BlockItemButton user={reply.author} kind="reply" id={reply.id} variant="link" />
           {!isAuthor && (
             <ReportButton targetType="postReply" targetId={reply.id} className="pf-linkbtn" ariaLabel={`Report reply by ${name}`}>
               Report

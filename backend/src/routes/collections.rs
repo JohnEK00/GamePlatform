@@ -947,6 +947,15 @@ pub fn explore_ids_sql() -> String {
     )
 }
 
+/// F040: the snapshot refresh since F042b: [`explore_ids_sql`] with `c.owner_id` as the second
+/// column (same `WHERE` and `ORDER BY`, so the same plan).
+pub fn explore_rows_sql() -> String {
+    format!(
+        "SELECT c.id, c.owner_id FROM collections c WHERE {} ORDER BY c.updated_at DESC, c.id DESC",
+        explore_rule("c.visibility")
+    )
+}
+
 /// Review 13 M1: one page of the explore list. `?1` = JSON array of the page's ids from the
 /// snapshot. Each id is a primary-key lookup (`+c.visibility` keeps the planner off the
 /// visibility index) and the full eligibility rule is checked again live. The caller puts
@@ -982,12 +991,28 @@ pub async fn list_collections(
         EXPLORE_PER_PAGE_DEFAULT,
     )?;
     let per_page = per_page.clamp(1, EXPLORE_PER_PAGE_MAX);
+    // F040 (F042b): a signed-in viewer's blocked curators are skipped; the snapshot stays
+    // viewer-independent and `total` drops by their entries in it.
+    let excluded: HashSet<String> = match viewer.id() {
+        Some(v) => blocks::blocked_ids(&state.db, v)
+            .await?
+            .into_iter()
+            .collect(),
+        None => HashSet::new(),
+    };
     let snap = state
         .explore
         .read(&state.db, state.config.creators_ttl)
         .await?;
-    let total = snap.len() as i64;
-    let ids: Vec<String> = snap.page(page_offset(page, per_page), per_page).to_vec();
+    let offset = page_offset(page, per_page);
+    let (total, ids) = if excluded.is_empty() {
+        (snap.len() as i64, snap.page(offset, per_page).to_vec())
+    } else {
+        (
+            (snap.len() - snap.count_owned_by(&excluded)) as i64,
+            snap.page_excluding(offset, per_page, &excluded),
+        )
+    };
     drop(snap);
     let rows = if ids.is_empty() {
         Vec::new()
