@@ -25,10 +25,10 @@ export function EmptyState({
   title: string;
   children?: ReactNode;
   action?: ReactNode;
-  /** F034: 2 when the state sits directly under the page's h1. Default 3. */
-  headingLevel?: 2 | 3;
+  /** F034: 2 when the state sits directly under the page's h1; 1 when the state is the whole page (no other h1). Default 3. */
+  headingLevel?: 1 | 2 | 3;
 }) {
-  const Heading = headingLevel === 2 ? "h2" : "h3";
+  const Heading = headingLevel === 1 ? "h1" : headingLevel === 2 ? "h2" : "h3";
   return (
     <div className="pf-empty">
       <div className="pf-empty__icon" aria-hidden="true">
@@ -229,7 +229,7 @@ export function Avatar({ user, size = 32 }: { user: Pick<UserRef, "username" | "
   return (
     <span
       className="pf-avatar"
-      style={{ width: size, height: size, fontSize: size * 0.42, background: `hsl(${hue} 55% 35%)` }}
+      style={{ width: size, height: size, fontSize: size * 0.42, background: `hsl(${hue} 55% 30%)` }}
       aria-hidden={url ? undefined : "true"}
     >
       {url ? <img src={url} alt="" /> : (name[0] ?? "?").toUpperCase()}

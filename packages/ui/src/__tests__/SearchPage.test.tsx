@@ -498,7 +498,7 @@ describe("SearchPage (F033): empty and edge states", () => {
   it("a page past the end: No more results. with Back to the first page", async () => {
     const s = await setup("/search?q=dodge&type=people&page=5", { people: async (q) => pageOf<PersonResult>([], 30, q.page) });
     expect(s.people.mock.calls[0][0]).toEqual({ q: "dodge", page: 5, perPage: 24 });
-    expect(screen.getByRole("heading", { level: 2, name: "No more results." })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "No more results" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Back to the first page" }).getAttribute("href")).toBe("/search?q=dodge&type=people");
   });
 

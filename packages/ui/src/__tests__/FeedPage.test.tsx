@@ -101,14 +101,14 @@ describe("FeedPage", () => {
     expect(feed).toHaveBeenLastCalledWith({ kinds: undefined }, expect.any(AbortSignal));
     fireEvent.click(screen.getByRole("tab", { name: "New games" }));
     await waitFor(() => expect(feed).toHaveBeenLastCalledWith({ kinds: ["gamePublished", "gameUpdated"] }, expect.any(AbortSignal)));
-    expect(await screen.findByText("No new games from people you follow yet.")).toBeTruthy();
+    expect(await screen.findByText("No new games from people you follow yet")).toBeTruthy();
     expect(screen.queryByText("Suggested creators")).toBeNull();
     expect(localStorage.getItem(FEED_TAB_KEY)).toBe("games");
     expect(screen.getByRole("tab", { name: "New games" }).getAttribute("aria-selected")).toBe("true");
     // N6: the list lives in a tabpanel labelled by the selected tab.
     const panel = screen.getByRole("tabpanel", { name: "New games" });
     expect(screen.getByRole("tab", { name: "New games" }).getAttribute("aria-controls")).toBe(panel.id);
-    expect(panel.textContent).toContain("No new games from people you follow yet.");
+    expect(panel.textContent).toContain("No new games from people you follow yet");
   });
 
   it("arrow keys switch feed tabs (N6)", async () => {

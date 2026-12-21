@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { isApiError } from "../api/client";
 import { useAuth } from "../context/auth";
@@ -90,8 +91,13 @@ export function RegisterPage() {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    setTouched(true);
-    if (usernameErr || emailErr || passwordErr) return;
+    // UI-POLISH-1 section 10.3: render the errors, then focus the first invalid field.
+    flushSync(() => setTouched(true));
+    const firstInvalid = usernameErr ? "pf-reg-username" : emailErr ? "pf-reg-email" : passwordErr ? "pf-reg-password" : null;
+    if (firstInvalid) {
+      document.getElementById(firstInvalid)?.focus();
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -113,22 +119,55 @@ export function RegisterPage() {
           <label className="pf-label" htmlFor="pf-reg-username">
             Username
           </label>
-          <input id="pf-reg-username" className="pf-input" autoComplete="username" autoFocus value={form.username} aria-invalid={(touched && !!usernameErr) || undefined} onChange={(e) => setForm({ ...form, username: e.target.value })} />
-          <span className={touched && usernameErr ? "pf-field__error" : "pf-field__hint"}>{usernameErr && touched ? usernameErr : "3–24 characters: letters, numbers and underscores."}</span>
+          <input
+            id="pf-reg-username"
+            className="pf-input"
+            autoComplete="username"
+            autoFocus
+            value={form.username}
+            aria-invalid={(touched && !!usernameErr) || undefined}
+            aria-describedby="pf-reg-username-msg"
+            onChange={(e) => setForm({ ...form, username: e.target.value })}
+          />
+          <span id="pf-reg-username-msg" className={touched && usernameErr ? "pf-field__error" : "pf-field__hint"}>{usernameErr && touched ? usernameErr : "3–24 characters: letters, numbers and underscores."}</span>
         </div>
         <div className="pf-field">
           <label className="pf-label" htmlFor="pf-reg-email">
             Email
           </label>
-          <input id="pf-reg-email" className="pf-input" type="email" autoComplete="email" value={form.email} aria-invalid={(touched && !!emailErr) || undefined} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-          {touched && emailErr && <span className="pf-field__error">{emailErr}</span>}
+          <input
+            id="pf-reg-email"
+            className="pf-input"
+            type="email"
+            autoComplete="email"
+            value={form.email}
+            aria-invalid={(touched && !!emailErr) || undefined}
+            aria-describedby={touched && emailErr ? "pf-reg-email-error" : undefined}
+            onChange={(e) => setForm({ ...form, email: e.target.value })}
+          />
+          {touched && emailErr && (
+            <span id="pf-reg-email-error" className="pf-field__error">
+              {emailErr}
+            </span>
+          )}
         </div>
         <div className="pf-field">
           <label className="pf-label" htmlFor="pf-reg-password">
             Password
           </label>
-          <input id="pf-reg-password" className="pf-input" type="password" autoComplete="new-password" value={form.password} aria-invalid={(touched && !!passwordErr) || undefined} onChange={(e) => setForm({ ...form, password: e.target.value })} />
-          <span className={touched && passwordErr ? "pf-field__error" : "pf-field__hint"}>At least 8 characters.</span>
+          <input
+            id="pf-reg-password"
+            className="pf-input"
+            type="password"
+            autoComplete="new-password"
+            value={form.password}
+            aria-invalid={(touched && !!passwordErr) || undefined}
+            aria-describedby="pf-reg-password-msg"
+            onChange={(e) => setForm({ ...form, password: e.target.value })}
+          />
+          <span id="pf-reg-password-msg" className={touched && passwordErr ? "pf-field__error" : "pf-field__hint"}>
+            At least 8 characters.
+          </span>
         </div>
         {error && <Alert>{error}</Alert>}
         <button type="submit" className="pf-btn pf-btn--primary pf-btn--block" disabled={busy}>

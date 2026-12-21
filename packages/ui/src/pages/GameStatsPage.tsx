@@ -30,6 +30,7 @@ export function GameStatsPage() {
     return (
       <div className="pf-container pf-page">
         <EmptyState
+          headingLevel={1}
           icon="🔒"
           title="Only the owner can see these stats"
           action={

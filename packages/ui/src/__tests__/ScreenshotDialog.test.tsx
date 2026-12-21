@@ -72,7 +72,7 @@ describe("ScreenshotDialog (F005)", () => {
     await setup({ loggedIn: false });
     const btn = screen.getByRole("button", { name: /Post to game page/ }) as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
-    expect(screen.getByText("Sign in to post")).toBeTruthy();
+    expect(screen.getByText("Log in to post")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Set as thumbnail/ })).toBeNull();
   });
 

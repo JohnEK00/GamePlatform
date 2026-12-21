@@ -58,7 +58,7 @@ describe("NotificationsPage", () => {
 
   it("opens on ?filter=unread", async () => {
     const { list } = await setup(async () => ({ items: [], nextCursor: null, unread: 0 }), "/notifications?filter=unread");
-    await screen.findByText("No unread notifications.");
+    await screen.findByRole("heading", { name: "No unread notifications" });
     expect(list).toHaveBeenCalledWith({ limit: 20, unread: true });
     const all = screen.getByRole("link", { name: "Show all notifications" });
     expect(all.getAttribute("href")).toBe("/notifications");
@@ -94,7 +94,7 @@ describe("NotificationsPage", () => {
 
   it("empty All state", async () => {
     await setup(async () => ({ items: [], nextCursor: null, unread: 0 }));
-    await screen.findByText("You're all caught up.");
+    await screen.findByText("You're all caught up");
     expect(screen.getByText(/Comments on your games, replies, hearts and new followers show up here/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Mark all as read/ })).toBeNull();
   });

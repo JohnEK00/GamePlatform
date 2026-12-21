@@ -255,7 +255,7 @@ describe("NotificationBell", () => {
   it("empty: all caught up", async () => {
     await setup({ unread: 0, list: async () => ({ items: [], nextCursor: null, unread: 0 }) });
     const panel = await openPanel();
-    await within(panel).findByText("You're all caught up.");
+    await within(panel).findByText("You're all caught up");
     expect(within(panel).getByText(/Comments on your games, replies, hearts and new followers/)).toBeTruthy();
     expect(within(panel).getByRole("link", { name: "See all" }).getAttribute("href")).toBe("/notifications");
     expect(within(panel).getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("/settings#notifications");

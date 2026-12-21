@@ -94,10 +94,10 @@ describe("FeedPage: Posts tab (F030 section 0.16)", () => {
     localStorage.setItem(FEED_TAB_KEY, "posts");
     await setup(async () => ({ items: [], nextCursor: null }));
     const panel = screen.getByRole("tabpanel", { name: "Posts" });
-    const link = within(panel).getByRole("link", { name: "✎ Write a post" });
+    const link = within(panel).getByRole("link", { name: "Write a post" });
     expect(link.getAttribute("href")).toBe("/u/bob/posts");
     expect(link.closest("p")!.className).toBe("pf-feed__compose");
-    const empty = within(panel).getByRole("heading", { name: "No posts yet." });
+    const empty = within(panel).getByRole("heading", { name: "No posts yet" });
     expect(within(panel).getByText("Posts from people you follow appear here.")).toBeTruthy();
     expect(link.compareDocumentPosition(empty) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(await within(panel).findByText("Suggested creators")).toBeTruthy();
@@ -111,12 +111,12 @@ describe("FeedPage: Posts tab (F030 section 0.16)", () => {
       return { items: [postItem("2")], nextCursor: null };
     });
     expect(screen.getByText("offline")).toBeTruthy();
-    expect(screen.queryByRole("link", { name: "✎ Write a post" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Write a post" })).toBeNull();
     fail = false;
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     });
-    const link = screen.getByRole("link", { name: "✎ Write a post" });
+    const link = screen.getByRole("link", { name: "Write a post" });
     const article = document.querySelector("article[data-feed-id='2']")!;
     expect(link.compareDocumentPosition(article) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -124,7 +124,7 @@ describe("FeedPage: Posts tab (F030 section 0.16)", () => {
   it("no Write-a-post link on other tabs", async () => {
     await setup(async () => ({ items: [postItem("2")], nextCursor: null }));
     expect(document.querySelector("article[data-feed-id='2']")).not.toBeNull();
-    expect(screen.queryByRole("link", { name: "✎ Write a post" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Write a post" })).toBeNull();
   });
 
   it("an admin delete removes the item and focuses the next item's first link", async () => {
@@ -151,7 +151,7 @@ describe("FeedPage: Posts tab (F030 section 0.16)", () => {
       fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
     });
     await act(async () => {});
-    expect(screen.getByRole("heading", { name: "No posts yet." })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "No posts yet" })).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole("tabpanel", { name: "Posts" }));
   });
 

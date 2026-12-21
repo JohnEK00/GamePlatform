@@ -268,7 +268,7 @@ export function PlayHistoryPage() {
     );
   } else if (page > 1 && rawCount === 0) {
     body = (
-      <EmptyState headingLevel={2} title="No more games.">
+      <EmptyState headingLevel={2} title="No more games">
         <Link to={PLAY_HISTORY_PATH}>Back to the first page</Link>
       </EmptyState>
     );

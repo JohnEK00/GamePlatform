@@ -186,7 +186,7 @@ describe("TagPage: states", () => {
 
   it("a page past the end: No more games. with a link back keeping the sort", async () => {
     await setup("/tags/puzzle?sort=top&page=9", async () => pageOf([], 30, 9));
-    const h2 = screen.getByRole("heading", { level: 2, name: "No more games." });
+    const h2 = screen.getByRole("heading", { level: 2, name: "No more games" });
     expect(within(h2.closest(".pf-empty") as HTMLElement).getByRole("link", { name: "Back to the first page" }).getAttribute("href")).toBe(
       "/tags/puzzle?sort=top",
     );

@@ -203,10 +203,10 @@ function OwnerActions({ game, onUpdated, onReload }: { game: Game; onUpdated: (g
       </div>
       <div className="pf-owner__row">
         <Link to={`/games/${game.id}/edit`} className="pf-btn pf-btn--sm">
-          ✎ Edit details
+          <span aria-hidden="true">✎</span> Edit details
         </Link>
         <Link to={`/studio?open=${encodeURIComponent(game.id)}`} className="pf-btn pf-btn--sm">
-          ✎ Open in Studio
+          <span aria-hidden="true">✎</span> Open in Studio
         </Link>
         <Link to={`/games/${game.id}/stats`} className="pf-btn pf-btn--sm">
           📈 Stats
@@ -439,11 +439,6 @@ export function GamePage() {
             <AddToCollectionButton gameId={game.id} gameTitle={game.title} />
             {game.published && <PostAboutThisLink attach={{ type: "game", id: game.id }} />}
             <MuteGameButton gameId={game.id} gameTitle={game.title} muted={game.notificationsMuted} />
-            {!game.isOwner && (
-              <ReportButton targetType="game" targetId={game.id} targetLabel={game.title} className="pf-btn pf-btn--ghost pf-btn--sm">
-                ⚑ Report
-              </ReportButton>
-            )}
           </div>
         </div>
         {game.tags.length > 0 && (
@@ -464,7 +459,6 @@ export function GamePage() {
         <ScreenshotGallery game={game} onGameUpdated={(g) => setData(g)} />
         <GameCollections gameId={game.id} />
         <AttachedPosts target={{ type: "game", id: game.id }} ownerId={game.owner.id} />
-        <Comments gameId={game.id} isGameOwner={game.isOwner} focusCommentId={focusCommentId} />
       </div>
       <aside className="pf-gamepage__side">
         {game.isOwner && <OwnerActions game={game} onUpdated={(g) => setData(g)} onReload={refetch} />}
@@ -496,8 +490,19 @@ export function GamePage() {
               </>
             )}
           </dl>
+          {!game.isOwner && (
+            <p className="pf-gamepage__report">
+              <ReportButton targetType="game" targetId={game.id} targetLabel={game.title}>
+                Report this game
+              </ReportButton>
+            </p>
+          )}
         </section>
       </aside>
+      {/* UI-POLISH-1 section 5.2: after the sidebar in the DOM, so narrow screens show Rating and Leaderboard first. */}
+      <div className="pf-gamepage__community">
+        <Comments gameId={game.id} isGameOwner={game.isOwner} focusCommentId={focusCommentId} />
+      </div>
       <RelatedGames gameId={game.id} />
     </div>
   );

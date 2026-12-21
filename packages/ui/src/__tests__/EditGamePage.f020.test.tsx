@@ -113,3 +113,32 @@ describe("EditGamePage F020: Comments panel", () => {
     expect(panelTitles()).toEqual(["Details", "Files", "Danger zone"]);
   });
 });
+
+describe("EditGamePage UI-POLISH-1", () => {
+  it("section 10: saving with an empty title focuses Title, described by its error", async () => {
+    const client = makeClient();
+    vi.spyOn(client, "getGame").mockResolvedValue(makeGame());
+    const update = vi.spyOn(client, "updateGame");
+    renderEdit(client);
+    const title = (await screen.findByLabelText(/Title/)) as HTMLInputElement;
+    fireEvent.change(title, { target: { value: "   " } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Save changes/ }));
+    });
+    expect(update).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(document.getElementById("pf-game-title"));
+    expect(title.getAttribute("aria-invalid")).toBe("true");
+    expect(title.getAttribute("aria-describedby")).toBe("pf-game-title-error");
+    expect(document.getElementById("pf-game-title-error")!.textContent).toBe("Title is required.");
+  });
+
+  it("section 11: the not-owner state is the page's h1 with Back to the game", async () => {
+    const client = makeClient();
+    vi.spyOn(client, "getGame").mockResolvedValue(makeGame({ isOwner: false }));
+    renderEdit(client);
+    const h1 = await screen.findByRole("heading", { level: 1, name: "Not your game" });
+    expect(h1.closest(".pf-empty")).not.toBeNull();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "Back to the game" }).getAttribute("href")).toBe("/games/g1");
+  });
+});

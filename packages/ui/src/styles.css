@@ -29,6 +29,43 @@
   --pf-mono: ui-monospace, SFMono-Regular, "Cascadia Code", Menlo, Consolas, monospace;
   --pf-header-h: 64px;
   --pf-max: 1240px;
+  /* UI-POLISH-1: design tokens (docs/DESIGN.md section 2). */
+  --pf-on-accent: #1a0a00;
+  --pf-on-success: #04221a;
+  --pf-danger-strong: #d42a42;
+  --pf-danger-strong-hover: #c42a40;
+  --pf-danger-text: #ff8a98;
+  --pf-border-input: #5d6491;
+  --pf-radius-pill: 999px;
+  --pf-space-1: 4px;
+  --pf-space-2: 8px;
+  --pf-space-3: 12px;
+  --pf-space-4: 16px;
+  --pf-space-5: 20px;
+  --pf-space-6: 24px;
+  --pf-space-8: 32px;
+  --pf-space-12: 48px;
+  --pf-fs-min: 0.72rem;
+  --pf-fs-caption: 0.76rem;
+  --pf-fs-small: 0.82rem;
+  --pf-fs-ui: 0.88rem;
+  --pf-fs-panel: 1.05rem;
+  --pf-fs-lead: 1.06rem;
+  --pf-fs-section: 1.3rem;
+  --pf-fs-h1-compact: 1.5rem;
+  --pf-fs-h1: clamp(1.6rem, 3vw, 2.2rem);
+  --pf-fs-display: clamp(2rem, 5vw, 3.4rem);
+  --pf-z-header: 40;
+  --pf-z-popover: 45;
+  --pf-z-skiplink: 100;
+  --pf-z-sheet: 800;
+  --pf-z-modal: 900;
+  --pf-z-toast: 1000;
+  --pf-dur-fast: 120ms;
+  --pf-dur: 180ms;
+  --pf-dur-slow: 320ms;
+  --pf-ease: ease-out;
+  --pf-hit: 44px;
   color-scheme: dark;
 }
 
@@ -81,7 +118,7 @@ body {
   letter-spacing: -0.01em;
 }
 .pf-app h1 {
-  font-size: clamp(1.6rem, 3vw, 2.2rem);
+  font-size: var(--pf-fs-h1);
 }
 .pf-app code {
   font-family: var(--pf-mono);
@@ -219,6 +256,7 @@ body {
 .pf-header__nav nav a.active {
   color: var(--pf-text);
   background: var(--pf-surface-3);
+  box-shadow: inset 0 -2px 0 var(--pf-accent);
 }
 .pf-header__actions {
   display: flex;
@@ -269,7 +307,7 @@ body {
   width: 100%;
   height: 38px;
   border-radius: 999px;
-  border: 1px solid var(--pf-border);
+  border: 1px solid var(--pf-border-input);
   background: var(--pf-surface);
   color: var(--pf-text);
   padding: 0 14px 0 36px;
@@ -277,7 +315,8 @@ body {
   transition: border-color 0.15s, background 0.15s;
 }
 .pf-search input:focus {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   border-color: var(--pf-accent-2);
   background: var(--pf-surface-2);
   box-shadow: 0 0 0 3px rgba(139, 108, 255, 0.25);
@@ -349,6 +388,7 @@ body {
 }
 .pf-usermenu__menu a.active {
   background: var(--pf-surface-3);
+  box-shadow: inset 3px 0 0 var(--pf-accent);
 }
 .pf-usermenu__menu hr {
   border: none;
@@ -457,7 +497,7 @@ body {
 .pf-btn--primary {
   background: var(--pf-accent);
   border-color: transparent;
-  color: #1a0a00;
+  color: var(--pf-on-accent);
   box-shadow: 0 6px 20px -8px rgba(255, 122, 61, 0.7);
 }
 .pf-btn--primary:hover:not(:disabled):not([aria-disabled="true"]) {
@@ -479,9 +519,13 @@ body {
   background: rgba(255, 84, 104, 0.12);
 }
 .pf-modal .pf-btn--danger {
-  background: var(--pf-danger);
-  color: #fff;
+  background: var(--pf-danger-strong);
   border-color: transparent;
+  color: #fff;
+}
+/* More specific than .pf-btn--danger:hover, so the fill stays filled under the pointer. */
+.pf-modal .pf-btn--danger:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--pf-danger-strong-hover);
 }
 .pf-btn--sm {
   height: 32px;
@@ -577,7 +621,7 @@ body {
   font: inherit;
   color: var(--pf-text);
   background: var(--pf-bg-2);
-  border: 1px solid var(--pf-border-strong);
+  border: 1px solid var(--pf-border-input);
   border-radius: var(--pf-radius-sm);
   padding: 10px 12px;
   transition: border-color 0.15s, box-shadow 0.15s;
@@ -587,7 +631,8 @@ textarea.pf-input {
   min-height: 80px;
 }
 .pf-input:focus {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   border-color: var(--pf-accent-2);
   box-shadow: 0 0 0 3px rgba(139, 108, 255, 0.25);
 }
@@ -953,6 +998,10 @@ textarea.pf-input {
 .pf-empty h3 {
   margin: 0;
 }
+.pf-empty h1 {
+  margin: 0;
+  font-size: var(--pf-fs-h1-compact);
+}
 .pf-empty p {
   margin: 0;
   color: var(--pf-muted);
@@ -971,7 +1020,7 @@ textarea.pf-input {
   padding: 28px 0 8px;
 }
 .pf-hero h1 {
-  font-size: clamp(2rem, 5vw, 3.4rem) !important;
+  font-size: var(--pf-fs-display) !important;
   font-weight: 800;
   letter-spacing: -0.03em;
 }
@@ -1154,15 +1203,34 @@ textarea.pf-input {
 .pf-tab:hover {
   color: var(--pf-text);
 }
-.pf-tab.is-active {
+.pf-tab.is-active,
+.pf-tab[aria-pressed="true"],
+.pf-tab[aria-current="page"] {
   background: var(--pf-surface-3);
   color: var(--pf-text);
+  /* Not colour only (WCAG 1.4.1): a 2 px accent bar, 5.49:1 against surface-3. */
+  box-shadow: inset 0 -2px 0 var(--pf-accent);
 }
 .pf-tabpanel {
   border-radius: var(--pf-radius-sm, 6px);
 }
 .pf-tabpanel:focus:not(:focus-visible) {
   outline: none;
+}
+/* UI-POLISH-1 section 3: a tab row never widens the page (DESIGN.md 4.6). */
+.pf-tabs {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+.pf-tab {
+  flex: none;
+  white-space: nowrap;
+}
+/* Inside the scrolling track the ring is drawn inward, so it is never clipped. */
+.pf-tabs .pf-tab:focus-visible {
+  outline-offset: -2px;
 }
 
 .pf-grid {
@@ -1202,7 +1270,7 @@ textarea.pf-input {
   place-items: center;
   padding-left: 4px;
   background: var(--pf-accent);
-  color: #1a0a00;
+  color: var(--pf-on-accent);
   font-size: 1.3rem;
   opacity: 0;
   transform: scale(0.8);
@@ -1349,7 +1417,7 @@ textarea.pf-input {
 }
 .pf-pagination__num.is-current {
   background: var(--pf-accent);
-  color: #1a0a00;
+  color: var(--pf-on-accent);
   border-color: transparent;
 }
 .pf-pagination__gap {
@@ -1358,9 +1426,27 @@ textarea.pf-input {
 }
 
 /* ---------- Game page ---------- */
+/* UI-POLISH-1 section 5.2: comments come after the sidebar in the DOM; on wide screens they still sit under the game. */
 .pf-gamepage {
   grid-template-columns: minmax(0, 1fr) 340px;
+  grid-template-areas:
+    "main side"
+    "community side"
+    "related related";
   align-items: start;
+}
+.pf-gamepage__main {
+  grid-area: main;
+}
+.pf-gamepage__side {
+  grid-area: side;
+}
+.pf-gamepage__community {
+  grid-area: community;
+  min-width: 0;
+}
+.pf-gamepage > .pf-related {
+  grid-area: related;
 }
 .pf-gamepage__main,
 .pf-gamepage__side {
@@ -1373,7 +1459,7 @@ textarea.pf-input {
   top: calc(var(--pf-header-h) + 16px);
 }
 .pf-gamepage__title {
-  font-size: clamp(1.5rem, 3vw, 2rem) !important;
+  font-size: var(--pf-fs-h1) !important;
   margin: 0 0 8px !important;
 }
 .pf-gamepage__byline {
@@ -1634,7 +1720,7 @@ textarea.pf-input {
   padding: 0 8px 4px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  font-size: 0.7rem;
+  font-size: var(--pf-fs-min);
 }
 .pf-lb__divider {
   height: 0;
@@ -1784,7 +1870,7 @@ textarea.pf-input {
 .pf-badge.pf-badge--creator {
   height: 18px;
   padding: 0 7px;
-  font-size: 0.64rem;
+  font-size: var(--pf-fs-min);
   /* #ffc2a3 on the tinted panel is well above 4.5:1 */
   background: rgba(255, 122, 61, 0.18);
   color: #ffc2a3;
@@ -2309,7 +2395,7 @@ textarea.pf-input {
 }
 .pf-auth__card h1 {
   text-align: center;
-  font-size: 1.5rem !important;
+  font-size: var(--pf-fs-h1-compact) !important;
   margin: 0 !important;
 }
 .pf-auth__card p {
@@ -2580,6 +2666,10 @@ textarea.pf-input {
   border-radius: var(--pf-radius-lg);
   padding: 22px;
   box-shadow: var(--pf-shadow-lg);
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   animation: pf-pop 0.15s ease-out;
 }
 .pf-modal h2 {
@@ -2634,7 +2724,9 @@ textarea.pf-input {
 }
 @media (prefers-reduced-motion: reduce) {
   .pf-app *,
+  .pf-toasts,
   .pf-toasts *,
+  .pf-modal-backdrop,
   .pf-modal-backdrop * {
     animation-duration: 0.001ms !important;
     animation-iteration-count: 1 !important;
@@ -2646,6 +2738,11 @@ textarea.pf-input {
 @media (max-width: 1000px) {
   .pf-gamepage {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "main"
+      "side"
+      "community"
+      "related";
   }
   .pf-gamepage__side {
     position: static;
@@ -2887,8 +2984,12 @@ textarea.pf-input {
 }
 .pf-gamepage__actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+}
+.pf-gamepage__report {
+  margin: var(--pf-space-3) 0 0;
 }
 
 /* ---------- Achievements ---------- */
@@ -3125,11 +3226,6 @@ textarea.pf-input {
 }
 .pf-comment__report {
   margin-left: auto;
-  opacity: 0.6;
-}
-.pf-comment:hover .pf-comment__report,
-.pf-comment__report:focus-visible {
-  opacity: 1;
 }
 .pf-report-list {
   list-style: none;
@@ -3207,7 +3303,7 @@ textarea.pf-input {
   height: 16px;
   padding: 0 5px;
   margin-left: 6px;
-  font-size: 0.6rem;
+  font-size: var(--pf-fs-min);
   background: rgba(47, 217, 166, 0.14);
   color: var(--pf-success);
 }
@@ -3236,7 +3332,7 @@ textarea.pf-input {
 }
 .pf-studio__title h1 {
   margin: 0;
-  font-size: 1.4rem;
+  font-size: var(--pf-fs-h1-compact);
 }
 .pf-studio__actions {
   display: flex;
@@ -3247,7 +3343,7 @@ textarea.pf-input {
 .pf-btn--run {
   background: var(--pf-success);
   border-color: var(--pf-success);
-  color: #04221a;
+  color: var(--pf-on-success);
   font-weight: 700;
 }
 .pf-btn--run:hover {
@@ -3446,7 +3542,7 @@ button.pf-studio__file,
 }
 .pf-editor__hint kbd {
   font-family: var(--pf-mono);
-  font-size: 0.7rem;
+  font-size: var(--pf-fs-min);
   padding: 0 4px;
   border: 1px solid var(--pf-border-strong);
   border-radius: 4px;
@@ -3806,14 +3902,6 @@ a.pf-tab {
 }
 
 /* ---------- F035: Explore creators ---------- */
-.pf-creators .pf-tabs {
-  max-width: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.pf-creators .pf-tab {
-  white-space: nowrap;
-}
 .pf-creator-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
@@ -4479,7 +4567,7 @@ a.pf-tab {
   bottom: 4px;
   padding: 1px 6px;
   border-radius: 999px;
-  font-size: 0.68rem;
+  font-size: var(--pf-fs-min);
   background: rgba(10, 11, 19, 0.8);
   color: var(--pf-text-2);
 }
@@ -4493,7 +4581,7 @@ a.pf-tab {
 }
 .pf-shot-badge {
   margin-left: 8px;
-  font-size: 0.7rem;
+  font-size: var(--pf-fs-min);
   vertical-align: middle;
 }
 .pf-shot-dialog,
@@ -4903,7 +4991,7 @@ a.pf-tab {
   margin-left: 8px;
   padding: 0 7px;
   border-radius: 999px;
-  font-size: 0.66rem;
+  font-size: var(--pf-fs-min);
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -5211,7 +5299,7 @@ a.pf-tab {
   background: var(--pf-accent);
   color: #1a0d05;
   border: 2px solid var(--pf-bg);
-  font-size: 0.68rem;
+  font-size: var(--pf-fs-min);
   font-weight: 800;
   line-height: 15px;
   text-align: center;
@@ -5582,7 +5670,7 @@ a.pf-tab {
   gap: 4px;
   height: 18px;
   padding: 0 7px;
-  font-size: 0.64rem;
+  font-size: var(--pf-fs-min);
 }
 /* Both well above 4.5:1 on the panel surface. */
 .pf-badge.pf-badge--pinned {
@@ -5868,7 +5956,7 @@ a.pf-tab {
 }
 .pf-collection-head__title {
   margin: 0;
-  font-size: clamp(1.5rem, 3vw, 2.1rem);
+  font-size: var(--pf-fs-h1);
   line-height: 1.15;
   overflow-wrap: anywhere;
 }
@@ -5908,7 +5996,7 @@ a.pf-tab {
   font-family: var(--pf-mono);
 }
 .pf-btn--danger-text {
-  color: #ff8a98;
+  color: var(--pf-danger-text);
 }
 .pf-btn--danger-text:hover {
   color: #fff;
@@ -6312,7 +6400,7 @@ a.pf-tab {
   margin: 0 0 10px;
   font-size: 1rem;
 }
-.pf-muted-list__title:focus {
+.pf-muted-list__title:focus:not(:focus-visible) {
   outline: none;
 }
 .pf-muted-list__empty,
@@ -6890,7 +6978,7 @@ a.pf-post-attachment:focus-visible {
   gap: 36px;
 }
 .pf-browse h1.pf-section-title {
-  font-size: 1.6rem !important;
+  font-size: var(--pf-fs-h1) !important;
   margin: 0;
 }
 .pf-home-spotlight__lead {
@@ -7175,6 +7263,7 @@ a.pf-post-attachment:focus-visible {
 .pf-sheet nav a[aria-current="page"] {
   color: var(--pf-text);
   background: var(--pf-surface-3);
+  box-shadow: inset 3px 0 0 var(--pf-accent);
 }
 .pf-sheet__foot {
   margin-top: auto;
@@ -7376,14 +7465,15 @@ a.pf-post-attachment:focus-visible {
   height: 48px;
   padding: 0 16px 0 44px;
   border-radius: 999px;
-  border: 1px solid var(--pf-border);
+  border: 1px solid var(--pf-border-input);
   background: var(--pf-surface);
   color: var(--pf-text);
   font: inherit;
   font-size: 1rem;
 }
 .pf-search-page__form input:focus {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   border-color: var(--pf-accent-2);
   background: var(--pf-surface-2);
   box-shadow: 0 0 0 3px rgba(139, 108, 255, 0.25);
@@ -7672,16 +7762,8 @@ a.pf-tag-tile:focus-visible {
 @media (max-width: 860px) {
   .pf-search__tabs {
     display: flex;
-    overflow-x: auto;
-    scrollbar-width: none;
     white-space: nowrap;
     width: max-content;
-  }
-  .pf-search__tabs::-webkit-scrollbar {
-    display: none;
-  }
-  .pf-search__tabs .pf-tab {
-    flex: none;
   }
 }
 @media (max-width: 480px) {
@@ -7759,15 +7841,6 @@ a.pf-tag-tile:focus-visible {
 /* Six sorts scroll sideways on phones instead of wrapping (the F035 creators rule). */
 .pf-tag-page__sorts {
   margin: 8px 0 16px;
-  max-width: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.pf-tag-page__sorts::-webkit-scrollbar {
-  display: none;
-}
-.pf-tag-page__sorts .pf-tab {
-  white-space: nowrap;
 }
 .pf-tag-collections {
   margin-top: 32px;
@@ -7902,7 +7975,7 @@ a.pf-tag-tile:focus-visible {
   bottom: 6px;
   padding: 1px 5px;
   border-radius: 4px;
-  font-size: 10px;
+  font-size: var(--pf-fs-min);
   font-weight: 700;
   line-height: 1.4;
   letter-spacing: 0.04em;
@@ -8506,6 +8579,50 @@ a.pf-tag-tile:focus-visible {
     text-overflow: ellipsis;
   }
 }
+/* UI-POLISH-1 section 4: 44 px hit areas on touch-size screens (DESIGN.md 5.5). */
+@media (max-width: 860px) {
+  .pf-header .pf-iconbtn,
+  .pf-header .pf-btn--sm {
+    min-width: var(--pf-hit);
+    min-height: var(--pf-hit);
+  }
+}
+@media (max-width: 640px) {
+  .pf-btn {
+    min-height: var(--pf-hit);
+  }
+  .pf-iconbtn:not(.pf-iconbtn--sm):not(.pf-drop__clear) {
+    min-width: var(--pf-hit);
+    min-height: var(--pf-hit);
+  }
+  .pf-tab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--pf-hit);
+  }
+  .pf-chip {
+    min-height: 36px; /* + the 8 px .pf-chips gap = a 44 px pitch */
+  }
+  .pf-comment__actions .pf-linkbtn,
+  .pf-post__actions .pf-linkbtn {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--pf-hit);
+  }
+  .pf-comment__actions {
+    row-gap: 0;
+  }
+  /* The heart pill stays 26 px tall visually; its hit area grows to 44 px inside the (now 44 px) action row. */
+  button.pf-heart {
+    position: relative;
+  }
+  button.pf-heart::after {
+    content: "";
+    position: absolute;
+    inset: -9px -4px;
+  }
+}
 @media (forced-colors: active) {
   .pf-mention-list {
     border-color: CanvasText;
@@ -8518,5 +8635,14 @@ a.pf-tag-tile:focus-visible {
   }
   .pf-mention-list__option[aria-selected="true"] .pf-mention-list__handle {
     color: HighlightText;
+  }
+  .pf-tab.is-active,
+  .pf-tab[aria-pressed="true"],
+  .pf-tab[aria-current="page"],
+  .pf-header__nav nav a.active,
+  .pf-sheet nav a[aria-current="page"],
+  .pf-usermenu__menu a.active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }

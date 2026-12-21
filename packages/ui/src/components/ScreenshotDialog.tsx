@@ -211,7 +211,7 @@ export function ScreenshotDialog({ item, index, mode, game, onRemove, onClose, o
             {tooSmall
               ? `Too small to post: each side must be at least ${SCREENSHOT_MIN_UPLOAD_SIDE} px`
               : !user
-                ? "Sign in to post"
+                ? "Log in to post"
                 : game.published === false
                   ? "Visible after you publish"
                   : "Visible to everyone on the game page"}
@@ -232,7 +232,7 @@ export function ScreenshotDialog({ item, index, mode, game, onRemove, onClose, o
               className="pf-btn pf-btn--sm pf-btn--primary"
               onClick={() => void post()}
               disabled={!user || tooSmall || busy !== null}
-              title={tooSmall ? `Each side must be at least ${SCREENSHOT_MIN_UPLOAD_SIDE} px` : !user ? "Sign in to post" : undefined}
+              title={tooSmall ? `Each side must be at least ${SCREENSHOT_MIN_UPLOAD_SIDE} px` : !user ? "Log in to post" : undefined}
             >
               {busy === "post" ? <Spinner size={12} /> : null} Post to game page
             </button>

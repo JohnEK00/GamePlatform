@@ -223,9 +223,9 @@ export function NotificationsPage() {
           <ErrorState error={state.error} onRetry={() => setReloadKey((k) => k + 1)} />
         ) : empty ? (
           filter === "unread" ? (
-            <EmptyState icon="✓" title="No unread notifications." action={<Link to="/notifications" className="pf-btn">Show all notifications</Link>} />
+            <EmptyState icon="✓" title="No unread notifications" action={<Link to="/notifications" className="pf-btn">Show all notifications</Link>} />
           ) : (
-            <EmptyState icon="🔔" title="You're all caught up.">
+            <EmptyState icon="🔔" title="You're all caught up">
               Comments on your games, replies, hearts and new followers show up here.
             </EmptyState>
           )

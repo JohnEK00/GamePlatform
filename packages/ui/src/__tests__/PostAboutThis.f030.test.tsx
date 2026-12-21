@@ -76,7 +76,7 @@ async function showCollection(c: Collection, me: User | null) {
 describe("GamePage: ✎ Post about this", () => {
   it("signed in, published: links to your Posts section with ?attach=game:{id}, right after Add to collection", async () => {
     const actions = await showGame(fullGame(), leoUser);
-    const link = within(actions).getByRole("link", { name: "✎ Post about this" });
+    const link = within(actions).getByRole("link", { name: "Post about this" });
     expect(link.getAttribute("href")).toBe("/u/leo/posts?attach=game:g%2F1");
     expect(link.className).toBe("pf-btn pf-btn--ghost pf-btn--sm");
     const prev = link.previousElementSibling as HTMLElement;
@@ -85,30 +85,30 @@ describe("GamePage: ✎ Post about this", () => {
 
   it("not for an unpublished game", async () => {
     const actions = await showGame(fullGame({ published: false, isOwner: true, owner: leoUser }), leoUser);
-    expect(within(actions).queryByRole("link", { name: "✎ Post about this" })).toBeNull();
+    expect(within(actions).queryByRole("link", { name: "Post about this" })).toBeNull();
   });
 
   it("not when signed out", async () => {
     const actions = await showGame(fullGame(), null);
-    expect(within(actions).queryByRole("link", { name: "✎ Post about this" })).toBeNull();
+    expect(within(actions).queryByRole("link", { name: "Post about this" })).toBeNull();
   });
 });
 
 describe("CollectionPage: ✎ Post about this", () => {
   it("signed in, public: links with ?attach=collection:{id}, right after Copy link", async () => {
     const actions = await showCollection(collection(), leoUser);
-    const link = within(actions).getByRole("link", { name: "✎ Post about this" });
+    const link = within(actions).getByRole("link", { name: "Post about this" });
     expect(link.getAttribute("href")).toBe("/u/leo/posts?attach=collection:c1");
     expect((link.previousElementSibling as HTMLElement).textContent).toContain("Copy link");
   });
 
   it("not for a private collection", async () => {
     const actions = await showCollection(collection({ visibility: "private", isOwner: true, owner: leoUser }), leoUser);
-    expect(within(actions).queryByRole("link", { name: "✎ Post about this" })).toBeNull();
+    expect(within(actions).queryByRole("link", { name: "Post about this" })).toBeNull();
   });
 
   it("not when signed out", async () => {
     await showCollection(collection(), null);
-    expect(screen.queryByRole("link", { name: "✎ Post about this" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Post about this" })).toBeNull();
   });
 });

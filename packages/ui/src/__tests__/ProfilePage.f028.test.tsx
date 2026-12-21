@@ -141,7 +141,7 @@ describe("Profile header (F028 § 0.5)", () => {
     expect(buttons[0]).toMatch(/Follow/);
     expect(buttons[1]).toBe("🔗 Copy link");
     expect(buttons[2]).toBe("⚑ Report");
-    await act(async () => fireEvent.click(within(actions).getByRole("button", { name: "⚑ Report" })));
+    await act(async () => fireEvent.click(within(actions).getByRole("button", { name: "Report" })));
     const dialog = screen.getByRole("dialog");
     expect(document.getElementById(dialog.getAttribute("aria-labelledby")!)!.textContent).toBe("Report profile: @mia");
   });

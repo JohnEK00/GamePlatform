@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 import { Link, useNavigate } from "react-router-dom";
 import { isApiError } from "../api/client";
 import { useApi } from "../context/config";
@@ -6,7 +7,7 @@ import { useToast } from "../context/toast";
 import { Alert, ProgressBar, Spinner } from "../components/common";
 import { FileDrop } from "../components/FileDrop";
 import { PageHeader } from "../components/PageHeader";
-import { GameFields, type GameFieldValues } from "../components/GameFields";
+import { focusFirstGameFieldError, GameFields, type GameFieldValues } from "../components/GameFields";
 import { ReleaseNotesField } from "../components/ReleaseNotesField";
 import { errorMessage, isNotesError, looksLikeZip, parseTags, useDocumentTitle, validateTags } from "../util";
 
@@ -40,8 +41,12 @@ export function UploadPage() {
     if (!values.title.trim()) errs.title = "Title is required.";
     const tagErr = validateTags(tags);
     if (tagErr) errs.tags = tagErr;
-    setFieldErrors(errs);
-    if (Object.keys(errs).length) return;
+    // UI-POLISH-1 section 10: the error and aria-describedby are in the DOM before focus moves.
+    flushSync(() => setFieldErrors(errs));
+    if (Object.keys(errs).length) {
+      focusFirstGameFieldError(errs);
+      return;
+    }
     if (!bundle) return setError("Choose a game bundle (.zip).");
     if (bundle.size > MAX_BUNDLE) return setError("The bundle is larger than 50 MB.");
     if (!(await looksLikeZip(bundle))) return setError(`"${bundle.name}" doesn't look like a valid .zip file.`);

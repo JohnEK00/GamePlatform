@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { isApiError } from "../api/client";
 import type { Game } from "../api/types";
@@ -9,7 +10,7 @@ import { PageHeader } from "../components/PageHeader";
 import { PageError } from "../components/PageStates";
 import { CommentSettingsForm } from "../components/CommentSettingsForm";
 import { FileDrop } from "../components/FileDrop";
-import { GameFields, type GameFieldValues } from "../components/GameFields";
+import { focusFirstGameFieldError, GameFields, type GameFieldValues } from "../components/GameFields";
 import { ReleaseNotesField } from "../components/ReleaseNotesField";
 import {
   errorMessage,
@@ -70,7 +71,7 @@ export function EditGamePage() {
   if (!game.isOwner)
     return (
       <div className="pf-container pf-page">
-        <EmptyState icon="🔒" title="Not your game" action={<Link className="pf-btn" to={`/games/${game.id}`}>Back to game</Link>}>
+        <EmptyState headingLevel={1} icon="🔒" title="Not your game" action={<Link className="pf-btn" to={`/games/${game.id}`}>Back to the game</Link>}>
           Only the owner can edit this game.
         </EmptyState>
       </div>
@@ -83,8 +84,12 @@ export function EditGamePage() {
     if (!values.title.trim()) errs.title = "Title is required.";
     const tagErr = validateTags(tags);
     if (tagErr) errs.tags = tagErr;
-    setFieldErrors(errs);
-    if (Object.keys(errs).length) return;
+    // UI-POLISH-1 section 10: the error and aria-describedby are in the DOM before focus moves.
+    flushSync(() => setFieldErrors(errs));
+    if (Object.keys(errs).length) {
+      focusFirstGameFieldError(errs);
+      return;
+    }
     setSaving(true);
     setSaveError(null);
     try {
@@ -243,7 +248,7 @@ export function EditGamePage() {
             </p>
             <div className="pf-edit-bundle__actions">
               <Link to={`/studio?open=${encodeURIComponent(game.id)}`} className="pf-btn pf-btn--sm">
-                ✎ Open in Studio
+                <span aria-hidden="true">✎</span> Open in Studio
               </Link>
               <button type="button" className="pf-btn pf-btn--sm" onClick={() => void downloadCurrent()} disabled={downloading} aria-busy={downloading || undefined}>
                 {downloading ? <Spinner size={12} /> : null} ⬇ Download current bundle

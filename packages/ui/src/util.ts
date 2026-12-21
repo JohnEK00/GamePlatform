@@ -258,3 +258,15 @@ export function prefersReducedMotion(): boolean {
 export function scrollBehavior(): ScrollBehavior {
   return prefersReducedMotion() ? "auto" : "smooth";
 }
+
+/**
+ * UI-POLISH-1: scrolls `container` sideways (never vertically, never the page) so `child` is fully visible, with
+ * `margin` px to spare. No-op when either is missing or nothing overflows.
+ */
+export function revealInline(container: HTMLElement | null | undefined, child: HTMLElement | null | undefined, margin = 8): void {
+  if (!container || !child || container.scrollWidth <= container.clientWidth) return;
+  const c = container.getBoundingClientRect();
+  const r = child.getBoundingClientRect();
+  if (r.left < c.left) container.scrollLeft -= c.left - r.left + margin;
+  else if (r.right > c.right) container.scrollLeft += r.right - c.right + margin;
+}

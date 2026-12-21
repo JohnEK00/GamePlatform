@@ -84,7 +84,7 @@ function Hero() {
         </h1>
         <p className="pf-hero__lead">
           Pixelforge Arcade hosts tiny WebGL games made by people like you. Play instantly {String.fromCodePoint(0x2014)} no
-          installs {String.fromCodePoint(0x2014)} rate your favourites, chase the leaderboards, and ship your own in minutes.
+          installs {String.fromCodePoint(0x2014)} rate your favorites, chase the leaderboards, and ship your own in minutes.
         </p>
         <div className="pf-hero__cta">
           <Link className="pf-btn pf-btn--primary pf-btn--lg" to={BROWSE_PATH}>

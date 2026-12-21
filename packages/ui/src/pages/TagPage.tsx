@@ -106,7 +106,7 @@ function TagPageView({ tag }: { tag: string }) {
     body = <GameGrid games={data.items} highlight={sort === "trending" ? "trending" : undefined} />;
   } else if (page > 1) {
     body = (
-      <EmptyState headingLevel={2} title="No more games.">
+      <EmptyState headingLevel={2} title="No more games">
         <Link to={tagPath(tag, { sort })}>Back to the first page</Link>
       </EmptyState>
     );

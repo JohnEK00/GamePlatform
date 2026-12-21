@@ -732,3 +732,9 @@ These are listed with their audit ids. None blocks this round.
 | L22 | frontend-dev | `.pf-badge--game` text `#c4b5ff`. |
 | L23 | frontend-dev | Use `scrollBehavior()` everywhere; one shared programmatic-focus reset (update `review9.test.tsx`). |
 | §4 leftovers | frontend-dev | 44 px hit areas for `.pf-iconbtn--sm`, `.pf-drop__clear` and `.pf-toast__close`. |
+
+## Implementation notes (as shipped)
+- **Type floor:** `.pf-badge--entry` and `.pf-controls__tag` were also raised to `var(--pf-fs-min)`. They weren't on the § 6.3 list, but the type-floor test needs them.
+- **Search page:** it keeps its own `scrollIntoView` instead of switching to `revealInline`, which § 3 left optional.
+- **Follow-up for § 9.4:** `PostCard`'s `⚑ Report` still has the glyph in its accessible name. It wasn't in the § 9.4 table.
+- **Not yet done:** the manual checks in § 13 (375/768/1280 px, a landscape dialog, Windows contrast theme, a screen reader). They can't run headless.

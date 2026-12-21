@@ -63,7 +63,7 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
       },
       {
         q: "What are leaderboards?",
-        a: "Games can submit scores to daily, weekly and all-time boards, shown on the game page. Sign in so your scores count.",
+        a: "Games can submit scores to daily, weekly and all-time boards, shown on the game page. Log in so your scores count.",
       },
     ],
   },

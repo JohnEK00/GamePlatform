@@ -171,6 +171,13 @@ describe("HomePage F032: requests and order", () => {
     expect(cta.getAttribute("href")).toBe("/browse");
     expect(cta.className).toBe("pf-btn pf-btn--primary pf-btn--lg");
   });
+
+  it("UI-POLISH-1 section 9.3: the hero uses US spelling (favorites)", async () => {
+    await setup();
+    const lead = document.querySelector(".pf-hero__lead")!;
+    expect(lead.textContent).toContain("favorites");
+    expect(lead.textContent).not.toContain("favourites");
+  });
 });
 
 describe("HomePage F032: section states", () => {

@@ -52,11 +52,11 @@ Contrast ratios are WCAG 2.x, computed from the hex values. Surfaces stack upwar
 **Rules:**
 - **Text** uses `text`, `text-2` or `muted` on any surface (all at least 4.5:1).
 - **`accent-2` as text** goes only on `bg`, `bg-2` or `surface`. It is 4.39:1 on `surface-2` and 3.85:1 on `surface-3`, so it fails on those.
-- **Text on a filled accent** uses `#1a0a00`, which is 7.45:1 on `accent`. Today that value is written out in five slightly different spellings: `#1a0a00`, `#160800`, `#1a0d05`, `#2b1305` and `#2b1a00`. The fix is the `--pf-on-accent` token *(proposed)*.
-- **Filled danger** (the confirm button in a dialog) is white on `#ff5468` today, which is **3.12:1 and fails**. The replacement is `--pf-danger-strong: #d42a42` with white text, which is 4.99:1 *(proposed)*.
+- **Text on a filled accent** uses `#1a0a00`, which is 7.45:1 on `accent`. Today that value is written out in five slightly different spellings: `#1a0a00`, `#160800`, `#1a0d05`, `#2b1305` and `#2b1a00`. The fix is the `--pf-on-accent` token.
+- **Filled danger** (the confirm button in a dialog) is white on `#ff5468` today, which is **3.12:1 and fails**. The replacement is `--pf-danger-strong: #d42a42` with white text, which is 4.99:1.
 - **Input and control boundaries** need 3:1 against what is next to them (WCAG 1.4.11).
   - `border-strong` is only 1.73:1 on `bg-2`.
-  - The replacement is `--pf-border-input: #5d6491`: 3.30:1 on `bg-2` and 3.12:1 on `surface` *(proposed)*.
+  - The replacement is `--pf-border-input: #5d6491`: 3.30:1 on `bg-2` and 3.12:1 on `surface`.
 - **Never signal state with colour alone.** Pair it with weight, an icon, a bar or text. The active-tab rule is in § 4.6.
 - **Tinted badges** use the hue at 12-18 % alpha over `surface`, with a lighter tint of the hue as text:
 
@@ -86,7 +86,7 @@ Contrast ratios are WCAG 2.x, computed from the hex values. Surfaces stack upwar
 | `--pf-radius-sm` | 8px | buttons, inputs, menu items, small thumbs |
 | `--pf-radius` | 12px | toasts, menus, list rows, featured items |
 | `--pf-radius-lg` | 18px | panels, cards, dialogs, empty states, player |
-| `--pf-radius-pill` *(proposed)* | 999px | chips, tabs, header nav links, search fields, badges (27 raw uses today) |
+| `--pf-radius-pill` | 999px | chips, tabs, header nav links, search fields, badges (27 raw uses today) |
 | 50% | | avatars, round icon badges |
 
 Gap G4: there are raw radii of 4, 5, 6, 7, 10, 14, 20 and 28 px.
@@ -99,9 +99,9 @@ Gap G4: there are raw radii of 4, 5, 6, 7, 10, 14, 20 and 28 px.
 | `--pf-shadow` | `0 10px 30px -12px rgba(0,0,0,.6)` | card hover |
 | `--pf-shadow-lg` | `0 24px 60px -20px rgba(0,0,0,.75)` | dialogs, menus, toasts, sheet, auth card |
 
-**Z-index layers.** These are raw numbers today. The tokens *(proposed)* name each layer:
+**Z-index layers.** These are raw numbers today. The tokens name each layer:
 
-| Layer | Value | Token *(proposed)* |
+| Layer | Value | Token |
 |---|---|---|
 | sticky page parts (game sidebar) | auto | |
 | header | 40 | `--pf-z-header` |
@@ -121,7 +121,7 @@ The desktop offline banner (`apps/desktop/src/desktop.css`) also uses 1000.
   - The default `h1` is `clamp(1.6rem, 3vw, 2.2rem)`.
 - **The scale.** There is no type scale today: `styles.css` has 31 distinct `font-size` values (gap G2). The scale below collects what is actually used. New CSS uses these values, and they become tokens *(proposed, UI-POLISH-1 § 1)*:
 
-  | Token *(proposed)* | Value | Use |
+  | Token | Value | Use |
   |---|---|---|
   | `--pf-fs-display` | `clamp(2rem, 5vw, 3.4rem)` | home hero only |
   | `--pf-fs-h1` | `clamp(1.6rem, 3vw, 2.2rem)` | every page `h1` |
@@ -179,7 +179,7 @@ The half steps (2, 6, 10, 14 px) are allowed only inside a component, for exampl
   | 0.3s to 0.5s | heart and bell celebrations |
   | 1.2s to 2s | loops: skeleton shimmer, spinner, blink, comment highlight |
 
-  The tokens *(proposed)* are `--pf-dur-fast: 120ms`, `--pf-dur: 180ms` and `--pf-dur-slow: 320ms`, with `--pf-ease: ease-out`.
+  The tokens are `--pf-dur-fast: 120ms`, `--pf-dur: 180ms` and `--pf-dur-slow: 320ms`, with `--pf-ease: ease-out`.
 - **The reduced-motion rule (F034, review 13):**
   1. **New animations** go inside `@media (prefers-reduced-motion: no-preference)`. The F034 menu sheet and user menu, the heart pop, the bell pop and the comment highlight already do this.
   2. **The global safety net** (`styles.css` 2635) cuts every animation and transition to 0.001 ms under `reduce`. It covers `.pf-app *`, `.pf-toasts *` and `.pf-modal-backdrop *`. It doesn't cover the backdrop element itself (finding A6).
@@ -201,7 +201,7 @@ Where `matchMedia` is missing (jsdom), the layout is wide.
 | **1100** | **Header:** the user-menu name is visually hidden (it stays the accessible name).<br>**Studio:** two columns, with Run below.<br>**Search people:** one column. |
 | *1000* (exception) | **Game page:** one column, and the sidebar becomes a grid of panels.<br>**Home:** the hero art is hidden.<br>**Featured:** one column.<br>Kept because the 340 px sidebar needs at least about 660 px for the main column. Don't add new 1000 rules; use 1100 or 860. |
 | **860** | **Header:** collapses to the logo, the bell or Log in, and ☰. The nav moves into the menu sheet.<br>**Footer:** the brand takes its own row.<br>**Bell panel:** becomes a fixed sheet.<br>**Dashboard rows:** reflow.<br>**Search tabs:** scroll sideways.<br>**Profile banner:** medium height.<br>**Stats:** two columns. |
-| **640** | **Container:** 14 px padding; `.pf-page` padding and gap shrink.<br>**Forms:** `.pf-form__row2` becomes one column.<br>**Panels:** 16 px padding.<br>**Grid:** `minmax(160px, 1fr)`.<br>**Profile:** compact and centred.<br>**Logo:** the "Arcade" suffix is hidden.<br>**Browse head and Feed head:** stack.<br>**Comment form:** the avatar is hidden.<br>**Touch targets:** the 44 px floor applies from here down *(proposed)*. |
+| **640** | **Container:** 14 px padding; `.pf-page` padding and gap shrink.<br>**Forms:** `.pf-form__row2` becomes one column.<br>**Panels:** 16 px padding.<br>**Grid:** `minmax(160px, 1fr)`.<br>**Profile:** compact and centred.<br>**Logo:** the "Arcade" suffix is hidden.<br>**Browse head and Feed head:** stack.<br>**Comment form:** the avatar is hidden.<br>**Touch targets:** the 44 px floor applies from here down. |
 | **480** | **Footer:** two columns.<br>**Menu sheet:** full width.<br>**People rows:** stack.<br>**Search form button:** smaller.<br>**Mention list:** 5 rows. |
 
 **Off-scale queries in use** (gap G5, to be folded into the scale as their components are touched):
@@ -237,7 +237,7 @@ Where `matchMedia` is missing (jsdom), the layout is wide.
 | `--primary` (accent fill with `--pf-on-accent` text) | the one main action of a view | one per header, dialog or card |
 | `--ghost` (transparent, `border`) | secondary actions, Cancel, Log in | most actions in action rows |
 | `--danger` (transparent, red border and text) | destructive submit outside dialogs: Block, Send report today | |
-| `.pf-modal .pf-btn--danger` (filled) | the confirm button of a destructive `ConfirmDialog` | must use `--pf-danger-strong` *(proposed)* |
+| `.pf-modal .pf-btn--danger` (filled) | the confirm button of a destructive `ConfirmDialog` | must use `--pf-danger-strong` |
 | `--danger-text` (ghost with `#ff8a98` text) | destructive triggers in rows: Delete, Clear history | opens a confirm |
 | `--run` (success fill) | Studio Run only | the one non-accent filled button. Don't add more. |
 
@@ -311,7 +311,7 @@ There are four implementations. Each has a fixed semantics; the visual style is 
   - Only `.pf-segmented` adds a non-colour cue: weight 700 and a 2 px inset accent bar.
   - The rule *(proposed, UI-POLISH-1 § 3)* is that **every** selected tab, pressed toggle and current link tab gets the inset accent bar (`box-shadow: inset 0 -2px 0 var(--pf-accent)`, 5.49:1 on `surface-3`) and weight 700.
 - **Overflow:** a tab row never wraps and never widens the page.
-  - The rule *(proposed)* is that every `.pf-tabs` row has `max-width: 100%` and `overflow-x: auto`, and every `.pf-tab` has `white-space: nowrap`.
+  - The rule is that every `.pf-tabs` row has `max-width: 100%` and `overflow-x: auto`, and every `.pf-tab` has `white-space: nowrap`.
   - The selected tab is scrolled into view horizontally on mount.
   - Today only Creators, the Tag sorts, Search and the Profile tabs do this. The Browse sorts and the Feed tabs overflow at 375 px (findings N1 and N2).
 - **Leaderboard tabs** (`.pf-lb__tabs`) stretch to equal widths (`flex: 1`).
@@ -383,7 +383,7 @@ There are four implementations. Each has a fixed semantics; the visual style is 
   - `.pf-form__actions` is right-aligned and wraps. The order is Cancel (ghost), then the primary.
   - `.pf-form__row2` has two columns, and one at 640 px and below.
 - **Inputs:**
-  - `.pf-input`: `bg-2`, a 1 px border (`--pf-border-input` *(proposed)*), `radius-sm`, and 10 × 12 px padding.
+  - `.pf-input`: `bg-2`, a 1 px border (`--pf-border-input`), `radius-sm`, and 10 × 12 px padding.
   - Focus: an `accent-2` border and a 3 px `rgba(139,108,255,.25)` ring.
   - The focus rule must keep `outline: 2px solid transparent` (not `none`), so that Windows forced-colours mode still shows focus (finding C11).
 - **Required fields:** `<span class="pf-req">*</span>` in the label. Optional fields add `(optional)` in muted small text.

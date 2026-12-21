@@ -38,7 +38,7 @@ export function ControlsSummary({ game, className = "" }: ControlsSummaryProps) 
         </h2>
         {defaults.length > 0 && (
           <button type="button" className="pf-btn pf-btn--ghost pf-btn--sm" onClick={() => window.dispatchEvent(new CustomEvent(PLAYER_CONTROLS_EVENT))}>
-            ⌨ Customize
+            <span aria-hidden="true">⌨</span> Customize
           </button>
         )}
       </div>

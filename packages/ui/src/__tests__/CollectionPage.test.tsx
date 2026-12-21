@@ -83,9 +83,9 @@ describe("CollectionPage: visitor", () => {
     expect(within(rows[0]).getByRole("link", { name: "Play Space Dodge" }).getAttribute("href")).toBe("/games/g1");
 
     expect(btn("Copy link")).toBeTruthy();
-    expect(queryBtn("✎ Edit")).toBeNull();
+    expect(queryBtn("Edit")).toBeNull();
     expect(queryBtn("Delete")).toBeNull();
-    expect(queryBtn("⚑ Report")).toBeNull(); // anonymous
+    expect(queryBtn("Report")).toBeNull(); // anonymous
     expect(screen.queryByRole("button", { name: /^Move / })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Remove / })).toBeNull();
   });
@@ -137,22 +137,24 @@ describe("CollectionPage: visitor", () => {
 
   it("signed-in non-owners get Report; admins who aren't the owner get Delete only", async () => {
     const a = await setup(collection(), { user: samUser });
-    expect(btn("⚑ Report")).toBeTruthy();
+    // UI-POLISH-1 section 9.4: the flag is decorative, so the name is exactly "Report".
+    expect(btn("Report")).toBeTruthy();
+    expect(btn("Report").querySelector('[aria-hidden="true"]')!.textContent).toBe(String.fromCodePoint(0x2691));
     expect(queryBtn("Delete")).toBeNull();
-    expect(queryBtn("✎ Edit")).toBeNull();
+    expect(queryBtn("Edit")).toBeNull();
     a.unmount();
     localStorage.clear();
 
     await setup(collection({ canDelete: true }), { user: adminUser });
     expect(btn("Delete")).toBeTruthy();
-    expect(queryBtn("✎ Edit")).toBeNull();
-    expect(queryBtn("⚑ Report")).toBeNull();
+    expect(queryBtn("Edit")).toBeNull();
+    expect(queryBtn("Report")).toBeNull();
     expect(screen.queryByRole("button", { name: /^Move / })).toBeNull();
   });
 
   it("empty collection: visitor text", async () => {
     await setup(collection({ items: [], gameCount: 0 }));
-    expect(screen.getByText("This collection is empty.")).toBeTruthy();
+    expect(screen.getByText("This collection is empty")).toBeTruthy();
     expect(screen.getByText("0 games · Updated", { exact: false })).toBeTruthy();
   });
 
@@ -174,7 +176,9 @@ describe("CollectionPage: owner", () => {
     expect(screen.getByText("Private: only you can see this collection.")).toBeTruthy();
     expect(queryBtn("Copy link")).toBeNull();
     expect(screen.getAllByText("Private", { exact: false }).some((el) => el.classList.contains("pf-badge--private"))).toBe(true);
-    expect(btn("✎ Edit")).toBeTruthy();
+    // UI-POLISH-1 section 9.4: the pencil is decorative, so the name is exactly "Edit".
+    expect(btn("Edit")).toBeTruthy();
+    expect(btn("Edit").querySelector('[aria-hidden="true"]')!.textContent).toBe(String.fromCodePoint(0x270e));
     expect(btn("Delete")).toBeTruthy();
   });
 
@@ -344,7 +348,7 @@ describe("CollectionPage: owner", () => {
   it("Edit: the form dialog saves only changed fields and updates the header in place", async () => {
     const { client } = await setup(owned(), { user: anaUser });
     const spy = vi.spyOn(client, "updateCollection").mockResolvedValue(owned({ title: "Cozier games", visibility: "private" }));
-    const edit = btn("✎ Edit");
+    const edit = btn("Edit");
     edit.focus();
     await act(async () => fireEvent.click(edit));
     const dialog = screen.getByRole("dialog", { name: "Edit collection" });
@@ -358,6 +362,6 @@ describe("CollectionPage: owner", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: "Cozier games" })).toBeTruthy();
     expect(screen.getByText("Private: only you can see this collection.")).toBeTruthy();
-    expect(document.activeElement).toBe(btn("✎ Edit"));
+    expect(document.activeElement).toBe(btn("Edit"));
   });
 });

@@ -206,7 +206,7 @@ describe("PlayHistoryPage: states and paging", () => {
 
   it("a page past the end", async () => {
     await setup({ url: "/me/history?page=9", list: async () => pageOf([], 3, 9) });
-    expect(screen.getByRole("heading", { level: 2, name: "No more games." })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "No more games" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Back to the first page" }).getAttribute("href")).toBe("/me/history");
   });
 

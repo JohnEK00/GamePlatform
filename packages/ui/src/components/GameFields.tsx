@@ -2,6 +2,12 @@ import { parseTags } from "../util";
 
 export type GameFieldValues = { title: string; description: string; tags: string; published: boolean };
 
+/** UI-POLISH-1: focuses the first field with an error (title, then tags); no-op when there is none. */
+export function focusFirstGameFieldError(errors: Partial<Record<keyof GameFieldValues, string>>): void {
+  const id = errors.title ? "pf-game-title" : errors.tags ? "pf-game-tags" : null;
+  if (id) document.getElementById(id)?.focus();
+}
+
 /** Shared title/description/tags/published fields for the upload and edit forms. */
 export function GameFields({
   values,
@@ -30,10 +36,15 @@ export function GameFields({
           value={values.title}
           disabled={disabled}
           aria-invalid={!!errors.title || undefined}
+          aria-describedby={errors.title ? "pf-game-title-error" : undefined}
           onChange={(e) => set("title", e.target.value)}
           placeholder="Space Dodge"
         />
-        {errors.title && <span className="pf-field__error">{errors.title}</span>}
+        {errors.title && (
+          <span className="pf-field__error" id="pf-game-title-error">
+            {errors.title}
+          </span>
+        )}
       </div>
       <div className="pf-field">
         <label className="pf-label" htmlFor="pf-game-desc">
@@ -61,7 +72,7 @@ export function GameFields({
           value={values.tags}
           disabled={disabled}
           aria-invalid={!!errors.tags || undefined}
-          aria-describedby="pf-game-tags-hint"
+          aria-describedby={errors.tags ? "pf-game-tags-hint pf-game-tags-error" : "pf-game-tags-hint"}
           onChange={(e) => set("tags", e.target.value)}
           placeholder="arcade, shooter, retro"
         />
@@ -77,7 +88,11 @@ export function GameFields({
             ))}
           </div>
         )}
-        {errors.tags && <span className="pf-field__error">{errors.tags}</span>}
+        {errors.tags && (
+          <span className="pf-field__error" id="pf-game-tags-error">
+            {errors.tags}
+          </span>
+        )}
       </div>
       <label className="pf-switch">
         <input type="checkbox" checked={values.published} disabled={disabled} onChange={(e) => set("published", e.target.checked)} />

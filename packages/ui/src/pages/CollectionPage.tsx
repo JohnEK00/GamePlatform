@@ -374,7 +374,7 @@ export function CollectionPage() {
             {isPublic && <PostAboutThisLink attach={{ type: "collection", id: c.id }} />}
             {c.isOwner && (
               <button type="button" className="pf-btn pf-btn--ghost pf-btn--sm" aria-haspopup="dialog" onClick={() => setEditOpen(true)}>
-                ✎ Edit
+                <span aria-hidden="true">✎</span> Edit
               </button>
             )}
             {c.canDelete && (
@@ -384,7 +384,7 @@ export function CollectionPage() {
             )}
             {canReport && (
               <ReportButton targetType="collection" targetId={c.id} targetLabel={c.title} className="pf-btn pf-btn--ghost pf-btn--sm">
-                ⚑ Report
+                <span aria-hidden="true">⚑</span> Report
               </ReportButton>
             )}
           </div>
@@ -428,7 +428,7 @@ export function CollectionPage() {
               Use <strong>+ Collection</strong> on any game page to add one.
             </EmptyState>
           ) : (
-            <EmptyState icon="📚" title="This collection is empty." />
+            <EmptyState icon="📚" title="This collection is empty" />
           )
         ) : (
           // role="list": WebKit drops list semantics (and the native "n of m") under `list-style: none`.

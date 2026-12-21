@@ -11,7 +11,7 @@ export function PostAboutThisLink({ attach }: { attach: PostAttachRef }) {
   if (!user) return null;
   return (
     <Link className="pf-btn pf-btn--ghost pf-btn--sm" to={postComposePath(user.username, attach)}>
-      ✎ Post about this
+      <span aria-hidden="true">✎</span> Post about this
     </Link>
   );
 }

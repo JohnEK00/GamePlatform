@@ -26,7 +26,9 @@ describe("ProfileHeader F042", () => {
     const names = actions();
     expect(names[0]).toBe("Follow Sam");
     expect(names.slice(-2)).toEqual([REPORT, "Block @sam"]);
-    const b = screen.getByRole("button", { name: "Block @sam" });
+    // UI-POLISH-1 section 9.4: the flag is aria-hidden, so the accessible name is just "Report".
+    expect(screen.getByRole("button", { name: "Report" }).textContent).toBe(REPORT);
+    const b =screen.getByRole("button", { name: "Block @sam" });
     expect(b.textContent).toBe("Block");
     expect(b.className).toContain("pf-btn--ghost");
     expect(b.className).toContain("pf-btn--sm");

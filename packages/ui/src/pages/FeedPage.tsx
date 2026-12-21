@@ -246,7 +246,9 @@ export function FeedPage() {
   // F030 § 0.16: on the Posts tab, above the list and above the empty state.
   const composeLink = me ? (
     <p className="pf-feed__compose">
-      <Link to={profilePath(me.username, "posts")}>✎ Write a post</Link>
+      <Link to={profilePath(me.username, "posts")}>
+        <span aria-hidden="true">✎</span> Write a post
+      </Link>
     </p>
   ) : null;
 
@@ -276,23 +278,23 @@ export function FeedPage() {
         tab === "posts" ? (
           <>
             {composeLink}
-            <EmptyState icon="✎" title="No posts yet.">
+            <EmptyState icon="✎" title="No posts yet">
               Posts from people you follow appear here.
             </EmptyState>
             <SuggestedCreators onFollowed={() => setFollowedSome(true)} />
           </>
         ) : tab === "games" ? (
-          <EmptyState icon="🎮" title="No new games from people you follow yet." />
+          <EmptyState icon="🎮" title="No new games from people you follow yet" />
         ) : tab === "collections" ? (
           <>
-            <EmptyState icon="📚" title="No collection updates yet.">
+            <EmptyState icon="📚" title="No collection updates yet">
               Follow players who curate collections to see their picks here.
             </EmptyState>
             <SuggestedCreators onFollowed={() => setFollowedSome(true)} />
           </>
         ) : tab === "screenshots" ? (
           <>
-            <EmptyState icon="📷" title="No screenshots yet.">
+            <EmptyState icon="📷" title="No screenshots yet">
               Screenshots posted by people you follow appear here.
             </EmptyState>
             <SuggestedCreators onFollowed={() => setFollowedSome(true)} />

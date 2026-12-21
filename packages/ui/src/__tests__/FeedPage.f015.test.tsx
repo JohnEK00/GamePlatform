@@ -102,7 +102,7 @@ describe("FeedPage: Screenshots tab (F015 § 2.2)", () => {
     expect(localStorage.getItem(FEED_TAB_KEY)).toBe("screenshots");
     expect(screen.getByRole("tab", { name: "Screenshots" }).getAttribute("aria-selected")).toBe("true");
     const panel = screen.getByRole("tabpanel", { name: "Screenshots" });
-    expect(await within(panel).findByRole("heading", { name: "No screenshots yet." })).toBeTruthy();
+    expect(await within(panel).findByRole("heading", { name: "No screenshots yet" })).toBeTruthy();
     expect(within(panel).getByText("Screenshots posted by people you follow appear here.")).toBeTruthy();
     expect(within(panel).getByText("📷")).toBeTruthy();
     expect(await within(panel).findByRole("heading", { name: "Suggested creators" })).toBeTruthy();

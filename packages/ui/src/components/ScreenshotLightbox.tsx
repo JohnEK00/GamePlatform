@@ -149,7 +149,7 @@ export function ScreenshotLightbox<T extends Screenshot = Screenshot>({
           )}
           {user && user.id !== s.author.id && (
             <ReportButton targetType="screenshot" targetId={s.id} targetLabel={s.caption || `by ${who}`} className="pf-btn pf-btn--sm pf-btn--ghost">
-              ⚑ Report
+              <span aria-hidden="true">⚑</span> Report
             </ReportButton>
           )}
           {s.canDelete && (

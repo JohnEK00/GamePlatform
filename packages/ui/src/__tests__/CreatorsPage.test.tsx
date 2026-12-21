@@ -106,8 +106,8 @@ describe("CreatorsPage (F035)", () => {
 
   it("page 1 with creators but no readable item shows an error with Retry, not 'No more creators.'", async () => {
     const { list } = await setup("/creators", async () => page([null, { user: {} }], 2));
-    expect(screen.queryByText("No more creators.")).toBeNull();
-    expect(screen.queryByText("No creators yet.")).toBeNull();
+    expect(screen.queryByText("No more creators")).toBeNull();
+    expect(screen.queryByText("No creators yet")).toBeNull();
     expect(screen.getByText("Something went wrong")).toBeTruthy();
     expect(screen.getByText("Couldn't read the list of creators.")).toBeTruthy();
     await act(async () => {
@@ -134,7 +134,7 @@ describe("CreatorsPage (F035)", () => {
 
   it("empty: No creators yet. with Make a game → /docs", async () => {
     await setup("/creators", async () => page([], 0));
-    expect(screen.getByText("No creators yet.")).toBeTruthy();
+    expect(screen.getByText("No creators yet")).toBeTruthy();
     const link = screen.getByRole("link", { name: "Make a game" });
     expect(link.getAttribute("href")).toBe("/docs");
     expect(link.className).toBe("pf-btn pf-btn--primary");
@@ -143,7 +143,7 @@ describe("CreatorsPage (F035)", () => {
   it("past the end: No more creators. with Back to the first page", async () => {
     const { list } = await setup("/creators?sort=new&page=5", async () => page([], 30, 5));
     expect(list.mock.calls[0][0]).toEqual({ sort: "new", page: 5, perPage: 24 });
-    expect(screen.getByText("No more creators.")).toBeTruthy();
+    expect(screen.getByText("No more creators")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Back to the first page" }).getAttribute("href")).toBe("/creators?sort=new");
   });
 

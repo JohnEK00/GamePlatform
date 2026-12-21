@@ -126,7 +126,7 @@ function NotificationPanel({ onClose }: { onClose: (focusBell: boolean) => void 
           </div>
         ) : state.items.length === 0 ? (
           <div className="pf-notif-empty">
-            <p className="pf-notif-empty__title">You're all caught up.</p>
+            <p className="pf-notif-empty__title">You're all caught up</p>
             <p className="pf-muted pf-small">Comments on your games, replies, hearts and new followers show up here.</p>
           </div>
         ) : (

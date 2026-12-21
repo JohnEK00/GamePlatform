@@ -1,8 +1,10 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
-import { ApiError } from "../api/client";
-import { EmptyState, ErrorState } from "../components/common";
+import { ApiClient, ApiError } from "../api/client";
+import { Avatar, EmptyState, ErrorState } from "../components/common";
+import { hashString } from "../util";
+import { WebGameProviders } from "../WebGameApp";
 import { PageError, PageLoading } from "../components/PageStates";
 
 const wrap = (ui: React.ReactNode) => render(<MemoryRouter>{ui}</MemoryRouter>);
@@ -49,6 +51,33 @@ describe("ErrorState and EmptyState (F034)", () => {
     );
     expect(screen.getByRole("heading", { level: 2, name: "Two" })).toBeTruthy();
     expect(screen.getByRole("heading", { level: 3, name: "Three" })).toBeTruthy();
+  });
+
+  it("UI-POLISH-1 section 11: EmptyState headingLevel 1 renders an h1 (a whole-page state)", () => {
+    wrap(<EmptyState title="Not your game" headingLevel={1} />);
+    const h1 = screen.getByRole("heading", { level: 1, name: "Not your game" });
+    expect(h1.closest(".pf-empty")).not.toBeNull();
+  });
+});
+
+describe("Avatar (UI-POLISH-1 section 2.4)", () => {
+  it("initials sit on a 30% lightness hue (white text passes 4.5:1 on every hue)", () => {
+    const client = new ApiClient({ baseUrl: "http://api.test", fetch: (async () => new Response("{}")) as unknown as typeof fetch });
+    render(
+      <WebGameProviders config={{ apiBaseUrl: "http://api.test", routerMode: "browser" }} client={client}>
+        <Avatar user={{ username: "yellowbird", displayName: "Yellow", avatarUrl: null }} />
+      </WebGameProviders>,
+    );
+    const el = document.querySelector<HTMLElement>(".pf-avatar")!;
+    const hue = hashString("yellowbird") % 360;
+    // jsdom may normalise hsl() to rgb(), so compare against the same normalisation.
+    const probe = document.createElement("span");
+    probe.style.background = `hsl(${hue} 55% 30%)`;
+    const old = document.createElement("span");
+    old.style.background = `hsl(${hue} 55% 35%)`;
+    expect(el.style.background).toBe(probe.style.background);
+    expect(el.style.background).not.toBe(old.style.background);
+    expect(el.textContent).toBe("Y");
   });
 });
 

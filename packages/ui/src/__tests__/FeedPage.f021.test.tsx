@@ -78,7 +78,7 @@ describe("FeedPage: Collections tab (F021)", () => {
     expect(localStorage.getItem(FEED_TAB_KEY)).toBe("collections");
     expect(screen.getByRole("tab", { name: "Collections" }).getAttribute("aria-selected")).toBe("true");
     const panel = screen.getByRole("tabpanel", { name: "Collections" });
-    expect(await screen.findByText("No collection updates yet.")).toBeTruthy();
+    expect(await screen.findByText("No collection updates yet")).toBeTruthy();
     expect(panel.textContent).toContain("Follow players who curate collections to see their picks here.");
     expect(await screen.findByText("Suggested creators")).toBeTruthy();
   });

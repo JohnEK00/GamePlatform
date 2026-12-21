@@ -350,7 +350,7 @@ export function SearchPage() {
               )
             ) : shown.items.length === 0 ? (
               <EmptyState
-                title="No more results."
+                title="No more results"
                 headingLevel={2}
                 action={<Link to={searchPath({ q, type, sort })}>Back to the first page</Link>}
               />

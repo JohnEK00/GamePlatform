@@ -1,4 +1,5 @@
-import { useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { revealInline } from "../util";
 
 export type TabItem<T extends string> = {
   value: T;
@@ -33,6 +34,9 @@ export const tabPanelId = (id: string) => `${id}-panel`;
  */
 export function Tabs<T extends string>({ id, items, value, onChange, label, className, activation = "automatic" }: TabsProps<T>) {
   const refs = useRef(new Map<string, HTMLButtonElement>());
+  const listRef = useRef<HTMLDivElement>(null);
+  // UI-POLISH-1 section 3.3: keep the selected tab visible inside a scrolling row (sideways only, no focus change).
+  useLayoutEffect(() => revealInline(listRef.current, refs.current.get(value) ?? null), [value]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const n = items.length;
@@ -60,7 +64,7 @@ export function Tabs<T extends string>({ id, items, value, onChange, label, clas
   };
 
   return (
-    <div className={className ? `pf-tabs ${className}` : "pf-tabs"} role="tablist" aria-label={label} aria-orientation="horizontal">
+    <div ref={listRef} className={className ? `pf-tabs ${className}` : "pf-tabs"} role="tablist" aria-label={label} aria-orientation="horizontal">
       {items.map((t, i) => {
         const selected = t.value === value;
         return (
@@ -122,8 +126,11 @@ export type ToggleGroupProps<T extends string> = {
  * with `aria-pressed`. Styled like `Tabs`.
  */
 export function ToggleGroup<T extends string>({ items, value, onChange, label, className }: ToggleGroupProps<T>) {
+  const groupRef = useRef<HTMLDivElement>(null);
+  // UI-POLISH-1 section 3.3: keep the pressed toggle visible inside a scrolling row.
+  useLayoutEffect(() => revealInline(groupRef.current, groupRef.current?.querySelector<HTMLElement>('[aria-pressed="true"]') ?? null), [value]);
   return (
-    <div className={className ? `pf-tabs ${className}` : "pf-tabs"} role="group" aria-label={label}>
+    <div ref={groupRef} className={className ? `pf-tabs ${className}` : "pf-tabs"} role="group" aria-label={label}>
       {items.map((t) => {
         const selected = t.value === value;
         return (

@@ -19,8 +19,13 @@ export const PROFILE_BANNER_MEDIUM_QUERY = "(max-width: 860px)";
 
 export type ProfileHeaderProps = { profile: UserProfileResponse; isMe: boolean };
 
-/** The profile's Report button text (U+2691 flag). */
-const REPORT_TEXT = `${String.fromCodePoint(0x2691)} Report`;
+/** The profile's Report button content: the U+2691 flag is decorative, so the accessible name is "Report". */
+const FLAG = String.fromCodePoint(0x2691);
+const REPORT_LABEL = (
+  <>
+    <span aria-hidden="true">{FLAG}</span> Report
+  </>
+);
 
 function plural(n: number, one: string, many: string) {
   return n === 1 ? one : many;
@@ -84,7 +89,7 @@ export function ProfileHeader({ profile, isMe }: ProfileHeaderProps) {
   const copyLink = <CopyLinkButton key="copy" url={profileShareUrl(config, user.username)} fallbackContainer={fallbackSlot} />;
   const report = (
     <ReportButton key="report" targetType="user" targetId={user.id} targetLabel={`@${user.username}`} className="pf-btn pf-btn--ghost pf-btn--sm">
-      {REPORT_TEXT}
+      {REPORT_LABEL}
     </ReportButton>
   );
   const blockControls = <BlockControls key="block" user={user} blocked={blocked} followState={blocked ? undefined : followState} />;

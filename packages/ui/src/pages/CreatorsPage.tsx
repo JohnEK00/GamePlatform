@@ -85,7 +85,7 @@ export function CreatorsPage() {
       ) : items.length === 0 && page === 1 ? (
         <EmptyState
           icon="🎨"
-          title="No creators yet."
+          title="No creators yet"
           action={
             <Link className="pf-btn pf-btn--primary" to="/docs">
               Make a game
@@ -93,7 +93,7 @@ export function CreatorsPage() {
           }
         />
       ) : items.length === 0 ? (
-        <EmptyState icon="🎨" title="No more creators." action={<Link to={creatorsPath(sort)}>Back to the first page</Link>} />
+        <EmptyState icon="🎨" title="No more creators" action={<Link to={creatorsPath(sort)}>Back to the first page</Link>} />
       ) : (
         <ul className="pf-creator-grid">
           {items.map((c) => (

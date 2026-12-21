@@ -237,13 +237,13 @@ describe("review 9 L3: the feed's empty state after local deletes", () => {
     await waitFor(() => expect(articles()).toHaveLength(2));
     await openArrowDelete(within(articles()[0]).getByRole("button", { name: "Screenshot: C1" }), []);
     expect(articles()).toHaveLength(1);
-    expect(screen.queryByRole("heading", { name: "No screenshots yet." })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "No screenshots yet" })).toBeNull();
     await openArrowDelete(within(articles()[0]).getByRole("button", { name: "Screenshot: C2" }), []);
     expect(label()).toBe("Screenshot: C3");
     await openArrowDelete(within(articles()[0]).getByRole("button", { name: "Screenshot: C3" }), []);
     expect(articles()).toHaveLength(0);
     const panel = screen.getByRole("tabpanel", { name: "Screenshots" });
-    expect(within(panel).getByRole("heading", { name: "No screenshots yet." })).toBeTruthy();
+    expect(within(panel).getByRole("heading", { name: "No screenshots yet" })).toBeTruthy();
     expect(document.activeElement).toBe(panel);
   });
 
@@ -261,7 +261,7 @@ describe("review 9 L3: the feed's empty state after local deletes", () => {
     );
     await waitFor(() => expect(articles()).toHaveLength(1));
     await openArrowDelete(screen.getByRole("button", { name: "Screenshot: C1" }), []);
-    expect(screen.queryByRole("heading", { name: "No screenshots yet." })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "No screenshots yet" })).toBeNull();
     const more = screen.getByRole("button", { name: /Load more/ });
     expect(document.activeElement).toBe(more);
     fireEvent.click(more);
