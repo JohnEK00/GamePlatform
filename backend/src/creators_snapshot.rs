@@ -28,6 +28,7 @@ use crate::error::AppResult;
 use crate::models::{banner_url, user_ref_from_row};
 use crate::routes::creators::{Creator, CreatorSort, creator_sql, spotlight_index};
 use crate::snapshot::{Snapshot, SnapshotCache, lock, next_wait};
+use crate::tag_collections_snapshot::TAG_COLLECTIONS_EVERY;
 
 /// One computed creator row, as served (with `is_following = false`).
 #[derive(Debug, Clone)]
@@ -287,8 +288,10 @@ pub async fn snapshot(state: &AppState) -> AppResult<Arc<CreatorsSnapshot>> {
 
 /// Background refresh of the discover snapshots every `CREATORS_TTL_SECS`: the creators
 /// snapshot (then the spotlight memo for the current UTC day), the review 13 M1 explore
-/// collections snapshot and the review 14 M1 tags snapshot. Retries after `min(TTL, FAILURE_BACKOFF)` when either fails; `None`
-/// when the TTL is 0. Startup already built both in `AppState::new`.
+/// collections snapshot and the review 14 M1 tags snapshot, plus the F050 tag collections
+/// snapshot on every [`TAG_COLLECTIONS_EVERY`]th tick (ticks are counted whatever their
+/// outcome). Retries after `min(TTL, FAILURE_BACKOFF)` when any refresh of the tick fails; `None`
+/// when the TTL is 0. Startup already built them all in `AppState::new`.
 pub fn spawn_refresh(state: &AppState) -> Option<tokio::task::JoinHandle<()>> {
     let ttl = state.config.creators_ttl;
     (!ttl.is_zero()).then(|| {
@@ -296,10 +299,13 @@ pub fn spawn_refresh(state: &AppState) -> Option<tokio::task::JoinHandle<()>> {
         let creators = state.creators.clone();
         let explore = state.explore.clone();
         let tags = state.tags.clone();
+        let tag_collections = state.tag_collections.clone();
         tokio::spawn(async move {
             let mut wait = ttl;
+            let mut tick: u64 = 0;
             loop {
                 tokio::time::sleep(wait).await;
+                tick = tick.wrapping_add(1);
                 let ok = creators.refresh_now(&db).await;
                 if let Some(snap) = creators.current() {
                     let day = crate::routes::creators::utc_day_number(chrono::Utc::now());
@@ -307,6 +313,11 @@ pub fn spawn_refresh(state: &AppState) -> Option<tokio::task::JoinHandle<()>> {
                 }
                 let ok = explore.refresh_now(&db).await && ok;
                 let ok = tags.refresh_now(&db).await && ok;
+                let ok = if tick.is_multiple_of(TAG_COLLECTIONS_EVERY) {
+                    tag_collections.refresh_now(&db).await && ok
+                } else {
+                    ok
+                };
                 wait = next_wait(ok, ttl);
             }
         })

@@ -442,3 +442,41 @@ None (not dispatched). Existing suites are unaffected because no response shape 
 4. Make one listed collection private in another tab. Reload: it's gone, and the count stays the same until the next refresh.
 5. Open `/feed` as a user following many creators. Open a game with thousands of comments.
 6. Stop the server, run `VACUUM` on the database, start it, and check that the log shows any repair and that search still finds games.
+
+## Implementation notes (as shipped, 2026-12-21)
+
+Backend only. New: `migrations/0035_f049.sql`, `src/fts.rs`, `src/tag_collections_snapshot.rs`, `tests/f049.rs` (10 tests plus the ignored `f049_cost`). Changed: `src/db.rs`, `src/lib.rs`, `src/creators_snapshot.rs`, `routes/{games,search,tags,feed,comments}.rs`, `backend/README.md`, and the plan tests in `review2`, `f021`, `f030`, `f042`, `f036`, `f008`, `f032`, `f033`, `review_fixes` (signatures and index names only; assertions unchanged).
+
+**Measured** (release, `f049_cost`, median of 20 after one cold run; "before" is `F049_BASELINE=1` on the unchanged code):
+
+| Request | Before ms | After ms | Budget ms |
+|---|---|---|---|
+| `/api/search?q=zqxj` | 300.19 | 38.69 | 60 |
+| `/api/search?q=dragon castle` | 299.23 | 59.56 | 60 |
+| `/api/search?q=ra` (LIKE) | 50.65 | 39.63 | 55.72 |
+| games `zqxj` relevance p2 | 295.32 | 0.73 | 5 |
+| games `dragon castle` relevance p2 | 297.21 | 18.45 | 30 |
+| games `pixel` relevance p2 | 196.76 | 35.42 | 216.44 |
+| games `pixel` + `tag3` | 41.02 | 12.30 | 45.12 |
+| search/collections `zqxj` | 14.71 | 0.20 | 3 |
+| search/collections `pixel` p2 | 43.49 | 13.03 | 45 |
+| search/people `user12` | 4.76 | 4.61 | 5.24 |
+| tag0 collections (snapshot) | 805.79 | 0.36 | 5 |
+| tag0 collections p100 (live) | 797.48 | 373.67 | 877.23 |
+| `rare` collections (live) | 8.08 | 2.26 | 5 |
+| feed, limit 50 | 114.73 | 43.15 | 45 |
+| comments `g6` | 28.12 | 1.46 | 6 |
+| PATCH game (8 tags, 5,000 chars) | 1.03 | 9.92 | 150 |
+| startup `check_and_repair` | n/a | 87.81 | 300 |
+| snapshot refresh (16 tags) | n/a | 701.60 | 3,000 |
+
+Statement-level ABAB on one database (isolates the F049 gains from the mmap change below): games `pixel` p2 page 47.7 → 35.8, `pixel` count 22.0 → 10.9, `zqxj` capped count 36.2 → 0.4, collections `pixel` total 7.6 → 4.2, comment counts `g6` 11.0 → 0.3, feed (5,000 follows) 96.9 → 44.6.
+
+**Departures from the spec**
+1. **`PRAGMA mmap_size` = 256 MiB** on file databases (`db::MMAP_SIZE`). The "pool connections are slower" effect was reproduced after all: after a large sort (a snapshot or trending refresh) the pool connection handed out first stayed about 3x slower (tag0 total 570 vs 210 ms; startup check 400 vs 60 ms). WAL, `analysis_limit`, temp store and plans were ruled out; memory-mapped reads remove it. Without it the feed, `pixel`+`tag3`, collections `pixel` p2, `rare` and the startup check missed their budgets.
+2. **Games FTS page is a deferred join**: an inner statement sorts narrow rows with `COUNT(*) OVER ()`, the outer one loads the page's full rows by rowid. The separate count runs only for an empty page past the end. `dragon castle` p2: 36.5 → 18.5 ms. The short-query (`LIKE`) statement text is unchanged.
+3. **Internal API additions:** `ListFilter::page_sql` / `page_binds` with `PageBind`, `AppState.fts_repair`, `TagCollectionsSnapshot.order`, `hot_tags`, `load_hot_tag`; `TAG_SNAPSHOT_ROWS_SQL` is a `LazyLock<String>`.
+4. **Tests:** `f036_cost` runs its server with a 300 s snapshot TTL (TTL 0 rebuilt the snapshot per request); the `tag_collections_busy_refunds` 503 loop uses a non-hot tag; the `f008` migration-upgrade test excludes the 0035 triggers.
+5. **Cost data:** tags are inserted before games in one transaction (deferred FK checks), otherwise the per-tag triggers made population take minutes. `dragon castle` is planted on every 150th game.
+
+**Watch:** `search dragon castle` (59.6 of 60 ms; ~36 ms is the unchanged LIKE tag count) and the feed (43.2 of 45 ms) have almost no headroom; run-to-run noise can tip them.

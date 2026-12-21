@@ -1,6 +1,7 @@
 //! GET /api/tags, and (F036) GET /api/tags/{tag}/collections.
 
 use std::collections::HashMap;
+use std::sync::{Arc, LazyLock};
 
 use axum::Json;
 use axum::extract::State;
@@ -18,6 +19,7 @@ use crate::routes::collections::{
 use crate::routes::games::{TAG_LEN_MAX, page_offset, parse_paging};
 use crate::routes::posts::PostsQuery;
 use crate::routes::search;
+use crate::tag_collections_snapshot::TagCollectionsSnapshot;
 
 pub const TAG_COLLECTIONS_PER_PAGE_DEFAULT: i64 = 12;
 pub const TAG_COLLECTIONS_PER_PAGE_MAX: i64 = 48;
@@ -67,6 +69,32 @@ pub fn tag_collections_rows_sql() -> String {
     format!("{COLLECTION_SELECT} WHERE c.id IN (SELECT value FROM json_each(?1))")
 }
 
+/// F050 snapshot statement (`?1` normalised tag, `?2` = [`crate::tag_collections_snapshot::SNAPSHOT_IDS`]): the F036 page
+/// statement with the list's `total` on every row.
+pub fn tag_collections_snapshot_sql() -> String {
+    format!(
+        "SELECT m.collection_id, COUNT(*) OVER () AS total {TAG_COLLECTIONS_FROM} \
+         ORDER BY m.matches DESC, c.updated_at DESC, c.id DESC LIMIT ?2"
+    )
+}
+
+/// F050 rows of a snapshot page (`?1` JSON array of the slice), re-checked at request time:
+/// public, with at least one published game. `json_each` first, then `c` and `u` by primary key.
+pub static TAG_SNAPSHOT_ROWS_SQL: LazyLock<String> = LazyLock::new(|| {
+    let select = COLLECTION_SELECT.replacen(
+        "FROM collections c JOIN users u",
+        "FROM json_each(?1) j \
+         CROSS JOIN collections c INDEXED BY sqlite_autoindex_collections_1 ON c.id = j.value \
+         CROSS JOIN users u",
+        1,
+    );
+    assert_ne!(
+        select, COLLECTION_SELECT,
+        "COLLECTION_SELECT's FROM clause changed"
+    );
+    format!("{select} WHERE +c.visibility = 'public' AND c.published_games > 0")
+});
+
 /// `GET /api/tags/{tag}/collections?page=&perPage=` (🔓): public collections featuring the
 /// tag's published games. `gameCount`/`coverUrls` follow the F008 viewer rule.
 ///
@@ -76,6 +104,11 @@ pub fn tag_collections_rows_sql() -> String {
 /// then 503 with at most one token refund per second).
 /// The top tag's list sorts every matching collection, so it is bounded like search (review 14
 /// H1) instead of being able to hold every pool connection.
+///
+/// F050: after the token, a page of a hot tag that the snapshot covers
+/// ([`TagCollectionsSnapshot::window`]) is served from it with no search permit: its rows are
+/// loaded by primary key and re-checked ([`TAG_SNAPSHOT_ROWS_SQL`]), and `total` is the
+/// snapshot's. Other tags, pages past the stored ids and a missing snapshot take the live path.
 pub async fn list_tag_collections(
     State(state): State<AppState>,
     viewer: MaybeAuthUser,
@@ -99,6 +132,9 @@ pub async fn list_tag_collections(
         }));
     }
     let key = search::check_limit(&state, &viewer, &ip)?;
+    if let Some(page) = snapshot_page(&state, viewer.id(), &tag, page, per_page).await? {
+        return Ok(Json(page));
+    }
     let work = tag_collections_page(
         state.clone(),
         viewer.id().map(str::to_string),
@@ -107,6 +143,55 @@ pub async fn list_tag_collections(
         per_page,
     );
     Ok(Json(search::gated(&state, &key, work).await?))
+}
+
+/// F050: the page from the tag collections snapshot, or `None` when the snapshot is missing (or
+/// can't be read) or doesn't cover the request. With `CREATORS_TTL_SECS = 0` the read rebuilds
+/// it inline; otherwise the current snapshot is used as it is.
+async fn snapshot_page(
+    state: &AppState,
+    viewer: Option<&str>,
+    tag: &str,
+    page: i64,
+    per_page: i64,
+) -> AppResult<Option<Page<CollectionSummary>>> {
+    let ttl = state.config.creators_ttl;
+    let snap: Option<Arc<TagCollectionsSnapshot>> = if ttl.is_zero() {
+        state.tag_collections.read(&state.db, ttl).await.ok()
+    } else {
+        state.tag_collections.current()
+    };
+    let Some(snap) = snap else {
+        return Ok(None);
+    };
+    let Some((ids, total)) = snap.window(tag, page_offset(page, per_page), per_page) else {
+        return Ok(None);
+    };
+    let respond = |items: Vec<CollectionSummary>| {
+        Some(Page {
+            items,
+            total,
+            page,
+            per_page,
+        })
+    };
+    if ids.is_empty() {
+        return Ok(respond(Vec::new()));
+    }
+    let ids_json =
+        serde_json::to_string(ids).map_err(|e| AppError::Internal(format!("json: {e}")))?;
+    let rows = sqlx::query(&TAG_SNAPSHOT_ROWS_SQL)
+        .bind(ids_json)
+        .fetch_all(&state.db)
+        .await?;
+    let mut by_id: HashMap<String, CollectionRow> = collections_from_rows(&rows)?
+        .into_iter()
+        .map(|c| (c.id.clone(), c))
+        .collect();
+    // Snapshot order; rows that failed the re-check are left out (a shorter page).
+    let ordered: Vec<CollectionRow> = ids.iter().filter_map(|id| by_id.remove(id)).collect();
+    let items = summaries_for(state, &ordered, viewer).await?;
+    Ok(respond(items))
 }
 
 /// The statements of one tag collections page (run under a search permit).

@@ -1619,6 +1619,8 @@ async fn f042_query_plans_with_statistics() {
 
     let now = "2026-06-01T00:00:00.000Z";
     let kinds = r#"["gamePublished","gameUpdated","personalBest","achievementUnlocked","collectionUpdated","screenshotPosted","postCreated"]"#;
+    // F052: `?5`, the kinds branch (a) can return.
+    let game_kinds = r#"["gamePublished","gameUpdated","personalBest","achievementUnlocked","screenshotPosted"]"#;
     for (when, conn) in [("after", &mut fresh), ("before", &mut stale)] {
         for (a, b) in [
             ("u000000", "u000500"),
@@ -1718,7 +1720,13 @@ async fn f042_query_plans_with_statistics() {
                 let plan = plan_of(
                     conn,
                     FEED_SQL,
-                    &[B::S(viewer), cursor, B::I(51), B::S(kinds)],
+                    &[
+                        B::S(viewer),
+                        cursor,
+                        B::I(51),
+                        B::S(kinds),
+                        B::S(game_kinds),
+                    ],
                 )
                 .await;
                 for line in &plan {
@@ -1735,7 +1743,7 @@ async fn f042_query_plans_with_statistics() {
                 }
                 contains(
                     &plan,
-                    "USING INDEX idx_activity_actor_id (actor_id=? AND id<?)",
+                    "USING INDEX idx_activity_actor_kind_id (actor_id=? AND kind=? AND id<?)",
                     &label,
                 );
                 contains(

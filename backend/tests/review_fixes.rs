@@ -318,7 +318,9 @@ async fn r6_game_files_etag_and_304() {
 // ---------------------------------------------------------------------------
 
 async fn plan(t: &TestApp, q: ListQuery, viewer: Option<&str>) -> String {
-    let (where_sql, binds) = list_filter(&q, viewer).unwrap();
+    let filter = list_filter(&q, viewer).unwrap();
+    assert!(!filter.fts, "R7 plans are the LIKE-free list shapes");
+    let (where_sql, binds) = (filter.where_sql, filter.binds);
     let order = list_order(q.sort.as_deref()).unwrap();
     let sql = format!(
         "EXPLAIN QUERY PLAN {} {where_sql} ORDER BY {order} LIMIT ? OFFSET ?",

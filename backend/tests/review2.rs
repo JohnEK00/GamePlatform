@@ -43,11 +43,19 @@ async fn n1_feed_plan_is_index_driven() {
     // F021: every kind, so branch (c) is planned too. F015: and the `screenshotPosted` probe.
     // F030: and branch (d) (`postCreated`).
     let kinds = r#"["gamePublished","gameUpdated","personalBest","achievementUnlocked","collectionUpdated","screenshotPosted","postCreated"]"#;
+    // F052: `?5`, the kinds branch (a) can return.
+    let game_kinds = r#"["gamePublished","gameUpdated","personalBest","achievementUnlocked","screenshotPosted"]"#;
     for cursor in [None, Some("100")] {
         let p = plan(
             &t,
             FEED_SQL,
-            &[Some("viewer"), cursor, Some("21"), Some(kinds)],
+            &[
+                Some("viewer"),
+                cursor,
+                Some("21"),
+                Some(kinds),
+                Some(game_kinds),
+            ],
         )
         .await;
         let text = p.join("\n");
@@ -87,7 +95,9 @@ async fn n1_feed_plan_is_index_driven() {
             "plan walks published games:\n{text}"
         );
         assert!(
-            text.contains("USING INDEX idx_activity_actor_id (actor_id=? AND id<?)"),
+            text.contains(
+                "USING INDEX idx_activity_actor_kind_id (actor_id=? AND kind=? AND id<?)"
+            ),
             "{text}"
         );
         assert!(

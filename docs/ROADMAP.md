@@ -5,7 +5,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 
 **Direction (2026-11-17, set by the user):** new work should improve the **platform itself**: more pages, UI improvements, public profile pages, and letting people post. Platform items (profiles, posts, home and discovery, navigation and search, new pages) come first. Engine-only and notification-plumbing items (F025, F026) move to the bottom. Creation tools (F011, F014) and the desktop library (F010) sit in between.
 
-**Cycle plan (2026-12-18):** F046 (@mentions) shipped. This round is the quality round: **F049** (FTS5 search indexes), **F050** (tag collections snapshot) and a new **F052** (feed and comments costs). The three S items make one M round, backend only ([spec](features/F049-search-fts-and-query-costs.md)).
+**Cycle plan (2026-12-18):** F046 (@mentions) shipped. This round is the quality round: **F049** (FTS5 search indexes), **F050** (tag collections snapshot) and a new **F052** (feed and comments costs). The three S items make one M round, backend only ([spec](features/F049-search-fts-and-query-costs.md)). **Shipped 2026-12-21:** every § 0.13 budget met; no-match search 300 → 39 ms, top-tag collections 806 → 0.4 ms, feed 115 → 43 ms, comments 28 → 1.5 ms. Also adds `PRAGMA mmap_size` (the pool slowdown was reproduced after all).
 - **Why now:**
   - **Search:** the no-match search (about 191 ms), the games count (up to about 330 ms) and the top-tag collections list (about 265 ms) are the platform's costliest reads. They are why the search gate turns players away with `Search is busy`.
   - **Feed and comments:** the F046 cost run flagged the 50-item feed (83 ms) and the comments page (36.5 ms) as the costliest social pages.
@@ -258,9 +258,9 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F039 | Post composer 2: attachment picker and drafts (folded into F038) | S | shipped (folded into F038) |
 | F042 | Block users, part 1 (F042a): block and unblock, no interaction both ways, follow and notification cleanup, filtered feed and discovery, collapsed posts and comments, Settings → Blocked users | M | shipped (F042a) |
 | F046 | @mentions in posts, replies and comments: links, `mention` notifications, username suggestions in composers | M | shipped |
-| F049 | Full-text search: FTS5 trigram candidate indexes for games and collections, results identical to today (with F050 and F052 in one quality round) | S | specced |
-| F050 | Tag collections cost: the 16 hottest tags' collection lists from a snapshot (folded into F049) | S | specced |
-| F052 | Feed and comments cost: an (actor, kind, id) index for the feed, comment counts from existing indexes (folded into F049) | S | specced |
+| F049 | Full-text search: FTS5 trigram candidate indexes for games and collections, results identical to today (with F050 and F052 in one quality round) | S | shipped |
+| F050 | Tag collections cost: the 16 hottest tags' collection lists from a snapshot (folded into F049) | S | shipped |
+| F052 | Feed and comments cost: an (actor, kind, id) index for the feed, comment counts from existing indexes (folded into F049) | S | shipped |
 | F042b | Block users, part 2: block from posts, replies and comments; hide blocked curators' collections; `Blocked` on follower lists (F042 follow-up) | S | proposed |
 | F040 | Post threads 2: mute a post's notifications and hearts on replies | S | proposed |
 | F053 | Edit posts and replies: a 24-hour edit window with an `Edited` label, mentions re-resolved | S | proposed |
@@ -829,7 +829,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **Areas**: backend (a JSON variant of the upload endpoint, a file copy), frontend (picker tab, lightbox action), desktop (verification). No engine changes.
 - **Depends on**: F038.
 
-### F049: Full-text search indexes (S, specced → [spec](features/F049-search-fts-and-query-costs.md); added 2026-12-11 from review 14; F050 and F052 folded in)
+### F049: Full-text search indexes (S, shipped 2026-12-21 → [spec](features/F049-search-fts-and-query-costs.md); added 2026-12-11 from review 14; F050 and F052 folded in)
 - **Specced 2026-12-18.** The shape:
   - **Tables:** `games_fts(title, description, tags)` and `collections_fts(title, description)`, FTS5 with `trigram case_sensitive 0`, keyed by the base rowid. Eleven triggers keep them in sync, and a startup check repairs them.
   - **Used for:** `GET /api/games?q`, the games and collections counts of `GET /api/search`, and `/api/search/collections`, for terms of 3 or more code points.
@@ -839,7 +839,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: searches that find nothing, or little, answer at once instead of scanning the catalogue, so the search page stops showing `Search is busy` under load. Nothing changes for the results players see.
 - **Areas**: backend only (migration `0035_f049.sql`, `src/fts.rs`, `routes/games.rs`, `routes/search.rs`, plan and cost tests).
 
-### F050: Tag collections cost (S, specced inside F049 → [spec](features/F049-search-fts-and-query-costs.md) § 0.9; added 2026-12-11 as an F036 follow-up)
+### F050: Tag collections cost (S, shipped 2026-12-21 with F049 → [spec](features/F049-search-fts-and-query-costs.md) § 0.9; added 2026-12-11 as an F036 follow-up)
 - **Specced 2026-12-18 as a snapshot.**
   - **Diagnosis:** the "pool connections are 4× slower" observation couldn't be reproduced. The top-tag total took 228–255 ms on every connection type in a scratch reproduction, so the cost is intrinsic to aggregating the tag's (game, collection) pairs.
   - **The snapshot:** the 16 tags with the most games keep their first 480 collection ids and the exact `total`, refreshed every 5 creators ticks (300 s by default).
@@ -848,7 +848,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: popular tag pages load their collections at once and never fail with 503. A tag page view no longer competes with searches for a permit.
 - **Areas**: backend only (`src/tag_collections_snapshot.rs`, `routes/tags.rs`, the refresh loop).
 
-### F052: Feed and comments cost (S, specced inside F049 → [spec](features/F049-search-fts-and-query-costs.md) § 0.10–0.11; added 2026-12-18 from the F046 cost run)
+### F052: Feed and comments cost (S, shipped 2026-12-21 with F049 → [spec](features/F049-search-fts-and-query-costs.md) § 0.10–0.11; added 2026-12-18 from the F046 cost run)
 - **Pitch:** at the F046 scale, the 50-item feed took 83 ms and the comments page 36.5 ms (16.9 ms warm).
   - **Feed:** `FEED_SQL` dominates. Branch (a) read every followed user's posts from the table to reject them. The fix is an `(actor_id, kind, id DESC)` index that replaces `(actor_id, id DESC)`, plus a game-kinds bind for branch (a). Target ≤ 45 ms; scratch 104 → 41 ms.
   - **Comments:** the counts query dominates. It read every comment row of the game. Counts now come from the three existing comment indexes. Target ≤ 6 ms; scratch 12.7 → 0.3 ms for the statement.

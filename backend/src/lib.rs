@@ -13,6 +13,7 @@ pub mod db;
 pub mod error;
 pub mod export;
 pub mod extract;
+pub mod fts;
 pub mod locks;
 pub mod mentions;
 pub mod models;
@@ -24,6 +25,7 @@ pub mod screenshots;
 pub mod seed;
 pub mod snapshot;
 pub mod storage;
+pub mod tag_collections_snapshot;
 pub mod tags_snapshot;
 pub mod trending;
 pub mod versions;
@@ -60,6 +62,11 @@ pub struct AppState {
     /// Review 14 M1: published tags with counts for `GET /api/tags`, the unfiltered tags index
     /// and the unfiltered tags count of `GET /api/search` (same TTL).
     pub tags: tags_snapshot::TagsCache,
+    /// F050: the hot tags' collections lists for `GET /api/tags/{tag}/collections` (refreshed
+    /// every `TAG_COLLECTIONS_EVERY` creators ticks).
+    pub tag_collections: tag_collections_snapshot::TagCollectionsCache,
+    /// F049: what the startup [`fts::check_and_repair`] rebuilt.
+    pub fts_repair: fts::FtsRepair,
     /// F041: rendered link-preview blocks (60 s, misses too) and the `index.html` template.
     /// Cleared by writes that can hide or change a target.
     pub previews: previews::PreviewCache,
@@ -94,8 +101,12 @@ impl AppState {
         storage.ensure_dirs()?;
         let db = db::connect(&config.database_url).await?;
         apply_admin_roles(&db, &config.admin_usernames).await?;
+        // F049: repair the search indexes after a `VACUUM`, a restored backup or a manual edit
+        // (logged; never fatal), before any snapshot reads them.
+        let fts_repair = fts::check_and_repair(&db).await;
         let state = Self {
             db,
+            fts_repair,
             limiter: ratelimit::RateLimiter::new(config.rate_limit),
             bundle_locks: locks::KeyLocks::new(),
             profile_image_locks: locks::StripedLocks::default(),
@@ -104,6 +115,7 @@ impl AppState {
             creators: creators_snapshot::CreatorsCache::new(),
             explore: collections_snapshot::ExploreCache::new(),
             tags: tags_snapshot::TagsCache::new(),
+            tag_collections: tag_collections_snapshot::TagCollectionsCache::new(),
             previews: previews::PreviewCache::new(),
             search_slots: Arc::new(tokio::sync::Semaphore::new(config.search_concurrency)),
             search_in_flight: routes::search::SearchInFlight::default(),
@@ -127,6 +139,8 @@ impl AppState {
             state.creators.refresh_now(&state.db).await;
             state.explore.refresh_now(&state.db).await;
             state.tags.refresh_now(&state.db).await;
+            // F050: after the tags snapshot (later: every `TAG_COLLECTIONS_EVERY`th tick).
+            state.tag_collections.refresh_now(&state.db).await;
         }
         Ok(state)
     }

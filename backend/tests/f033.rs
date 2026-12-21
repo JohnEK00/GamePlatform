@@ -1218,7 +1218,7 @@ async fn search_query_plans_with_statistics() {
             B::I(24),
             B::I(0),
         ];
-        let plan = plan_of(conn, &collections_page_sql(), &cols).await;
+        let plan = plan_of(conn, &collections_page_sql(false), &cols).await;
         let first = plan
             .iter()
             .find(|d| d.starts_with("SCAN") || d.starts_with("SEARCH"))
@@ -1231,9 +1231,9 @@ async fn search_query_plans_with_statistics() {
         );
         assert!(!has(&plan, |d| d.starts_with("SCAN u")), "{plan:?}");
         assert_collections_only(&plan, "collections page");
-        let plan = plan_of(conn, &collections_total_sql(), &cols[..3]).await;
+        let plan = plan_of(conn, &collections_total_sql(false), &cols[..3]).await;
         assert_eq!(plan, ["SCAN c"], "collections total");
-        let plan = plan_of(conn, &collections_capped_sql(), &cols[..3]).await;
+        let plan = plan_of(conn, &collections_capped_sql(false), &cols[..3]).await;
         assert_collections_only(&plan, "collections count");
 
         // Tags, filtered and the index.
@@ -1397,12 +1397,12 @@ async fn search_cost() {
         ),
         (
             "counts: collections q=collection",
-            collections_capped_sql(),
+            collections_capped_sql(false),
             cols.to_vec(),
         ),
         (
             "counts: collections q=zzzz",
-            collections_capped_sql(),
+            collections_capped_sql(false),
             cols_none.to_vec(),
         ),
         ("counts: tags q=tag1", tags_capped_sql(true), tag.to_vec()),
@@ -1410,12 +1410,12 @@ async fn search_cost() {
         ("people total q=user1", people_total_sql(), people.to_vec()),
         (
             "collections total q=collection",
-            collections_total_sql(),
+            collections_total_sql(false),
             cols.to_vec(),
         ),
         (
             "collections page q=collection",
-            collections_page_sql(),
+            collections_page_sql(false),
             [&cols[..], &[B::I(24), B::I(0)]].concat(),
         ),
         ("tags total q=tag1", tags_total_sql(true), tag.to_vec()),
@@ -1463,14 +1463,14 @@ async fn search_cost() {
 
     // The ARCHITECTURE text's plain `JOIN`s, for comparison. The collections statement is only
     // planned: from `games` it does not finish in minutes at this size.
-    let arch_cols = collections_total_sql().replace("CROSS JOIN", "JOIN");
+    let arch_cols = collections_total_sql(false).replace("CROSS JOIN", "JOIN");
     for d in plan_of(&mut conn, &arch_cols, &cols).await {
         println!("collections total, plain JOIN plan (opened after ANALYZE): {d}");
     }
     for d in plan_of(&mut stale, &arch_cols, &cols).await {
         println!("collections total, plain JOIN plan (opened before ANALYZE): {d}");
     }
-    for d in plan_of(&mut stale, &collections_total_sql(), &cols).await {
+    for d in plan_of(&mut stale, &collections_total_sql(false), &cols).await {
         println!("collections total, CROSS JOIN plan (opened before ANALYZE): {d}");
     }
     for (label, sql) in [

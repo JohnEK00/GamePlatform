@@ -9,8 +9,8 @@ use sqlx::Row;
 
 use crate::AppState;
 use crate::activity::{
-    KIND_ACHIEVEMENT, KIND_COLLECTION_UPDATED, KIND_GAME_UPDATED, KIND_PERSONAL_BEST,
-    KIND_POST_CREATED, KIND_SCREENSHOT_POSTED, KINDS,
+    KIND_ACHIEVEMENT, KIND_COLLECTION_UPDATED, KIND_GAME_PUBLISHED, KIND_GAME_UPDATED,
+    KIND_PERSONAL_BEST, KIND_POST_CREATED, KIND_SCREENSHOT_POSTED, KINDS,
 };
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
@@ -168,9 +168,31 @@ fn json_list<T: Serialize>(v: &[T]) -> AppResult<String> {
     serde_json::to_string(v).map_err(|e| AppError::Internal(format!("json: {e}")))
 }
 
-/// Feed page query (N1). Three index-driven branches, each yielding at most `limit + 1` ids
+/// F052: the kinds branch (a) of [`FEED_SQL`] can return (its `games` join drops the rest:
+/// `collectionUpdated` and `postCreated` rows have no `game_id`).
+pub const FEED_GAME_KINDS: [&str; 5] = [
+    KIND_GAME_PUBLISHED,
+    KIND_GAME_UPDATED,
+    KIND_PERSONAL_BEST,
+    KIND_ACHIEVEMENT,
+    KIND_SCREENSHOT_POSTED,
+];
+
+/// F052 `?5`: the requested kinds that are in [`FEED_GAME_KINDS`], in [`KINDS`] order.
+pub fn feed_game_kinds(kinds: &[&str]) -> Vec<&'static str> {
+    KINDS
+        .iter()
+        .copied()
+        .filter(|k| FEED_GAME_KINDS.contains(k) && kinds.contains(k))
+        .collect()
+}
+
+/// Feed page query (N1). Four index-driven branches, each yielding at most `limit + 1` ids
 /// (`?3`) newest first with every filter applied inside the branch:
-///   (a) followed creators: `follows` PK → `idx_activity_actor_id (actor_id, id DESC)`;
+///   (a) followed creators: `follows` PK → F052 `idx_activity_actor_kind_id (actor_id, kind,
+///       id DESC)`, one seek per followed actor and kind of `?5` (the requested kinds in
+///       [`FEED_GAME_KINDS`]: the others never pass the `games` join), so posts and collection
+///       events are never read here;
 ///       F015 `screenshotPosted` rows additionally probe `idx_screenshots_author_game
 ///       (author_id, game_id)` (at most 20 rows per pair) for a shot still on the row's day;
 ///   (b) favorited games' publish/update events: `idx_favorites_user_game` →
@@ -179,11 +201,12 @@ fn json_list<T: Serialize>(v: &[T]) -> AppResult<String> {
 ///       branches need no block filter: they go through `follows`, which a block empties in
 ///       both directions;
 ///   (c) F021 followed curators' `collectionUpdated` events: `follows` PK →
-///       `idx_activity_actor_id`, then primary-key probes of `collections` (public, still the
+///       `idx_activity_actor_kind_id` (actor, `collectionUpdated`), then primary-key probes of
+///       `collections` (public, still the
 ///       actor's) and an `EXISTS` over the row's `game_ids` (still in the collection, added
 ///       that day, published). Branch (a) drops these rows through its `games` join.
-///   (d) F030 followed users' `postCreated` events: `follows` PK → `idx_activity_actor_id`,
-///       joining nothing else (the post's FK cascade guarantees it exists). Branches (a) and
+///   (d) F030 followed users' `postCreated` events: `follows` PK → `idx_activity_actor_kind_id`
+///       (actor, `postCreated`), joining nothing else (the post's FK cascade guarantees it exists). Branches (a) and
 ///       (c) never pick these rows (`game_id` and `collection_id` are NULL).
 /// `CROSS JOIN` fixes the join order and `INDEXED BY` the indices, so the plan never depends
 /// on planner statistics. In (c) the unary `+` on `c.visibility` and `c.owner_id` keeps the
@@ -192,17 +215,18 @@ fn json_list<T: Serialize>(v: &[T]) -> AppResult<String> {
 /// at most `4 · (limit + 1)` picked rows. The work grows with the activity of the creators the
 /// viewer follows and the games they favorited (before the cursor), never with total platform
 /// activity. `tests/review2.rs` asserts the plan.
-/// Binds: ?1 viewer id, ?2 cursor (exclusive, nullable), ?3 limit + 1, ?4 kinds JSON list.
+/// Binds: ?1 viewer id, ?2 cursor (exclusive, nullable), ?3 limit + 1, ?4 kinds JSON list,
+/// ?5 (F052) the kinds of ?4 in [`FEED_GAME_KINDS`] as a JSON list ([`feed_game_kinds`]).
 pub const FEED_SQL: &str = "\
     WITH picked(id) AS ( \
       SELECT id FROM ( \
         SELECT e.id FROM follows f \
-        CROSS JOIN activity_events e INDEXED BY idx_activity_actor_id \
+        CROSS JOIN activity_events e INDEXED BY idx_activity_actor_kind_id \
         CROSS JOIN games g \
         WHERE f.follower_id = ?1 AND e.actor_id = f.followee_id \
           AND e.id < COALESCE(?2, 9223372036854775807) \
           AND e.actor_id <> ?1 \
-          AND e.kind IN (SELECT value FROM json_each(?4)) \
+          AND e.kind IN (SELECT value FROM json_each(?5)) \
           AND g.id = e.game_id AND g.published = 1 \
           AND (e.kind <> 'achievementUnlocked' OR EXISTS ( \
                 SELECT 1 FROM achievements a \
@@ -229,7 +253,7 @@ pub const FEED_SQL: &str = "\
       UNION \
       SELECT id FROM ( \
         SELECT e.id FROM follows f \
-        CROSS JOIN activity_events e INDEXED BY idx_activity_actor_id \
+        CROSS JOIN activity_events e INDEXED BY idx_activity_actor_kind_id \
         CROSS JOIN collections c \
         WHERE f.follower_id = ?1 AND e.actor_id = f.followee_id \
           AND e.id < COALESCE(?2, 9223372036854775807) \
@@ -246,7 +270,7 @@ pub const FEED_SQL: &str = "\
       UNION \
       SELECT id FROM ( \
         SELECT e.id FROM follows f \
-        CROSS JOIN activity_events e INDEXED BY idx_activity_actor_id \
+        CROSS JOIN activity_events e INDEXED BY idx_activity_actor_kind_id \
         WHERE f.follower_id = ?1 AND e.actor_id = f.followee_id \
           AND e.id < COALESCE(?2, 9223372036854775807) \
           AND e.actor_id <> ?1 \
@@ -285,6 +309,7 @@ pub async fn get_feed(
         .bind(cursor)
         .bind(limit + 1)
         .bind(json_list(&kinds)?)
+        .bind(json_list(&feed_game_kinds(&kinds))?)
         .fetch_all(&state.db)
         .await?;
 
@@ -735,4 +760,35 @@ pub async fn get_suggestions(
         }
     }
     Ok(Json(out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn feed_game_kinds_plus_the_two_others_are_all_kinds() {
+        let mut all: Vec<&str> = FEED_GAME_KINDS.to_vec();
+        all.extend([KIND_COLLECTION_UPDATED, KIND_POST_CREATED]);
+        all.sort_unstable();
+        let mut kinds = KINDS.to_vec();
+        kinds.sort_unstable();
+        assert_eq!(all, kinds);
+        assert!(!FEED_GAME_KINDS.contains(&KIND_COLLECTION_UPDATED));
+        assert!(!FEED_GAME_KINDS.contains(&KIND_POST_CREATED));
+    }
+
+    #[test]
+    fn game_kinds_bind_keeps_kinds_order() {
+        assert_eq!(feed_game_kinds(&KINDS), FEED_GAME_KINDS);
+        assert!(feed_game_kinds(&[KIND_POST_CREATED]).is_empty());
+        assert_eq!(
+            feed_game_kinds(&[
+                KIND_SCREENSHOT_POSTED,
+                KIND_COLLECTION_UPDATED,
+                KIND_GAME_UPDATED
+            ]),
+            [KIND_GAME_UPDATED, KIND_SCREENSHOT_POSTED]
+        );
+    }
 }

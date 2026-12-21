@@ -777,12 +777,35 @@ async fn tag_collections_take_the_shared_search_token() {
     assert_eq!(ids(&v), [cid]);
 }
 
-/// With every search permit taken the list answers 503 at once, ordinary pages still work, and
-/// releasing the permits restores it.
+/// With every search permit taken the live list answers 503 at once, ordinary pages still work,
+/// and releasing the permits restores it. F050: a hot tag's page that the snapshot covers takes
+/// no permit (200); a tag that isn't hot, and a hot tag's page past the 480th entry, still 503.
 #[tokio::test]
 async fn tag_collections_saturated_gate() {
     let t = setup().await;
     let (mia, gid, cid) = small_tag_catalogue(&t).await;
+    // `arcade` (hot, not in `cid`) on 481 more public collections, so its list is longer than
+    // the snapshot's 480 ids.
+    let arcade = game(&t, &mia, "Arcader", "arcade", true).await;
+    sqlx::query(
+        "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 480) \
+         INSERT INTO collections (id, owner_id, title, description, visibility, created_at, \
+           updated_at) \
+         SELECT 'arc' || i, (SELECT owner_id FROM games WHERE id = ?1), 'Arcade', '', 'public', \
+                '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z' FROM n",
+    )
+    .bind(&arcade)
+    .execute(&t.state.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO collection_games (collection_id, game_id, position, added_at) \
+         SELECT id, ?1, 0, '2026-01-01T00:00:00.000Z' FROM collections WHERE id LIKE 'arc%'",
+    )
+    .bind(&arcade)
+    .execute(&t.state.db)
+    .await
+    .unwrap();
     let pid = text_post(&t, &mia, "hi").await;
     get_ok(&t, TAG_URI, None).await;
     assert_eq!(
@@ -797,12 +820,24 @@ async fn tag_collections_saturated_gate() {
         .clone()
         .try_acquire_many_owned(3)
         .unwrap();
-    assert_busy(&t.get(TAG_URI, None).await, "anonymous");
-    assert_busy(&t.get(TAG_URI, Some(&mia)).await, "signed in");
+    // Hot and covered by the snapshot: no permit needed.
+    for tok in [None, Some(mia.as_str())] {
+        let v = get_ok(&t, TAG_URI, tok).await;
+        assert_eq!(ids(&v), std::slice::from_ref(&cid), "{tok:?}");
+        assert_eq!(v["total"], 1);
+    }
+    let v = get_ok(&t, "/api/tags/arcade/collections?page=40", None).await;
+    assert_eq!(items(&v).len(), 12);
+    assert_eq!(v["total"], 481);
+    // Not hot, or past the snapshot's 480 entries: the live path, under the gate.
     assert_busy(
         &t.get("/api/tags/nothing-here/collections?page=3", None)
             .await,
         "unknown tag",
+    );
+    assert_busy(
+        &t.get("/api/tags/arcade/collections?page=41", None).await,
+        "hot tag past entry 480",
     );
     // Validation and the free short-circuits run before the gate.
     assert_eq!(
@@ -855,8 +890,13 @@ async fn tag_collections_busy_refunds_and_the_limit_comes_first() {
         .clone()
         .try_acquire_many_owned(3)
         .unwrap();
+    // F050: `puzzle` is a hot tag served from the snapshot without a permit, so the busy path
+    // is exercised with a tag that isn't hot.
     for _ in 0..200 {
-        assert_busy(&t.get(TAG_URI, None).await, "busy");
+        assert_busy(
+            &t.get("/api/tags/nothing-here/collections", None).await,
+            "busy",
+        );
         t.clock.advance(Duration::from_secs(1));
     }
     drop(held);
@@ -1312,10 +1352,12 @@ async fn f036_cost() {
         }
     }
 
-    // A server start after the statistics exist.
-    let state = webgame_server::AppState::new((*t.state.config).clone())
-        .await
-        .unwrap();
+    // A server start after the statistics exist. F050: with a production snapshot TTL, so the
+    // hot tags' collections lists are built at startup (with the tests' TTL of 0 every request
+    // would rebuild the whole tag collections snapshot inline).
+    let mut config = (*t.state.config).clone();
+    config.creators_ttl = Duration::from_secs(300);
+    let state = webgame_server::AppState::new(config).await.unwrap();
     let router = webgame_server::app(state.clone());
     let secret = &state.config.jwt_secret;
     // u000003 wrote p3 (pinned) and p20003.

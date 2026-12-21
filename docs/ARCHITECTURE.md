@@ -3245,3 +3245,8 @@ There is one migration, `0035_f049.sql`, after which the next free number become
 - **Ownership:**
   - backend-dev: `migrations/0035_f049.sql` (new), `src/fts.rs` (new), `src/tag_collections_snapshot.rs` (new), `src/lib.rs`, `src/creators_snapshot.rs`, `src/routes/games.rs`, `src/routes/search.rs`, `src/routes/tags.rs`, `src/routes/feed.rs`, `src/routes/comments.rs`, `tests/f049.rs` (new), `tests/review2.rs`, `tests/f021.rs`, `tests/f030.rs`, `tests/f042.rs`, `tests/f036.rs`, `backend/README.md`.
   - frontend-dev, desktop-dev and engine-dev: none.
+
+### F049 implementation notes (as shipped)
+- **File databases open with `PRAGMA mmap_size = 268435456`** (`db::MMAP_SIZE`). After a large sorting statement, the pool connection handed out next stayed about 3x slower through the page cache; memory-mapped reads remove that. In-memory test databases are unaffected.
+- **`GET /api/games?q=` on FTS (3+ code points) uses a deferred join:** the inner statement selects narrow candidate rows in the requested order with `COUNT(*) OVER ()` and `LIMIT/OFFSET`; the outer statement loads full rows by rowid. The total comes from the window count; a separate count runs only when a page past the end is empty. Short queries keep the earlier page form.
+- **Measured costs** replace the F033/F036/F046 figures above: see the [F049 spec](features/F049-search-fts-and-query-costs.md) implementation notes (no-match `/api/search` 300 → 39 ms; top-tag collections 806 → 0.4 ms from the snapshot; feed 115 → 43 ms; comments 28 → 1.5 ms).

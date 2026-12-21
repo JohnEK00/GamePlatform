@@ -10,6 +10,15 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, S
 /// `SEARCH_CONCURRENCY` must stay below it.
 pub const POOL_SIZE: u32 = 8;
 
+/// F049: `PRAGMA mmap_size` of every file-database connection (address space, not memory: the
+/// OS page cache backs it). With the 2 MiB per-connection page cache alone, a pool connection
+/// that had just run a large sorting statement (a snapshot refresh, the trending refresh) stayed
+/// about 3x slower on random-access statements until its cache was released: the F036 tag0
+/// total took about 570 ms on it against 210 ms on the others, and the pool hands that
+/// connection out first. Memory-mapped reads remove the effect and roughly halve the search,
+/// feed and tag page costs (`tests/f049.rs` `f049_cost`).
+pub const MMAP_SIZE: u64 = 256 * 1024 * 1024;
+
 pub async fn connect(database_url: &str) -> anyhow::Result<SqlitePool> {
     let in_memory = database_url.contains(":memory:");
     let mut opts = SqliteConnectOptions::from_str(database_url)?
@@ -19,7 +28,8 @@ pub async fn connect(database_url: &str) -> anyhow::Result<SqlitePool> {
     if !in_memory {
         opts = opts
             .journal_mode(SqliteJournalMode::Wal)
-            .synchronous(SqliteSynchronous::Normal);
+            .synchronous(SqliteSynchronous::Normal)
+            .pragma("mmap_size", MMAP_SIZE.to_string());
         if let Some(parent) = opts.get_filename().parent()
             && !parent.as_os_str().is_empty()
         {

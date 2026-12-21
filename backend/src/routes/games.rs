@@ -1,5 +1,7 @@
 //! /api/games/* (CRUD, bundle/thumbnail upload, plays, ratings)
 
+use std::sync::LazyLock;
+
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
@@ -15,6 +17,7 @@ use crate::bundle::{self, AchievementMeta, BundleMeta};
 use crate::error::{AppError, AppResult};
 use crate::export::{self, ExportError};
 use crate::extract::{ApiJson, ApiMultipart, ApiPath, ApiQuery};
+use crate::fts;
 use crate::models::{
     AchievementDef, GAME_SELECT, Game, GameRow, GameSummary, GameVersion, Page,
     achievement_icon_url, game_row_from_row, now_rfc3339, rating_avg,
@@ -484,12 +487,130 @@ fn like_pattern(s: &str) -> String {
     like_contains(s)
 }
 
-/// `WHERE` clause (over `games g` only, no joins) and its binds for the list filters.
+/// F049: [`GAME_SELECT`] driven from the FTS candidates: its `FROM games g JOIN users u` becomes
+/// `FROM {GAMES_FTS_FROM} CROSS JOIN users u`, so the plan is always the FTS scan, then `g` by
+/// rowid, then `u` by primary key.
+pub static GAME_SELECT_FTS: LazyLock<String> = LazyLock::new(|| {
+    let fts_from = format!("FROM {} CROSS JOIN users u", fts::GAMES_FTS_FROM);
+    let out = GAME_SELECT.replacen("FROM games g JOIN users u", &fts_from, 1);
+    assert_ne!(out, GAME_SELECT, "GAME_SELECT's FROM clause changed");
+    out
+});
+
+/// F049: the FTS page as a deferred join. The inner statement drives from the FTS candidates
+/// with today's terms, sorts only narrow rows (the rowid and the order keys) and takes the page,
+/// with `COUNT(*) OVER ()` (every match is sorted anyway, so a full page gets its `total` without
+/// running the match a second time). The outer statement loads [`GAME_SELECT`]'s columns for the
+/// page's rows by rowid and applies the same order again (every order ends with `g.id`, so it is
+/// total). Binds: the filter binds, the order binds, limit, offset, then the order binds again.
+fn fts_page_sql(where_sql: &str, order: &str) -> String {
+    // `TRENDING_ORDER` sorts by `GAME_SELECT`'s `plays_week` alias.
+    let plays_week = if order == TRENDING_ORDER {
+        ", COALESCE((SELECT tr.plays_week FROM game_trending tr WHERE tr.game_id = g.id), 0) \
+           AS plays_week"
+    } else {
+        ""
+    };
+    let inner = format!(
+        "SELECT g.rowid AS fts_rowid, COUNT(*) OVER () AS fts_total{plays_week} \
+         FROM {} {where_sql} ORDER BY {order} LIMIT ? OFFSET ?",
+        fts::GAMES_FTS_FROM
+    );
+    let select = GAME_SELECT
+        .replacen(
+            "FROM games g JOIN users u",
+            &format!(
+                "FROM ({inner}) p CROSS JOIN games g ON g.rowid = p.fts_rowid CROSS JOIN users u"
+            ),
+            1,
+        )
+        .replacen("SELECT ", "SELECT p.fts_total, ", 1);
+    format!("{select} ORDER BY {order}")
+}
+
+/// The list filter of one `GET /api/games` request (or the `GET /api/search` games count).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListFilter {
+    /// F049: `q` is [`fts::eligible`], so the statements drive from `games_fts`.
+    pub fts: bool,
+    /// `WHERE …` over the `g` alias (with `fts`, its first term is `games_fts MATCH ?`).
+    pub where_sql: String,
+    pub binds: Vec<String>,
+}
+
+impl ListFilter {
+    /// The `FROM` of the count statements: `games g`, or [`fts::GAMES_FTS_FROM`].
+    pub fn from_sql(&self) -> &'static str {
+        if self.fts {
+            fts::GAMES_FTS_FROM
+        } else {
+            "games g"
+        }
+    }
+
+    /// The page's `SELECT … FROM …`: [`GAME_SELECT`], or [`GAME_SELECT_FTS`].
+    pub fn select_sql(&self) -> &'static str {
+        if self.fts {
+            GAME_SELECT_FTS.as_str()
+        } else {
+            GAME_SELECT
+        }
+    }
+
+    /// The page statement `list_page` runs. Without FTS: `{GAME_SELECT} {where} ORDER BY {order}
+    /// LIMIT ? OFFSET ?` (today's). With FTS: the deferred join of [`fts_page_sql`], whose rows
+    /// also carry `fts_total`; bind the order binds a second time after limit and offset
+    /// ([`ListFilter::page_binds`]).
+    pub fn page_sql(&self, order: &str) -> String {
+        if self.fts {
+            fts_page_sql(&self.where_sql, order)
+        } else {
+            format!(
+                "{GAME_SELECT} {} ORDER BY {order} LIMIT ? OFFSET ?",
+                self.where_sql
+            )
+        }
+    }
+
+    /// The binds of [`ListFilter::page_sql`], in order.
+    pub fn page_binds(&self, order_binds: &[String], per_page: i64, offset: i64) -> Vec<PageBind> {
+        let mut out: Vec<PageBind> = self
+            .binds
+            .iter()
+            .chain(order_binds)
+            .map(|s| PageBind::Text(s.clone()))
+            .collect();
+        out.push(PageBind::Int(per_page));
+        out.push(PageBind::Int(offset));
+        if self.fts {
+            out.extend(order_binds.iter().map(|s| PageBind::Text(s.clone())));
+        }
+        out
+    }
+}
+
+/// One bind of [`ListFilter::page_sql`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PageBind {
+    Text(String),
+    Int(i64),
+}
+
+/// `WHERE` clause (over the `g` alias, no joins) and its binds for the list filters.
 /// Each shape is index-backed (migration 0004): owner via `idx_games_owner_pub_new` after
 /// resolving the username through `users.username_lower`, tag via `idx_game_tags_tag_game`.
-pub fn list_filter(query: &ListQuery, viewer: Option<&str>) -> AppResult<(String, Vec<String>)> {
+/// F049: with an [`fts::eligible`] `q`, the first term is `games_fts MATCH ?` (bound to
+/// [`fts::games_match`]) and today's terms follow unchanged and in the same order, so every
+/// candidate is re-checked with the F033 `LIKE` predicate. Otherwise the output is today's.
+pub fn list_filter(query: &ListQuery, viewer: Option<&str>) -> AppResult<ListFilter> {
     let mut conds: Vec<&str> = Vec::new();
     let mut binds: Vec<String> = Vec::new();
+    let q = query.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let use_fts = q.is_some_and(fts::eligible);
+    if let Some(q) = q.filter(|_| use_fts) {
+        conds.push("games_fts MATCH ?");
+        binds.push(fts::games_match(q));
+    }
     let tag = query
         .tag
         .as_deref()
@@ -525,7 +646,7 @@ pub fn list_filter(query: &ListQuery, viewer: Option<&str>) -> AppResult<(String
         conds.push("g.id IN (SELECT t.game_id FROM game_tags t WHERE t.tag = ?)");
         binds.push(tag.to_lowercase());
     }
-    if let Some(q) = query.q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(q) = q {
         conds.push(
             "(g.title LIKE ? ESCAPE '\\' OR g.description LIKE ? ESCAPE '\\' OR EXISTS \
              (SELECT 1 FROM game_tags t WHERE t.game_id = g.id AND t.tag LIKE ? ESCAPE '\\'))",
@@ -541,7 +662,11 @@ pub fn list_filter(query: &ListQuery, viewer: Option<&str>) -> AppResult<(String
     if query.sort.as_deref().map(str::trim) == Some("updated") {
         conds.push("g.last_updated_at IS NOT NULL");
     }
-    Ok((format!("WHERE {}", conds.join(" AND ")), binds))
+    Ok(ListFilter {
+        fts: use_fts,
+        where_sql: format!("WHERE {}", conds.join(" AND ")),
+        binds,
+    })
 }
 
 /// F003 `sort=trending` order (needs `GAME_SELECT`'s `plays_week` alias).
@@ -623,15 +748,14 @@ pub async fn list_games(
         None
     };
     let (page, per_page) = parse_paging(query.page.as_deref(), query.per_page.as_deref(), 24)?;
-    let (where_sql, binds) = list_filter(&query, viewer.id())?;
+    let filter = list_filter(&query, viewer.id())?;
     let (order, order_binds) = list_order_with_binds(&query)?;
     let work = list_page(
         state.clone(),
         ListPlan {
             page,
             per_page,
-            where_sql,
-            binds,
+            filter,
             order,
             order_binds,
         },
@@ -647,8 +771,7 @@ pub async fn list_games(
 struct ListPlan {
     page: i64,
     per_page: i64,
-    where_sql: String,
-    binds: Vec<String>,
+    filter: ListFilter,
     order: &'static str,
     order_binds: Vec<String>,
 }
@@ -657,23 +780,27 @@ async fn list_page(state: AppState, plan: ListPlan) -> AppResult<Page<GameSummar
     let ListPlan {
         page,
         per_page,
-        where_sql,
-        binds,
+        filter,
         order,
         order_binds,
     } = plan;
     if order == TRENDING_ORDER {
         trending::ensure_fresh(&state).await;
     }
+    let binds = &filter.binds;
+    let where_sql = &filter.where_sql;
 
-    let sql = format!("{GAME_SELECT} {where_sql} ORDER BY {order} LIMIT ? OFFSET ?");
+    let sql = filter.page_sql(order);
     let offset = page_offset(page, per_page);
     let mut q = sqlx::query(&sql);
     // F033: the relevance binds follow the filter binds (the count query has none).
-    for b in binds.iter().chain(&order_binds) {
-        q = q.bind(b);
+    for b in filter.page_binds(&order_binds, per_page, offset) {
+        q = match b {
+            PageBind::Text(s) => q.bind(s),
+            PageBind::Int(i) => q.bind(i),
+        };
     }
-    let rows = q.bind(per_page).bind(offset).fetch_all(&state.db).await?;
+    let rows = q.fetch_all(&state.db).await?;
     let items = rows
         .iter()
         .map(|r| game_row_from_row(r).map(|g| g.summary()))
@@ -684,10 +811,14 @@ async fn list_page(state: AppState, plan: ListPlan) -> AppResult<Page<GameSummar
     let n = items.len() as i64;
     let total = if n < per_page && (n > 0 || page == 1) {
         offset + n
+    } else if let Some(first) = rows.first().filter(|_| filter.fts) {
+        // F049: the FTS page carries the filtered row count, so the phrase isn't evaluated a
+        // second time.
+        first.try_get::<i64, _>("fts_total")?
     } else {
-        let count_sql = format!("SELECT COUNT(*) FROM games g {where_sql}");
+        let count_sql = format!("SELECT COUNT(*) FROM {} {where_sql}", filter.from_sql());
         let mut cq = sqlx::query_scalar::<_, i64>(&count_sql);
-        for b in &binds {
+        for b in binds {
             cq = cq.bind(b);
         }
         cq.fetch_one(&state.db).await?

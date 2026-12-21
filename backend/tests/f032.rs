@@ -177,7 +177,9 @@ async fn migration_creates_table_and_indexes() {
         sort: Some("updated".into()),
         ..Default::default()
     };
-    let (where_sql, binds) = webgame_server::routes::games::list_filter(&q, None).unwrap();
+    let webgame_server::routes::games::ListFilter {
+        where_sql, binds, ..
+    } = webgame_server::routes::games::list_filter(&q, None).unwrap();
     let order = webgame_server::routes::games::list_order(Some("updated")).unwrap();
     let sql = format!(
         "EXPLAIN QUERY PLAN {} {where_sql} ORDER BY {order} LIMIT 24 OFFSET 0",

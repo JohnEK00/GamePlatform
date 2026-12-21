@@ -24,6 +24,7 @@ use crate::auth::MaybeAuthUser;
 use crate::blocks;
 use crate::error::{AppError, AppResult};
 use crate::extract::ApiQuery;
+use crate::fts;
 use crate::models::{CollectionSummary, Page, TagCount, UserRef, user_ref_from_row};
 use crate::ratelimit::{ClientIp, Limit, key_for};
 use crate::routes::collections::{COLLECTION_SELECT, collections_from_rows, summaries_for};
@@ -105,14 +106,22 @@ fn capped(inner: &str) -> String {
 // ---------------------------------------------------------------------------
 
 /// `GET /api/search` games count: the `GET /api/games?q=` filter (`games::list_filter` with only
-/// `q`) and its binds.
+/// `q`) and its binds. F049: from the FTS candidates when `q` is [`fts::eligible`], so the cap
+/// stops the join after 1,001 matches.
 pub fn games_capped_sql(q: &str) -> AppResult<(String, Vec<String>)> {
     let query = ListQuery {
         q: Some(q.to_string()),
         ..ListQuery::default()
     };
-    let (where_sql, binds) = list_filter(&query, None)?;
-    Ok((capped(&format!("SELECT 1 FROM games g {where_sql}")), binds))
+    let filter = list_filter(&query, None)?;
+    Ok((
+        capped(&format!(
+            "SELECT 1 FROM {} {}",
+            filter.from_sql(),
+            filter.where_sql
+        )),
+        filter.binds,
+    ))
 }
 
 /// People match (alias `u`); `?3` = `like_contains(q')`. F042: and not blocked by the viewer
@@ -172,13 +181,34 @@ pub const PERSON_GAMES_SQL: &str = "SELECT owner_id, COUNT(*) FROM games \
 const COLLECTIONS_WHERE: &str = "+c.visibility = 'public' AND c.published_games > 0 \
      AND (c.title LIKE ?3 ESCAPE '\\' OR c.description LIKE ?3 ESCAPE '\\')";
 
+/// F049: the FTS form's `FROM collections_fts f CROSS JOIN collections c NOT INDEXED …` with the
+/// owner `CROSS JOIN`ed after it.
+const COLLECTIONS_FTS_SELECT_FROM: &str = "FROM collections_fts f \
+     CROSS JOIN collections c NOT INDEXED ON c.rowid = f.rowid CROSS JOIN users u";
+
 /// One page of collections. `?1` = `like_escape(q)`, `?2` = `like_prefix(q)`,
 /// `?3` = `like_contains(q)`, `?4` = limit, `?5` = offset. `COLLECTION_SELECT`'s owner join
-/// becomes a `CROSS JOIN` (collections first, the owner by primary key).
-pub fn collections_page_sql() -> String {
-    let select = COLLECTION_SELECT.replacen("JOIN users u", "CROSS JOIN users u", 1);
+/// becomes a `CROSS JOIN` (collections first, the owner by primary key). F049: with `fts`, the
+/// candidates come from `collections_fts` (`?6` = [`fts::collections_match`]) and each is
+/// re-checked with the unchanged `COLLECTIONS_WHERE`.
+pub fn collections_page_sql(fts: bool) -> String {
+    let (select, matched) = if fts {
+        (
+            COLLECTION_SELECT.replacen(
+                "FROM collections c JOIN users u",
+                COLLECTIONS_FTS_SELECT_FROM,
+                1,
+            ),
+            "collections_fts MATCH ?6 AND ",
+        )
+    } else {
+        (
+            COLLECTION_SELECT.replacen("JOIN users u", "CROSS JOIN users u", 1),
+            "",
+        )
+    };
     format!(
-        "{select} WHERE {COLLECTIONS_WHERE} \
+        "{select} WHERE {matched}{COLLECTIONS_WHERE} \
          ORDER BY CASE WHEN c.title LIKE ?1 ESCAPE '\\' THEN 0 \
                        WHEN c.title LIKE ?2 ESCAPE '\\' THEN 1 \
                        WHEN c.title LIKE ?3 ESCAPE '\\' THEN 2 \
@@ -188,16 +218,26 @@ pub fn collections_page_sql() -> String {
     )
 }
 
-/// Collections `total` (binds `?1`–`?3`; only `?3` is used).
-pub fn collections_total_sql() -> String {
-    format!("SELECT COUNT(*) FROM collections c WHERE {COLLECTIONS_WHERE}")
+/// The `FROM … WHERE …` of the collections count statements (FTS: `?4` = the match).
+fn collections_from_where(fts: bool) -> String {
+    if fts {
+        format!(
+            "FROM {} WHERE collections_fts MATCH ?4 AND {COLLECTIONS_WHERE}",
+            fts::COLLECTIONS_FTS_FROM
+        )
+    } else {
+        format!("FROM collections c WHERE {COLLECTIONS_WHERE}")
+    }
+}
+
+/// Collections `total` (binds `?1`–`?3`; only `?3` is used; F049 FTS: `?4` = the match).
+pub fn collections_total_sql(fts: bool) -> String {
+    format!("SELECT COUNT(*) {}", collections_from_where(fts))
 }
 
 /// `GET /api/search` collections count (binds as [`collections_total_sql`]).
-pub fn collections_capped_sql() -> String {
-    capped(&format!(
-        "SELECT 1 FROM collections c WHERE {COLLECTIONS_WHERE}"
-    ))
+pub fn collections_capped_sql(fts: bool) -> String {
+    capped(&format!("SELECT 1 {}", collections_from_where(fts)))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -574,12 +614,16 @@ async fn counts(state: AppState, q: String, viewer_id: Option<String>) -> AppRes
             .await?
     };
 
-    let collections = sqlx::query_scalar::<_, i64>(&collections_capped_sql())
+    let use_fts = fts::eligible(&q);
+    let collections_sql = collections_capped_sql(use_fts);
+    let mut cq = sqlx::query_scalar::<_, i64>(&collections_sql)
         .bind(like_escape(&q))
         .bind(like_prefix(&q))
-        .bind(like_contains(&q))
-        .fetch_one(&state.db)
-        .await?;
+        .bind(like_contains(&q));
+    if use_fts {
+        cq = cq.bind(fts::collections_match(&q));
+    }
+    let collections = cq.fetch_one(&state.db).await?;
 
     let tag = tags_term(&q);
     let tags = if tag.is_empty() {
@@ -752,23 +796,31 @@ async fn collections(
 ) -> AppResult<Page<CollectionSummary>> {
     let (exact, prefix, contains) = (like_escape(&q), like_prefix(&q), like_contains(&q));
     let offset = page_offset(page, per_page);
-    let rows = sqlx::query(&collections_page_sql())
+    // F049: FTS candidates when the term is long enough (`?6` on the page, `?4` on the total).
+    let matched = fts::eligible(&q).then(|| fts::collections_match(&q));
+    let page_sql = collections_page_sql(matched.is_some());
+    let mut pq = sqlx::query(&page_sql)
         .bind(&exact)
         .bind(&prefix)
         .bind(&contains)
         .bind(per_page)
-        .bind(offset)
-        .fetch_all(&state.db)
-        .await?;
+        .bind(offset);
+    if let Some(m) = &matched {
+        pq = pq.bind(m);
+    }
+    let rows = pq.fetch_all(&state.db).await?;
     let total = match total_from_page(page, per_page, offset, rows.len()) {
         Some(n) => n,
         None => {
-            sqlx::query_scalar(&collections_total_sql())
+            let total_sql = collections_total_sql(matched.is_some());
+            let mut tq = sqlx::query_scalar(&total_sql)
                 .bind(&exact)
                 .bind(&prefix)
-                .bind(&contains)
-                .fetch_one(&state.db)
-                .await?
+                .bind(&contains);
+            if let Some(m) = &matched {
+                tq = tq.bind(m);
+            }
+            tq.fetch_one(&state.db).await?
         }
     };
     let rows = collections_from_rows(&rows)?;

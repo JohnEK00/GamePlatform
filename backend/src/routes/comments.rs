@@ -349,6 +349,18 @@ impl CommentSort {
     }
 }
 
+/// F052: `(total, totalAll)` of a game's comments page (`?1` game id) from three existing
+/// indexes, with no table read: top-level comments (`idx_comments_game_top`, partial on
+/// `parent_id IS NULL`) minus the pinned top-level one (`idx_comments_game_pinned`, at most one
+/// row), and every comment (`idx_comments_game_created`, covering). Equal to
+/// `SUM(parent_id IS NULL AND pinned_at IS NULL), COUNT(*)` over the game's rows.
+pub const COMMENT_COUNTS_SQL: &str = "SELECT \
+       (SELECT COUNT(*) FROM comments INDEXED BY idx_comments_game_top \
+         WHERE game_id = ?1 AND parent_id IS NULL) \
+       - (SELECT COUNT(*) FROM comments INDEXED BY idx_comments_game_pinned \
+           WHERE game_id = ?1 AND pinned_at IS NOT NULL AND parent_id IS NULL), \
+       (SELECT COUNT(*) FROM comments INDEXED BY idx_comments_game_created WHERE game_id = ?1)";
+
 pub async fn list_comments(
     State(state): State<AppState>,
     viewer: MaybeAuthUser,
@@ -365,13 +377,10 @@ pub async fn list_comments(
     let (page, per_page) = parse_paging(query.page.as_deref(), query.per_page.as_deref(), 20)?;
     let viewer = Viewer::load(&state, viewer.id()).await?;
     let settings = settings_view(&state, &game, &viewer).await?;
-    let (total, total_all): (i64, i64) = sqlx::query_as(
-        "SELECT COALESCE(SUM(parent_id IS NULL AND pinned_at IS NULL), 0), COUNT(*) \
-         FROM comments WHERE game_id = ?",
-    )
-    .bind(&game_id)
-    .fetch_one(&state.db)
-    .await?;
+    let (total, total_all): (i64, i64) = sqlx::query_as(COMMENT_COUNTS_SQL)
+        .bind(&game_id)
+        .fetch_one(&state.db)
+        .await?;
     let rows = sqlx::query(&format!(
         "{} WHERE c.game_id = ?3 AND c.parent_id IS NULL AND c.pinned_at IS NULL \
          ORDER BY {} LIMIT ?4 OFFSET ?5",
