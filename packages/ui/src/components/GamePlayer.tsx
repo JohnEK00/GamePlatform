@@ -40,6 +40,12 @@ export type GamePlayerGame = Pick<Game, "id" | "title" | "width" | "height"> &
 /** F009: how long the one-time "See and change the controls" hint stays up. */
 export const CONTROLS_HINT_MS = 8000;
 
+// Player toggle glyphs (decorative, aria-hidden), built from code points to keep these lines ASCII-only.
+const GLYPH_SOUND = String.fromCodePoint(0x1f50a);
+const GLYPH_MUTED = String.fromCodePoint(0x1f507);
+const GLYPH_FULLSCREEN = String.fromCodePoint(0x2922);
+const GLYPH_EXIT_FULLSCREEN = String.fromCodePoint(0x2921);
+
 export type GamePlayerProps = {
   game: GamePlayerGame;
   /** Called after POST /play succeeded (once per load, when the game reports ready). */
@@ -781,8 +787,9 @@ export function GamePlayer({ game, onPlayRecorded, onScoreSubmitted, onAchieveme
               )}
             </span>
           )}
-          <button type="button" className="pf-iconbtn" onClick={toggleMute} aria-pressed={muted} aria-label={muted ? "Unmute" : "Mute"} title={muted ? "Unmute" : "Mute"}>
-            {muted ? "🔇" : "🔊"}
+          {/* Review 17 D2 (audit L15, DESIGN.md toggles): one stable label, the state is aria-pressed only. */}
+          <button type="button" className="pf-iconbtn" onClick={toggleMute} aria-pressed={muted} aria-label="Mute" title="Mute">
+            <span aria-hidden="true">{muted ? GLYPH_MUTED : GLYPH_SOUND}</span>
           </button>
           <button
             type="button"
@@ -802,10 +809,10 @@ export function GamePlayer({ game, onPlayRecorded, onScoreSubmitted, onAchieveme
             className="pf-iconbtn"
             onClick={toggleFullscreen}
             aria-pressed={fullscreen}
-            aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
-            title={fullscreen ? "Exit fullscreen" : "Fullscreen"}
+            aria-label="Fullscreen"
+            title="Fullscreen"
           >
-            {fullscreen ? "⤡" : "⤢"}
+            <span aria-hidden="true">{fullscreen ? GLYPH_EXIT_FULLSCREEN : GLYPH_FULLSCREEN}</span>
           </button>
         </div>
       </div>

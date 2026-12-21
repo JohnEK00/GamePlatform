@@ -28,7 +28,9 @@ import { Avatar, LoadError, Pagination, Spinner } from "./common";
 
 /** The section id (and its heading's id prefix). */
 export const BLOCKED_USERS_SECTION_ID = "pf-blocked-users";
-const TITLE_ID = `${BLOCKED_USERS_SECTION_ID}-title`;
+/** The panel heading's id (Settings "On this page" target). */
+export const BLOCKED_USERS_TITLE_ID = `${BLOCKED_USERS_SECTION_ID}-title`;
+const TITLE_ID = BLOCKED_USERS_TITLE_ID;
 
 type ListState = { page: number; items: BlockedUser[]; total: number };
 

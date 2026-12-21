@@ -6,14 +6,16 @@
 //! connection. For the [`HOT_TAGS`] tags with the most `game_tags` rows (all games, ties by tag
 //! ascending), one refresh stores the first [`SNAPSHOT_IDS`] collection ids in list order and
 //! the exact `total`. Requests the snapshot covers ([`TagCollectionsSnapshot::window`]) load
-//! their rows by primary key (re-checked: public, with a published game) and take no search
+//! their rows by primary key (re-checked: public, holding a published game with the tag) and take no search
 //! permit; everything else runs the live F036 statements under the search gate.
 //!
 //! Cadence: built at startup after the tags snapshot, then on every
-//! [`TAG_COLLECTIONS_EVERY`]th tick of [`crate::creators_snapshot::spawn_refresh`]. With
-//! `CREATORS_TTL_SECS = 0` every read rebuilds it inline. Staleness of `total` and the order:
-//! up to one refresh (5 × the TTL plus the refresh time); hidden or deleted collections drop out
-//! at once (the row re-check), newly qualifying ones appear at the next refresh.
+//! [`TAG_COLLECTIONS_EVERY`]th tick of [`crate::creators_snapshot::spawn_refresh`]. Review 17
+//! L1: with `CREATORS_TTL_SECS = 0` it is never built and every request takes the live path.
+//! Staleness of `total` and the order: up to one refresh (5 × the TTL plus the refresh time);
+//! collections that went private, were deleted or no longer hold a published game with the tag
+//! drop out at once (the row re-check, review 17 L2), newly qualifying ones appear at the next
+//! refresh.
 
 use std::collections::HashMap;
 

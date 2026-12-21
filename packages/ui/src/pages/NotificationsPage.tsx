@@ -6,6 +6,7 @@ import { useNotifications } from "../context/notifications";
 import { useToast } from "../context/toast";
 import { EmptyState, ErrorState, LoadError, Spinner } from "../components/common";
 import { NotificationItem } from "../components/NotificationItem";
+import { PageHeader } from "../components/PageHeader";
 import { PageLoading } from "../components/PageStates";
 import { TabPanel, Tabs, type TabItem } from "../components/Tabs";
 import { mergeNotifications, muteActionFor, type MuteAction } from "../notifications";
@@ -197,24 +198,21 @@ export function NotificationsPage() {
 
   return (
     <div className="pf-container pf-page pf-narrow pf-notifs">
-      <header className="pf-pagehead pf-pagehead--row">
-        <div>
-          <h1 ref={headingRef} tabIndex={-1}>
-            Notifications
-          </h1>
-          <p className="pf-muted pf-small">
-            <Link to="/settings#notifications">Notification settings</Link>
-          </p>
-        </div>
-        <div className="pf-notifs__actions">
-          <Tabs id={TABS_ID} label="Notification filter" items={TABS} value={filter} onChange={selectFilter} />
-          {anyUnread && (
-            <button type="button" className="pf-btn pf-btn--sm" onClick={onMarkAll} aria-disabled={marking || undefined} ref={markRef}>
-              {marking ? <Spinner size={14} /> : null} Mark all as read
-            </button>
-          )}
-        </div>
-      </header>
+      <PageHeader
+        title="Notifications"
+        headingRef={headingRef}
+        description={<Link to="/settings#notifications">Notification settings</Link>}
+        actions={
+          <>
+            <Tabs id={TABS_ID} label="Notification filter" items={TABS} value={filter} onChange={selectFilter} />
+            {anyUnread && (
+              <button type="button" className="pf-btn pf-btn--sm" onClick={onMarkAll} aria-disabled={marking || undefined} ref={markRef}>
+                {marking ? <Spinner size={14} /> : null} Mark all as read
+              </button>
+            )}
+          </>
+        }
+      />
 
       <TabPanel id={TABS_ID} value={filter} className="pf-notifs__panel">
         {state.loading ? (

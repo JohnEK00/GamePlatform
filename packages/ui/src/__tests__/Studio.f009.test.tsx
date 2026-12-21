@@ -142,7 +142,7 @@ describe("Studio publish gate (F009)", () => {
 
   it("blocks publish while game.json actions have errors", async () => {
     const { create } = setupStudio({ manifest: { ...base, actions: [{ id: "fire", name: "Fire", keys: ["Escape"] }] }, files });
-    const publish = await screen.findByRole("button", { name: /⬆ Publish/ });
+    const publish = await screen.findByRole("button", { name: "Publish" });
     await act(async () => fireEvent.click(publish));
     const dialog = screen.getByRole("dialog", { name: "Publish" });
     expect(within(dialog).getByText("Fix the errors in game.json → Controls first")).toBeTruthy();
@@ -154,7 +154,7 @@ describe("Studio publish gate (F009)", () => {
 
   it("allows publish with valid actions and shows the fieldset in the game.json form", async () => {
     setupStudio({ manifest: { ...base, actions: [{ id: "fire", name: "Fire", keys: ["Space"] }] }, files });
-    const publish = await screen.findByRole("button", { name: /⬆ Publish/ });
+    const publish = await screen.findByRole("button", { name: "Publish" });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: /game\.json/ })));
     expect(screen.getByRole("group", { name: "Controls" })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Fire, key 1: Space/ })).toBeTruthy();

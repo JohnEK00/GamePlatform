@@ -562,6 +562,19 @@ async fn f049_cost() {
         );
         rows.push((label, s));
     }
+    // Review 17 M1: the longest accepted `q` (100 code points of a broad word) stays under the
+    // 1 s guard; one more code point is a 400.
+    {
+        let long: String = "pixel ".repeat(17).chars().take(100).collect();
+        let uri = format!("/api/games?q={}&sort=relevance", long.replace(' ', "%20"));
+        let (s, v) = measure(&router, &state, Method::GET, &uri, None, &[]).await;
+        println!("games 100-char q relevance: total {}", v["total"]);
+        rows.push(("games 100-char q relevance", s));
+        let over = format!("/api/games?q={}x", long.replace(' ', "%20"));
+        let (status, v, _) = send_once(&router, &state, &Method::GET, &over, None, None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
+        assert_eq!(v["error"]["message"], "q must be at most 100 characters");
+    }
 
     // PATCH with 8 new tags and a 5,000-character description, alternating two versions.
     let desc_a: String = "dragon pixel ".repeat(400).chars().take(5000).collect();
@@ -1207,7 +1220,12 @@ fn match_expressions_and_eligibility() {
                 (like_where.as_str(), &like_binds)
             );
             assert_eq!(f.from_sql(), "games g");
-            assert_eq!(f.select_sql(), GAME_SELECT);
+            assert_eq!(
+                f.page_sql("g.created_at DESC, g.id"),
+                format!(
+                    "{GAME_SELECT} {like_where} ORDER BY g.created_at DESC, g.id LIMIT ? OFFSET ?"
+                )
+            );
         }
     }
     // F052: only the three INDEXED BY names and branch (a)'s kinds bind changed.
@@ -2013,24 +2031,45 @@ async fn startup_check_repairs_out_of_sync_tables() {
         .fetch_one(db)
         .await
         .unwrap();
+    // Review 17 M1: `q` is at most 100 code points, and the word cycle repeats in other
+    // descriptions, so page through every match.
+    let title: String = title.trim().chars().take(100).collect();
+    let title = title.trim().to_string();
     let router = webgame_server::app(state);
-    let r = {
-        use tower::ServiceExt;
-        let res = router
-            .oneshot(
-                axum::http::Request::builder()
-                    .uri(format!("/api/games?q={}&perPage=100", enc(&title)))
-                    .body(axum::body::Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let body = axum::body::to_bytes(res.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        serde_json::from_slice::<Value>(&body).unwrap()
-    };
-    assert!(ids(&r).iter().any(|i| i == "g11"), "{r}");
+    let mut found = false;
+    let mut seen = 0usize;
+    for page in 1..=100 {
+        let r = {
+            use tower::ServiceExt;
+            let res = router
+                .clone()
+                .oneshot(
+                    axum::http::Request::builder()
+                        .uri(format!(
+                            "/api/games?q={}&perPage=100&page={page}",
+                            enc(&title)
+                        ))
+                        .body(axum::body::Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            serde_json::from_slice::<Value>(&body).unwrap()
+        };
+        let page_ids = ids(&r);
+        seen += page_ids.len();
+        if page_ids.iter().any(|i| i == "g11") {
+            found = true;
+            break;
+        }
+        if page_ids.is_empty() || seen as i64 >= r["total"].as_i64().unwrap() {
+            break;
+        }
+    }
+    assert!(found, "g11 not found among {seen} matches of {title:?}");
     // Consistent now: the check rebuilds nothing.
     assert_eq!(fts::check_and_repair(db).await, FtsRepair::default());
 }
@@ -2041,9 +2080,11 @@ async fn startup_check_repairs_out_of_sync_tables() {
 
 #[tokio::test]
 async fn snapshot_lists_equal_the_live_statements() {
-    let t = setup().await;
+    // Review 17 L1: the snapshot is only used with a TTL; refreshed by hand after populating.
+    let t = setup_with(|c| c.creators_ttl = Duration::from_secs(3600)).await;
     let db = &t.state.db;
     populate(db, TINY).await;
+    assert!(t.state.tag_collections.refresh_now(db).await);
     // Hot-tag order: count desc, then tag asc, 16 at most.
     let want: Vec<String> = sqlx::query_scalar(
         "SELECT tag FROM (SELECT tag, COUNT(*) AS n FROM game_tags GROUP BY tag) \
@@ -2184,8 +2225,21 @@ async fn snapshot_rechecks_rows_and_refreshes_on_schedule() {
 
 #[tokio::test]
 async fn snapshot_pages_still_spend_the_search_token() {
-    let t = setup_with(|c| c.rate_limit = true).await;
+    let t = setup_with(|c| {
+        c.rate_limit = true;
+        c.creators_ttl = Duration::from_secs(3600);
+    })
+    .await;
     populate(&t.state.db, TINY).await;
+    assert!(t.state.tag_collections.refresh_now(&t.state.db).await);
+    assert!(
+        t.state
+            .tag_collections
+            .current()
+            .unwrap()
+            .window("tag0", 0, 12)
+            .is_some()
+    );
     for i in 0..120 {
         let r = t.get("/api/tags/tag0/collections", None).await;
         assert_eq!(r.status, StatusCode::OK, "#{i}: {}", r.text());
@@ -2696,11 +2750,8 @@ async fn f049_query_plans_with_statistics() {
         assert!(!f.fts);
         let (lw, lb) = like_games_where("ab", None, None, false);
         let ob = relevance_binds("ab");
-        let new_sql = format!(
-            "{} {} ORDER BY {RELEVANCE_ORDER} LIMIT ? OFFSET ?",
-            f.select_sql(),
-            f.where_sql
-        );
+        // The statement `list_page` runs.
+        let new_sql = f.page_sql(RELEVANCE_ORDER);
         let old_sql = format!("{GAME_SELECT} {lw} ORDER BY {RELEVANCE_ORDER} LIMIT ? OFFSET ?");
         let nb: Vec<B> = f
             .binds
@@ -2815,13 +2866,28 @@ async fn f049_query_plans_with_statistics() {
             "{label}: {plan:?}"
         );
         let label = format!("snapshot rows, opened {when}");
-        let plan = plan_of(conn, &TAG_SNAPSHOT_ROWS_SQL, &[B::S(r#"["c1","c2","c7"]"#)]).await;
+        let plan = plan_of(
+            conn,
+            &TAG_SNAPSHOT_ROWS_SQL,
+            &[B::S(r#"["c1","c2","c7"]"#), B::S("tag0")],
+        )
+        .await;
         assert!(
-            by_key(&plan, "c") && by_key(&plan, "u"),
+            by_key(&plan, "c") && by_key(&plan, "u") && by_key(&plan, "g"),
+            "{label}: {plan:?}"
+        );
+        for alias in ["c", "u", "cg", "t", "g"] {
+            assert!(!scans(&plan, alias), "{label}: {plan:?}");
+        }
+        // Review 17 L2: the tag re-check walks the collection's items, not the tag's games.
+        assert!(
+            has(&plan, |d| d.starts_with("SEARCH cg USING")
+                && d.ends_with("(collection_id=?)")),
             "{label}: {plan:?}"
         );
         assert!(
-            !scans(&plan, "c") && !scans(&plan, "u"),
+            has(&plan, |d| d.starts_with("SEARCH t USING")
+                && d.ends_with("(game_id=? AND tag=?)")),
             "{label}: {plan:?}"
         );
 

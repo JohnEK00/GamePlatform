@@ -7,6 +7,7 @@ import { profilePath } from "../profile";
 import { Avatar, EmptyState, ErrorState, LoadError, Skeleton, Spinner } from "../components/common";
 import { FeedItem, FeedItemSkeleton, isKnownFeedItem } from "../components/FeedItem";
 import { FollowButton } from "../components/Follow";
+import { PageHeader } from "../components/PageHeader";
 import { TabPanel, tabPanelId, Tabs, type TabItem } from "../components/Tabs";
 import { errorMessage, formatCount, useAsync, useDocumentTitle } from "../util";
 
@@ -254,13 +255,11 @@ export function FeedPage() {
 
   return (
     <div className="pf-container pf-page pf-feed">
-      <header className="pf-pagehead pf-pagehead--row">
-        <div>
-          <h1>Feed</h1>
-          <p className="pf-muted">New games, updates and high scores from people you follow.</p>
-        </div>
-        <Tabs id={TABS_ID} label="Feed filter" items={TABS} value={tab} onChange={selectTab} />
-      </header>
+      <PageHeader
+        title="Feed"
+        description="New games, updates and high scores from people you follow."
+        actions={<Tabs id={TABS_ID} label="Feed filter" items={TABS} value={tab} onChange={selectTab} />}
+      />
 
       <TabPanel id={TABS_ID} value={tab}>
       {state.loading ? (

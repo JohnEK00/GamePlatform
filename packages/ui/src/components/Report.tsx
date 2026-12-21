@@ -48,6 +48,8 @@ export function ReportDialog({ open, targetType, targetId, targetLabel, onClose 
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    // The submit uses aria-disabled (keeps focus while sending), so a second submit is ignored here.
+    if (busy) return;
     if (reason === "other" && !details.trim()) {
       setError("Please describe the problem.");
       return;
@@ -118,10 +120,11 @@ export function ReportDialog({ open, targetType, targetId, targetLabel, onClose 
         </div>
         {error && <Alert>{error}</Alert>}
         <div className="pf-modal__actions">
-          <button type="button" className="pf-btn pf-btn--ghost" onClick={onClose} disabled={busy}>
+          <button type="button" className="pf-btn pf-btn--ghost" onClick={() => !busy && onClose()} aria-disabled={busy || undefined}>
             Cancel
           </button>
-          <button type="submit" className="pf-btn pf-btn--danger" disabled={busy}>
+          {/* Review 17 D4 (audit L8): sending a report is the dialog's main action, not a destructive one. */}
+          <button type="submit" className="pf-btn pf-btn--primary" aria-disabled={busy || undefined}>
             {busy ? <Spinner size={14} /> : null} Send report
           </button>
         </div>

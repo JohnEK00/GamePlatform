@@ -782,7 +782,9 @@ async fn tag_collections_take_the_shared_search_token() {
 /// no permit (200); a tag that isn't hot, and a hot tag's page past the 480th entry, still 503.
 #[tokio::test]
 async fn tag_collections_saturated_gate() {
-    let t = setup().await;
+    // Review 17 L1: with `CREATORS_TTL_SECS = 0` the snapshot is never used, so this test runs
+    // with a TTL and refreshes the snapshot by hand once the data is in.
+    let t = setup_with(|c| c.creators_ttl = std::time::Duration::from_secs(3600)).await;
     let (mia, gid, cid) = small_tag_catalogue(&t).await;
     // `arcade` (hot, not in `cid`) on 481 more public collections, so its list is longer than
     // the snapshot's 480 ids.
@@ -807,6 +809,7 @@ async fn tag_collections_saturated_gate() {
     .await
     .unwrap();
     let pid = text_post(&t, &mia, "hi").await;
+    assert!(t.state.tag_collections.refresh_now(&t.state.db).await);
     get_ok(&t, TAG_URI, None).await;
     assert_eq!(
         t.state.search_slots.available_permits(),

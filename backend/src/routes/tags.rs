@@ -78,8 +78,11 @@ pub fn tag_collections_snapshot_sql() -> String {
     )
 }
 
-/// F050 rows of a snapshot page (`?1` JSON array of the slice), re-checked at request time:
-/// public, with at least one published game. `json_each` first, then `c` and `u` by primary key.
+/// F050 rows of a snapshot page (`?1` JSON array of the slice, `?2` normalised tag), re-checked
+/// at request time: public, and (review 17 L2) still holding a published game with the tag, as
+/// the F036 list requires. `json_each` first, then `c` and `u` by primary key; the `EXISTS`
+/// walks the collection's items (`cg` by its primary key, at most 100), probes `t` by its
+/// primary key and `g` by key, so the whole re-check is at most 48 × 100 probes.
 pub static TAG_SNAPSHOT_ROWS_SQL: LazyLock<String> = LazyLock::new(|| {
     let select = COLLECTION_SELECT.replacen(
         "FROM collections c JOIN users u",
@@ -92,7 +95,13 @@ pub static TAG_SNAPSHOT_ROWS_SQL: LazyLock<String> = LazyLock::new(|| {
         select, COLLECTION_SELECT,
         "COLLECTION_SELECT's FROM clause changed"
     );
-    format!("{select} WHERE +c.visibility = 'public' AND c.published_games > 0")
+    format!(
+        "{select} WHERE +c.visibility = 'public' AND c.published_games > 0 \
+         AND EXISTS (SELECT 1 FROM collection_games cg \
+           CROSS JOIN game_tags t ON t.game_id = cg.game_id AND t.tag = ?2 \
+           CROSS JOIN games g ON g.id = cg.game_id \
+           WHERE cg.collection_id = c.id AND +g.published = 1)"
+    )
 });
 
 /// `GET /api/tags/{tag}/collections?page=&perPage=` (🔓): public collections featuring the
@@ -108,7 +117,8 @@ pub static TAG_SNAPSHOT_ROWS_SQL: LazyLock<String> = LazyLock::new(|| {
 /// F050: after the token, a page of a hot tag that the snapshot covers
 /// ([`TagCollectionsSnapshot::window`]) is served from it with no search permit: its rows are
 /// loaded by primary key and re-checked ([`TAG_SNAPSHOT_ROWS_SQL`]), and `total` is the
-/// snapshot's. Other tags, pages past the stored ids and a missing snapshot take the live path.
+/// snapshot's. Other tags, pages past the stored ids, a missing snapshot and
+/// `CREATORS_TTL_SECS = 0` take the live path.
 pub async fn list_tag_collections(
     State(state): State<AppState>,
     viewer: MaybeAuthUser,
@@ -145,9 +155,11 @@ pub async fn list_tag_collections(
     Ok(Json(search::gated(&state, &key, work).await?))
 }
 
-/// F050: the page from the tag collections snapshot, or `None` when the snapshot is missing (or
-/// can't be read) or doesn't cover the request. With `CREATORS_TTL_SECS = 0` the read rebuilds
-/// it inline; otherwise the current snapshot is used as it is.
+/// F050: the page from the tag collections snapshot, or `None` when the snapshot is missing or
+/// doesn't cover the request. The current snapshot is used as it is (the background task
+/// refreshes it). Review 17 L1: with `CREATORS_TTL_SECS = 0` (tests, development) the snapshot
+/// is skipped entirely and every request takes the live, gated path, instead of rebuilding all
+/// [`crate::tag_collections_snapshot::HOT_TAGS`] lists inline per request with no permit.
 async fn snapshot_page(
     state: &AppState,
     viewer: Option<&str>,
@@ -155,12 +167,10 @@ async fn snapshot_page(
     page: i64,
     per_page: i64,
 ) -> AppResult<Option<Page<CollectionSummary>>> {
-    let ttl = state.config.creators_ttl;
-    let snap: Option<Arc<TagCollectionsSnapshot>> = if ttl.is_zero() {
-        state.tag_collections.read(&state.db, ttl).await.ok()
-    } else {
-        state.tag_collections.current()
-    };
+    if state.config.creators_ttl.is_zero() {
+        return Ok(None);
+    }
+    let snap: Option<Arc<TagCollectionsSnapshot>> = state.tag_collections.current();
     let Some(snap) = snap else {
         return Ok(None);
     };
@@ -182,6 +192,7 @@ async fn snapshot_page(
         serde_json::to_string(ids).map_err(|e| AppError::Internal(format!("json: {e}")))?;
     let rows = sqlx::query(&TAG_SNAPSHOT_ROWS_SQL)
         .bind(ids_json)
+        .bind(tag)
         .fetch_all(&state.db)
         .await?;
     let mut by_id: HashMap<String, CollectionRow> = collections_from_rows(&rows)?

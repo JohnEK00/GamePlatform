@@ -61,6 +61,8 @@ export type PostCardProps = {
 };
 
 const PIN = String.fromCodePoint(0x1f4cc);
+/** The Report button's flag glyph (decorative, aria-hidden). */
+const FLAG = String.fromCodePoint(0x2691);
 
 /**
  * F030 § 0.13: one post (head, body, attachment, Delete or Report). F031 § 0.11: with the server's F031 fields the
@@ -220,7 +222,7 @@ function PostCardView({
             </button>
           ) : showReport ? (
             <ReportButton targetType="post" targetId={post.id} className="pf-btn pf-btn--ghost pf-btn--sm" ariaLabel={`Report post by ${name}`}>
-              ⚑ Report
+              <span aria-hidden="true">{FLAG}</span> Report
             </ReportButton>
           ) : null}
         </div>

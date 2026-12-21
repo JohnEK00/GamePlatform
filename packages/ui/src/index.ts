@@ -332,6 +332,9 @@ export {
 export { MenuSheet } from "./components/MenuSheet";
 export { PageHeader, Breadcrumbs } from "./components/PageHeader";
 export type { Crumb, PageHeaderProps } from "./components/PageHeader";
+// Review 17 D8: the shared "On this page" list (Settings) and its jump helper (Docs).
+export { OnThisPage, jumpToHeading } from "./components/OnThisPage";
+export type { OnThisPageItem } from "./components/OnThisPage";
 export { PageError, PageLoading } from "./components/PageStates";
 export {
   MAIN_NAV,

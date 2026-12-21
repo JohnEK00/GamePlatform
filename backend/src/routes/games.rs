@@ -1,7 +1,5 @@
 //! /api/games/* (CRUD, bundle/thumbnail upload, plays, ratings)
 
-use std::sync::LazyLock;
-
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
@@ -487,16 +485,6 @@ fn like_pattern(s: &str) -> String {
     like_contains(s)
 }
 
-/// F049: [`GAME_SELECT`] driven from the FTS candidates: its `FROM games g JOIN users u` becomes
-/// `FROM {GAMES_FTS_FROM} CROSS JOIN users u`, so the plan is always the FTS scan, then `g` by
-/// rowid, then `u` by primary key.
-pub static GAME_SELECT_FTS: LazyLock<String> = LazyLock::new(|| {
-    let fts_from = format!("FROM {} CROSS JOIN users u", fts::GAMES_FTS_FROM);
-    let out = GAME_SELECT.replacen("FROM games g JOIN users u", &fts_from, 1);
-    assert_ne!(out, GAME_SELECT, "GAME_SELECT's FROM clause changed");
-    out
-});
-
 /// F049: the FTS page as a deferred join. The inner statement drives from the FTS candidates
 /// with today's terms, sorts only narrow rows (the rowid and the order keys) and takes the page,
 /// with `COUNT(*) OVER ()` (every match is sorted anyway, so a full page gets its `total` without
@@ -545,15 +533,6 @@ impl ListFilter {
             fts::GAMES_FTS_FROM
         } else {
             "games g"
-        }
-    }
-
-    /// The page's `SELECT … FROM …`: [`GAME_SELECT`], or [`GAME_SELECT_FTS`].
-    pub fn select_sql(&self) -> &'static str {
-        if self.fts {
-            GAME_SELECT_FTS.as_str()
-        } else {
-            GAME_SELECT
         }
     }
 
@@ -730,7 +709,8 @@ pub fn list_order_with_binds(query: &ListQuery) -> AppResult<(&'static str, Vec<
 /// `GET /api/games`. Review 14 H1: with a non-empty `q` this is a search, so it takes a
 /// `Limit::Search` token (the buckets shared with `/api/search*`; review 15 M1: the user's and
 /// the IP's when signed in) before anything else and runs its statements under a search
-/// permit ([`search::gated`]: 503 when busy).
+/// permit ([`search::gated`]: 503 when busy). Review 17 M1: then `q` is checked with
+/// [`search::parse_q`] (at most [`search::SEARCH_Q_MAX`] code points, else 400).
 pub async fn list_games(
     State(state): State<AppState>,
     viewer: MaybeAuthUser,
@@ -747,6 +727,9 @@ pub async fn list_games(
     } else {
         None
     };
+    // Review 17 M1: the `/api/search*` rule (rate limit, then `q`): more than
+    // `SEARCH_Q_MAX` code points after trimming → 400, before any statement runs.
+    search::parse_q(query.q.as_deref(), false)?;
     let (page, per_page) = parse_paging(query.page.as_deref(), query.per_page.as_deref(), 24)?;
     let filter = list_filter(&query, viewer.id())?;
     let (order, order_binds) = list_order_with_binds(&query)?;

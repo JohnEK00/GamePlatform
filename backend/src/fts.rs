@@ -17,6 +17,7 @@
 //!
 //! Terms of fewer than [`FTS_MIN_CHARS`] code points, or containing U+0000 (which would end the
 //! FTS query string early), are not [`eligible`]: those searches run today's `LIKE` statements.
+//! Nor are terms over [`FTS_MAX_CHARS`] (the routes already answer 400 for those).
 //!
 //! [`check_and_repair`] runs at startup (`AppState::new`): a `VACUUM` may renumber the rowids of
 //! tables without an `INTEGER PRIMARY KEY`, and a restored backup or a manual edit can leave the
@@ -27,10 +28,16 @@ use sqlx::SqlitePool;
 /// Trigram matching needs at least this many code points.
 pub const FTS_MIN_CHARS: usize = 3;
 
-/// Whether a search term can use the FTS tables: at least [`FTS_MIN_CHARS`] code points and no
-/// U+0000.
+/// Longest term that may use the FTS tables (review 17 M1, defence in depth): every code point
+/// becomes one trigram term of the phrase, so the routes' `q` cap
+/// ([`crate::routes::search::SEARCH_Q_MAX`]) is enforced here too.
+pub const FTS_MAX_CHARS: usize = crate::routes::search::SEARCH_Q_MAX;
+
+/// Whether a search term can use the FTS tables: [`FTS_MIN_CHARS`] to [`FTS_MAX_CHARS`] code
+/// points and no U+0000.
 pub fn eligible(term: &str) -> bool {
-    !term.contains('\0') && term.chars().count() >= FTS_MIN_CHARS
+    !term.contains('\0')
+        && (FTS_MIN_CHARS..=FTS_MAX_CHARS).contains(&term.chars().take(FTS_MAX_CHARS + 1).count())
 }
 
 /// An FTS5 phrase: `"` + `s` with every `"` doubled + `"`. Inside a phrase every FTS5 operator
@@ -219,5 +226,12 @@ mod tests {
         assert!(!eligible("\u{1F600}\u{1F680}"));
         assert!(eligible("\u{1F600}\u{1F680}\u{1F3AE}"));
         assert_eq!(FTS_MIN_CHARS, 3);
+        // Review 17 M1: the upper bound, in code points.
+        assert_eq!(FTS_MAX_CHARS, 100);
+        assert!(eligible(&"a".repeat(100)));
+        assert!(!eligible(&"a".repeat(101)));
+        assert!(eligible(&"é".repeat(100)));
+        assert!(!eligible(&"é".repeat(101)));
+        assert!(!eligible(&"pixel ".repeat(60_000)));
     }
 }

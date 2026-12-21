@@ -2,17 +2,18 @@
  * Webview side of the native menu (src-tauri/src/menu.rs) and the F11 shortcut.
  * Rust handles window actions itself; navigation items arrive as the `app-menu` event with the item id.
  * `"collections"` (View → Collections, F008) navigates to `/collections`, which the UI redirects to the user's
- * collections page (or to login when signed out). `"profile"` (View → My Profile, F028) navigates to `/me`, which
- * the UI redirects to the user's profile (or to login when signed out). `"history"` (View → Play History, F043)
+ * collections page (or to login when signed out). `"profile"` (View → My profile, F028) navigates to `/me`, which
+ * the UI redirects to the user's profile (or to login when signed out). `"history"` (View → Play history, F043)
  * navigates to the private play history `/me/history` (login when signed out). `"creators"` (View → Creators, F035)
  * navigates to the public `/creators` page. `"home"` (View → Home, F032) navigates to the sectioned home page `/`
  * and `"browse"` (View → Browse games, F032) to the full game grid `/browse`. `"search"` (View → Search, F033)
  * navigates to `/search`, whose field is focused on a wide layout when the query is empty. `"help"` (Help → Help and FAQ, F034)
  * navigates to `/help` and `"about"` (Help → About Pixelforge Arcade, F034) to `/about`, whose "This app" section
  * shows the desktop version and server (src/DesktopAbout.tsx); there is no native About dialog any more.
- * `"screenshot"` (View → Take Screenshot) dispatches `PLAYER_SCREENSHOT_EVENT` for the mounted player or Studio
- * preview and does not navigate; with neither mounted it does nothing. `"controls"` (View → Controls) likewise
- * dispatches `PLAYER_CONTROLS_EVENT` to open the controls panel, without navigating.
+ * `"screenshot"` (View → Take screenshot) dispatches `PLAYER_SCREENSHOT_EVENT` for the mounted player or Studio
+ * preview and does not navigate. `"controls"` (View → Controls) likewise dispatches `PLAYER_CONTROLS_EVENT` to open
+ * the controls panel, without navigating. With neither mounted, both show the polite toast `NO_GAME_MESSAGE`
+ * ("Open a game first", review 17 D3) instead of doing nothing.
  */
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -59,6 +60,25 @@ export function openFolderInStudio(): void {
   }
 }
 
+/**
+ * Review 17, D3: the polite status shown when View → Take screenshot or View → Controls is chosen with no game
+ * player or Studio preview mounted. Sent as `MENU_STATUS_EVENT` (detail: the message) and shown as an info toast
+ * by `MenuStatusToasts` (src/MenuStatus.tsx) through the @webgame/ui toast region.
+ */
+export const NO_GAME_MESSAGE = "Open a game first";
+export const MENU_STATUS_EVENT = "webgame-desktop:menu-status";
+
+/** The @webgame/ui GamePlayer (`.pf-player`) or Studio preview (`.pf-studio-preview`), the only listeners of the player events. */
+export function hasMountedPlayer(): boolean {
+  return document.querySelector(".pf-player, .pf-studio-preview") !== null;
+}
+
+/** Dispatches a player event to the mounted player, or shows `NO_GAME_MESSAGE` when there is none. */
+function dispatchToPlayer(event: string): void {
+  if (hasMountedPlayer()) window.dispatchEvent(new CustomEvent(event));
+  else window.dispatchEvent(new CustomEvent<string>(MENU_STATUS_EVENT, { detail: NO_GAME_MESSAGE }));
+}
+
 /** Installs the menu-event listener and the F11 key handler. Returns a cleanup function. */
 export function installNativeIntegrations(): () => void {
   if (!isTauri()) return () => {};
@@ -66,8 +86,8 @@ export function installNativeIntegrations(): () => void {
   let disposed = false;
   let unlisten: (() => void) | null = null;
   listen<string>(MENU_EVENT, ({ payload }) => {
-    if (payload === "screenshot") window.dispatchEvent(new CustomEvent(PLAYER_SCREENSHOT_EVENT));
-    else if (payload === "controls") window.dispatchEvent(new CustomEvent(PLAYER_CONTROLS_EVENT));
+    if (payload === "screenshot") dispatchToPlayer(PLAYER_SCREENSHOT_EVENT);
+    else if (payload === "controls") dispatchToPlayer(PLAYER_CONTROLS_EVENT);
     else if (payload === "open-folder") openFolderInStudio();
     // Own keys only: a payload like "constructor" must not resolve through Object.prototype.
     else if (typeof payload === "string" && Object.prototype.hasOwnProperty.call(ROUTES, payload)) navigate(ROUTES[payload]);

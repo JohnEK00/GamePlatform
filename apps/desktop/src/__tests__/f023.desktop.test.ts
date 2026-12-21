@@ -88,6 +88,10 @@ describe("F023 desktop: F11 and View → Controls while the keyboard is open", (
     const controls: Event[] = [];
     const onControls = (e: Event) => controls.push(e);
     window.addEventListener("webgame:player-controls", onControls);
+    // The Studio preview is mounted (review 17 D3: without a player, Controls shows "Open a game first").
+    const preview = document.createElement("div");
+    preview.className = "pf-studio-preview";
+    document.body.appendChild(preview);
     try {
       cleanup = installNativeIntegrations();
       await flush();
@@ -108,6 +112,7 @@ describe("F023 desktop: F11 and View → Controls while the keyboard is open", (
       expect(m.invoke.mock.calls).toEqual([["toggle_fullscreen"], ["toggle_fullscreen"]]);
       expect(controls).toHaveLength(1);
     } finally {
+      preview.remove();
       window.removeEventListener("webgame:player-controls", onControls);
     }
   });

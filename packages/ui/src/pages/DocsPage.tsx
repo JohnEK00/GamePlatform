@@ -1,5 +1,5 @@
-import type { MouseEvent } from "react";
 import { Link } from "react-router-dom";
+import { jumpToHeading } from "../components/OnThisPage";
 import { useAuth } from "../context/auth";
 import { useDocumentTitle } from "../util";
 
@@ -170,20 +170,6 @@ function DocsHeading({ n }: { n: number }) {
   );
 }
 
-/**
- * In-page navigation that works under BrowserRouter and HashRouter alike: scroll to and focus the heading instead of
- * changing `location.hash` (which a HashRouter would treat as a route).
- */
-function jumpTo(e: MouseEvent<HTMLAnchorElement>, id: string) {
-  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-  const el = document.getElementById(id);
-  if (!el) return;
-  e.preventDefault();
-  const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
-  el.focus({ preventScroll: true });
-}
-
 function Code({ children, label }: { children: string; label: string }) {
   return (
     <figure className="pf-code">
@@ -214,7 +200,7 @@ export function DocsPage() {
         <ol>
           {DOCS_SECTIONS.map((sec, i) => (
             <li key={sec.id}>
-              <a href={`#${docsSectionId(i + 1)}`} onClick={(e) => jumpTo(e, docsSectionId(i + 1))}>
+              <a href={`#${docsSectionId(i + 1)}`} onClick={(e) => jumpToHeading(e, docsSectionId(i + 1))}>
                 {sec.title}
               </a>
             </li>

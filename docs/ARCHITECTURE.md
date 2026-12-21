@@ -3099,7 +3099,7 @@ There is one migration, `0035_f049.sql`, after which the next free number become
   - On a game delete, the `game_tags` cascade fires `game_tags_fts_ad` either before or after `games_fts_ad`. Its `rowid` subquery or its target row is then gone, so it updates nothing. Every order ends consistent.
 - **`src/fts.rs`** (new):
   - `FTS_MIN_CHARS = 3`.
-  - `eligible(term)`: at least 3 code points and no U+0000.
+  - `eligible(term)`: at least 3 and at most 100 (`FTS_MAX_CHARS`) code points, and no U+0000.
   - `phrase(s)`: `"` + `s` with `"` doubled + `"`.
   - `games_match(q)`:
     ```text
@@ -3120,9 +3120,7 @@ There is one migration, `0035_f049.sql`, after which the next free number become
   -- GAMES_FTS_FROM
   games_fts f CROSS JOIN games g NOT INDEXED ON g.rowid = f.rowid
 
-  -- GAME_SELECT_FTS = GAME_SELECT with its FROM clause replaced:
-  … FROM games_fts f CROSS JOIN games g NOT INDEXED ON g.rowid = f.rowid
-         CROSS JOIN users u ON u.id = g.owner_id
+  -- the page: fts_page_sql (deferred join, below); GAME_SELECT_FTS was removed in the review-17 fixes
 
   -- page (as shipped, see "F049 implementation notes"): a deferred join - inner SELECT g.rowid ... COUNT(*) OVER () FROM {GAMES_FTS_FROM} WHERE games_fts MATCH ? AND {today's terms} ORDER BY {order} LIMIT ? OFFSET ?, outer loads GAME_SELECT rows by rowid in that order
   -- total: COUNT(*) OVER () from the page; SELECT COUNT(*) FROM {GAMES_FTS_FROM} WHERE ... only when a page past the end is empty
@@ -3180,15 +3178,17 @@ There is one migration, `0035_f049.sql`, after which the next free number become
   ORDER BY m.matches DESC, c.updated_at DESC, c.id DESC
   LIMIT ?2;
 
-  -- TAG_SNAPSHOT_ROWS_SQL (?1 = JSON array of the slice): re-checked at request time
+  -- TAG_SNAPSHOT_ROWS_SQL (?1 = JSON array of the slice, ?2 = the tag): re-checked at request time
   {COLLECTION_SELECT with "FROM collections c JOIN users u" replaced by
    "FROM json_each(?1) j CROSS JOIN collections c INDEXED BY sqlite_autoindex_collections_1 ON c.id = j.value
     CROSS JOIN users u"}
-  WHERE +c.visibility = 'public' AND c.published_games > 0;
+  WHERE +c.visibility = 'public' AND c.published_games > 0
+    AND EXISTS (SELECT 1 FROM collection_games cg CROSS JOIN game_tags t ON t.game_id = cg.game_id AND t.tag = ?2
+                CROSS JOIN games g ON g.id = cg.game_id WHERE cg.collection_id = c.id AND +g.published = 1);
   ```
   - A hot tag with no rows is stored as `{ ids: [], total: 0 }`.
-  - **Build:** at startup, after `tags`. Then by `creators_snapshot::spawn_refresh` on every 5th tick, counting ticks, so the default is every 300 s. With a TTL of 0, every read rebuilds inline.
-  - **Read:** when the TTL is above 0 it uses `current()` and never builds inline; when the TTL is 0 it uses `read()`. With no snapshot, or on an error, the request takes the live path.
+  - **Build:** at startup, after `tags`. Then by `creators_snapshot::spawn_refresh` on every 5th tick, counting ticks, so the default is every 300 s. With a TTL of 0 it is never built.
+  - **Read:** when the TTL is above 0 it uses `current()` and never builds inline; when the TTL is 0 it is skipped (live path). With no snapshot, or on an error, the request takes the live path.
   - **`window(tag, offset, perPage)`:** for a hot tag, `end = min(offset + perPage, total)`. It covers the request when `offset ≥ total` or `end ≤ ids.len()`, and returns `ids[min(offset, len)..min(end, len)]` with `total`.
   - **Covered:** load the rows with `TAG_SNAPSHOT_ROWS_SQL`, put them in slice order, then `summaries_for`. There is no search permit. `Limit::Search` was already charged.
   - **Not covered:** today's live F036 path under `search::gated`.
@@ -3250,6 +3250,10 @@ There is one migration, `0035_f049.sql`, after which the next free number become
 - **File databases open with `PRAGMA mmap_size = 268435456`** (`db::MMAP_SIZE`). After a large sorting statement, the pool connection handed out next stayed about 3x slower through the page cache; memory-mapped reads remove that. In-memory test databases are unaffected.
 - **`GET /api/games?q=` on FTS (3+ code points) uses a deferred join:** the inner statement selects narrow candidate rows in the requested order with `COUNT(*) OVER ()` and `LIMIT/OFFSET`; the outer statement loads full rows by rowid. The total comes from the window count; a separate count runs only when a page past the end is empty. Short queries keep the earlier page form.
 - **Measured costs** replace the F033/F036/F046 figures above: see the [F049 spec](features/F049-search-fts-and-query-costs.md) implementation notes (no-match `/api/search` 300 → 39 ms; top-tag collections 806 → 0.4 ms from the snapshot; feed 115 → 43 ms; comments 28 → 1.5 ms).
+
+### Review 17 fix notes
+- **Desktop composes `WebGameApp` from its parts:** `apps/desktop/src/App.tsx` renders `WebGameProviders`, `HashRouter` and `WebGameRoutes` (the same parts and key `WebGameApp` uses) so that `MenuStatusToasts` can sit inside the toast provider and answer the native menu's Screenshot and Controls with "Open a game first" when no player is mounted. Any change to `WebGameApp`'s composition must be mirrored there.
+- **Offline banner:** `.pfd-banner` is in normal flow (`position: relative`) above the app, so it never covers the sticky `.pf-header`.
 
 ## F040 additions
 Post mutes and hearts on post replies (F040), with blocking from content, blocked curators' collections and follow-list Follow buttons (F042b). Spec: `docs/features/F040-post-mutes-reply-hearts-and-blocks-2.md`, whose § 0 settles every ambiguity. Contract: API § F040 additions.

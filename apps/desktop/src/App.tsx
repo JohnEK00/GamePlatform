@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { WebGameApp, type WebGameConfig } from "@webgame/ui";
+import { HashRouter } from "react-router-dom";
+import { WebGameProviders, WebGameRoutes, type WebGameConfig } from "@webgame/ui";
 import { DesktopAbout } from "./DesktopAbout";
+import { MenuStatusToasts } from "./MenuStatus";
 import { OfflineBanner } from "./OfflineBanner";
 import { installNativeIntegrations } from "./nativeMenu";
 import { OsNotificationSetting } from "./OsNotificationSetting";
@@ -49,7 +51,14 @@ export function App() {
       <OfflineBanner key={`banner:${server}`} />
       {/* key: switching servers re-mounts the whole app (fresh API client, auth state, caches).
           Sibling keys must differ (review 10). */}
-      <WebGameApp key={`app:${server}`} config={config} />
+      {/* What <WebGameApp> renders (providers + hash router + routes), plus MenuStatusToasts, which needs the
+          @webgame/ui ToastProvider for the native menu's "Open a game first" (review 17, D3). */}
+      <WebGameProviders key={`app:${server}`} config={config}>
+        <MenuStatusToasts />
+        <HashRouter>
+          <WebGameRoutes />
+        </HashRouter>
+      </WebGameProviders>
     </ServerContext.Provider>
   );
 }

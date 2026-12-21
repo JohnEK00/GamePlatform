@@ -3,10 +3,10 @@
 .pfd-banner * {
   box-sizing: border-box;
 }
+/* Review 17, D1: in normal flow above the app, never sticky. A sticky banner at top 0 covered the sticky
+   .pf-header (nav, menu, search) once the page scrolled; now it scrolls away and the header sticks alone. */
 .pfd-banner {
-  position: sticky;
-  top: 0;
-  z-index: 1000;
+  position: relative;
   padding: 10px 16px;
   font-family: var(--pf-font, system-ui, sans-serif);
   font-size: 0.9rem;

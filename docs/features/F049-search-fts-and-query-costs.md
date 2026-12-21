@@ -297,7 +297,7 @@ The plan test (§ 6) checks each one on connections opened before and after `ana
 3. **`src/lib.rs` `AppState::new`:** call `fts::check_and_repair(&db)` after `db::connect` and before the startup snapshot builds.
 4. **`routes/games.rs`:**
    - `list_filter` returns `ListFilter { fts: bool, where_sql: String, binds: Vec<String> }`. When `q` is eligible, the first condition is `games_fts MATCH ?` (bind `games_match(q)`), followed by today's conditions in today's order. Otherwise it is exactly today's output.
-   - `ListFilter::from_sql()` → `"games g"` or `GAMES_FTS_FROM`. `ListFilter::select_sql()` → `GAME_SELECT` or `GAME_SELECT_FTS` (ARCHITECTURE § F049).
+   - `ListFilter::from_sql()` → `"games g"` or `GAMES_FTS_FROM`. (As shipped: `page_sql()` / `page_binds()` build the deferred-join page; `select_sql()` and `GAME_SELECT_FTS` were removed in the review-17 fixes.)
    - `list_page` uses them for the page and the count. Update every other caller of `list_filter` (`search::games_capped_sql` and any others the compiler finds).
 5. **`routes/search.rs`:**
    - `games_capped_sql` uses `from_sql()`.

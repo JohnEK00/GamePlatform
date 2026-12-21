@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import type { ProfileLink, UpdateMeRequest } from "../api/types";
-import { BannerSettings } from "../components/BannerSettings";
+import { BANNER_SETTINGS_TITLE_ID, BannerSettings } from "../components/BannerSettings";
 import {
   linkLabelErrors,
   linkRowErrors,
@@ -16,11 +16,29 @@ import { useToast } from "../context/toast";
 import { Alert, Avatar, ProgressBar, Spinner } from "../components/common";
 import { FileDrop } from "../components/FileDrop";
 import { PageHeader } from "../components/PageHeader";
-import { NotificationSettingsSection } from "../components/NotificationSettings";
-import { BlockedUsers } from "../components/BlockedUsers";
+import { NOTIFICATION_SETTINGS_TITLE_ID, NotificationSettingsSection } from "../components/NotificationSettings";
+import { BLOCKED_USERS_TITLE_ID, BlockedUsers } from "../components/BlockedUsers";
+import { OnThisPage, type OnThisPageItem } from "../components/OnThisPage";
 import { validateBio, validateDisplayName } from "../profile";
 import { errorMessage, useDocumentTitle } from "../util";
 import { IMAGE_ACCEPT } from "./UploadPage";
+
+const SETTINGS_PROFILE_ID = "settings-profile";
+const SETTINGS_AVATAR_ID = "settings-avatar";
+const SETTINGS_SESSION_ID = "settings-session";
+
+/**
+ * Review 17 D8 (audit L6): the "On this page" list, in panel order. Panels an older server doesn't support render
+ * nothing, and `OnThisPage` leaves their links out.
+ */
+export const SETTINGS_SECTIONS: readonly OnThisPageItem[] = [
+  { id: SETTINGS_PROFILE_ID, label: "Profile" },
+  { id: SETTINGS_AVATAR_ID, label: "Avatar" },
+  { id: BANNER_SETTINGS_TITLE_ID, label: "Banner" },
+  { id: NOTIFICATION_SETTINGS_TITLE_ID, label: "Notifications" },
+  { id: BLOCKED_USERS_TITLE_ID, label: "Blocked users" },
+  { id: SETTINGS_SESSION_ID, label: "Session" },
+];
 
 function linkRowsOf(links: ProfileLink[] | undefined): ProfileLinkRow[] {
   return Array.isArray(links) ? links.map((l) => ({ label: l?.label ?? "", url: l?.url ?? "" })) : [];
@@ -133,7 +151,7 @@ export function SettingsPage() {
   };
 
   return (
-    <div className="pf-container pf-page pf-narrow">
+    <div className="pf-container pf-page pf-narrow pf-settings">
       <PageHeader
         title="Settings"
         description={
@@ -143,8 +161,12 @@ export function SettingsPage() {
         }
       />
 
+      <OnThisPage items={SETTINGS_SECTIONS} />
+
       <form className="pf-form pf-panel" onSubmit={save}>
-        <h2 className="pf-panel__title">Profile</h2>
+        <h2 className="pf-panel__title" id={SETTINGS_PROFILE_ID} tabIndex={-1}>
+          Profile
+        </h2>
         <div className="pf-field">
           <label className="pf-label" htmlFor="pf-displayname">
             Display name
@@ -198,7 +220,9 @@ export function SettingsPage() {
       </form>
 
       <section className="pf-form pf-panel">
-        <h2 className="pf-panel__title">Avatar</h2>
+        <h2 className="pf-panel__title" id={SETTINGS_AVATAR_ID} tabIndex={-1}>
+          Avatar
+        </h2>
         <div className="pf-avatar-row">
           <Avatar user={user} size={72} />
           <div className="pf-stack" style={{ flex: 1 }}>
@@ -223,7 +247,9 @@ export function SettingsPage() {
       {platform.extraSettings && <section className="pf-panel pf-extra-settings">{platform.extraSettings}</section>}
 
       <section className="pf-panel">
-        <h2 className="pf-panel__title">Session</h2>
+        <h2 className="pf-panel__title" id={SETTINGS_SESSION_ID} tabIndex={-1}>
+          Session
+        </h2>
         <button type="button" className="pf-btn pf-btn--ghost" onClick={logout}>
           Log out
         </button>

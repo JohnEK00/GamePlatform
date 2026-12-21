@@ -16,7 +16,7 @@ vi.mock("@webgame/ui", () => ({
   STUDIO_OPEN_FOLDER_EVENT: "webgame:studio-open-folder",
 }));
 
-import { MENU_EVENT, installNativeIntegrations } from "../nativeMenu";
+import { MENU_EVENT, MENU_STATUS_EVENT, NO_GAME_MESSAGE, hasMountedPlayer, installNativeIntegrations } from "../nativeMenu";
 
 type PendingWindow = { __webgameStudioOpenPending?: boolean };
 const pendingFlag = () => (window as unknown as PendingWindow).__webgameStudioOpenPending;
@@ -153,7 +153,7 @@ describe("native menu events", () => {
     expect(pendingFlag()).toBeUndefined();
   });
 
-  it("profile (View → My Profile, F028) navigates to #/me from any route", async () => {
+  it("profile (View → My profile, F028) navigates to #/me from any route", async () => {
     const seen = capture("webgame:player-screenshot", "webgame:player-controls", "webgame:studio-open-folder");
     cleanup = installNativeIntegrations();
     await flush();
@@ -164,7 +164,7 @@ describe("native menu events", () => {
     expect(pendingFlag()).toBeUndefined();
   });
 
-  it("history (View → Play History, F043) navigates to #/me/history from any route", async () => {
+  it("history (View → Play history, F043) navigates to #/me/history from any route", async () => {
     const seen = capture("webgame:player-screenshot", "webgame:player-controls", "webgame:studio-open-folder");
     cleanup = installNativeIntegrations();
     await flush();
@@ -178,15 +178,47 @@ describe("native menu events", () => {
     expect(pendingFlag()).toBeUndefined();
   });
 
-  it("dispatches screenshot and controls events without navigating", async () => {
-    const seen = capture("webgame:player-screenshot", "webgame:player-controls");
+  it("dispatches screenshot and controls events to a mounted player without navigating", async () => {
+    const seen = capture("webgame:player-screenshot", "webgame:player-controls", MENU_STATUS_EVENT);
     cleanup = installNativeIntegrations();
     await flush();
     window.location.hash = "#/play/abc";
-    m.handler!({ payload: "screenshot" });
-    m.handler!({ payload: "controls" });
-    expect(seen).toEqual(["webgame:player-screenshot", "webgame:player-controls"]);
+    for (const cls of ["pf-player", "pf-studio-preview"]) {
+      const player = document.createElement("div");
+      player.className = cls;
+      document.body.appendChild(player);
+      expect(hasMountedPlayer()).toBe(true);
+      m.handler!({ payload: "screenshot" });
+      m.handler!({ payload: "controls" });
+      player.remove();
+    }
+    expect(seen).toEqual([
+      "webgame:player-screenshot",
+      "webgame:player-controls",
+      "webgame:player-screenshot",
+      "webgame:player-controls",
+    ]);
     expect(window.location.hash).toBe("#/play/abc");
+  });
+
+  it("review 17 D3: with no player, screenshot and controls send 'Open a game first' instead", async () => {
+    const seen = capture("webgame:player-screenshot", "webgame:player-controls");
+    const messages: unknown[] = [];
+    const onStatus = (e: Event) => messages.push((e as CustomEvent).detail);
+    window.addEventListener(MENU_STATUS_EVENT, onStatus);
+    try {
+      cleanup = installNativeIntegrations();
+      await flush();
+      expect(hasMountedPlayer()).toBe(false);
+      m.handler!({ payload: "screenshot" });
+      m.handler!({ payload: "controls" });
+      expect(seen).toEqual([]);
+      expect(messages).toEqual([NO_GAME_MESSAGE, NO_GAME_MESSAGE]);
+      expect(NO_GAME_MESSAGE).toBe("Open a game first");
+      expect(window.location.hash).toBe("#/");
+    } finally {
+      window.removeEventListener(MENU_STATUS_EVENT, onStatus);
+    }
   });
 
   it("open-folder: dispatches on the Studio, else sets the pending flag and navigates", async () => {

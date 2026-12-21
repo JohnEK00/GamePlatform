@@ -3,15 +3,15 @@
 //! (`"upload"`, `"open-folder"`, `"settings"`, `"home"`, `"browse"`, `"search"`, `"profile"`, `"history"`, `"feed"`, `"notifications"`, `"collections"`, `"creators"`,
 //! `"help"`, `"docs"`, `"about"`, `"screenshot"`, `"controls"`), handled in src/nativeMenu.ts.
 //! `"help"` (Help → Help and FAQ) and `"about"` (Help → About Pixelforge Arcade) open the web pages `/help` and
-//! `/about` (F034; no accelerators). `/about` shows the app version and server, replacing the native About dialog. `"profile"` is View → My Profile (no accelerator,
-//! F028), which opens the user's own profile via `/me`. `"history"` is View → Play History (directly after My
-//! Profile, no accelerator, F043), which opens the private play history `/me/history`. `"notifications"` is View → Notifications (`CmdOrCtrl+Shift+N`, F007);
+//! `/about` (F034; no accelerators). `/about` shows the app version and server, replacing the native About dialog. `"profile"` is View → My profile (no accelerator,
+//! F028), which opens the user's own profile via `/me`. `"history"` is View → Play history (directly after My
+//! profile, no accelerator, F043), which opens the private play history `/me/history`. `"notifications"` is View → Notifications (`CmdOrCtrl+Shift+N`, F007);
 //! `"collections"` is View → Collections (`CmdOrCtrl+Shift+L`, F008), which opens the user's collections.
 //! `"creators"` is View → Creators (no accelerator, F035), which opens the public `/creators` page.
 //! `"home"` (View → Home) and `"browse"` (View → Browse games) open the sectioned home page `/` and the full game
 //! grid `/browse` (F032); both sit at the top of View and have no accelerator. `"search"` (View → Search, F033,
 //! directly after Browse games, no accelerator) opens `/search`.
-//! `"screenshot"` (View → Take Screenshot, `CmdOrCtrl+Shift+S`) is a native accelerator, so it fires even while
+//! `"screenshot"` (View → Take screenshot, `CmdOrCtrl+Shift+S`) is a native accelerator, so it fires even while
 //! the sandboxed game iframe has focus; the webview turns it into `PLAYER_SCREENSHOT_EVENT`. Likewise
 //! `"controls"` (View → Controls, `CmdOrCtrl+Shift+K`) becomes `PLAYER_CONTROLS_EVENT` (opens the controls panel).
 
@@ -66,21 +66,23 @@ const VIEW_GROUPS: &[&[(&str, &str)]] = &[
         ("home", "&Home"),
         ("browse", "&Browse games"),
         ("search", "Se&arch"),
-        ("profile", "My &Profile"),
-        ("history", "Play H&istory"),
+        ("profile", "My &profile"),
+        ("history", "Play h&istory"),
     ],
     &[
         ("feed", "F&eed"),
         ("notifications", "&Notifications"),
         ("collections", "Co&llections"),
         ("creators", "Crea&tors"),
-        ("screenshot", "Take &Screenshot"),
+        ("screenshot", "Take &screenshot"),
         ("controls", "&Controls"),
     ],
-    &[("reload", "&Reload"), ("fullscreen", "Toggle &Fullscreen")],
+    &[("reload", "&Reload"), ("fullscreen", "Toggle &fullscreen")],
 ];
-/// View → Toggle Developer Tools (debug builds only).
-const DEVTOOLS_LABEL: &str = "Toggle &Developer Tools";
+/// View → Toggle developer tools (debug builds only).
+const DEVTOOLS_LABEL: &str = "Toggle &developer tools";
+/// File → Upload a game (DESIGN.md sentence case).
+const UPLOAD_LABEL: &str = "&Upload a game";
 
 fn accelerator(id: &str) -> Option<&'static str> {
     ACCELERATORS
@@ -136,7 +138,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     #[cfg(target_os = "macos")]
     let quit = quit.accelerator("CmdOrCtrl+Q");
     let file = SubmenuBuilder::new(app, "&File")
-        .item(&item(app, "upload", "&Upload game")?)
+        .item(&item(app, "upload", UPLOAD_LABEL)?)
         .item(&item(app, "open-folder", "&Open local game folder…")?)
         .separator()
         .item(&item(app, "settings", "&Settings")?)
@@ -248,7 +250,7 @@ mod tests {
         assert_eq!(accelerator("upload"), None);
     }
 
-    /// F028: View → My Profile is forwarded and has no accelerator (so it cannot collide with text entry).
+    /// F028: View → My profile is forwarded and has no accelerator (so it cannot collide with text entry).
     #[test]
     fn profile_is_forwarded_without_an_accelerator() {
         assert!(FORWARDED.contains(&"profile"));
@@ -286,7 +288,7 @@ mod tests {
         assert_eq!(label, "Se&arch");
     }
 
-    /// F043: View → Play History is forwarded, sits directly after My Profile, has no accelerator and owns the
+    /// F043: View → Play history is forwarded, sits directly after My profile, has no accelerator and owns the
     /// `i` mnemonic.
     #[test]
     fn history_is_forwarded_without_an_accelerator() {
@@ -299,7 +301,7 @@ mod tests {
             .position(|(id, _)| *id == "history")
             .expect("history is in the first View group");
         assert_eq!(group[at - 1].0, "profile");
-        assert_eq!(group[at].1, "Play H&istory");
+        assert_eq!(group[at].1, "Play h&istory");
     }
 
     /// The Alt mnemonic (the letter after `&`) of every View item, devtools included, is present and unique.
@@ -326,7 +328,33 @@ mod tests {
             seen.push(c);
         }
         assert!(seen.contains(&'a'), "Se&arch owns 'a'");
-        assert!(seen.contains(&'i'), "Play H&istory owns 'i'");
+        assert!(seen.contains(&'i'), "Play h&istory owns 'i'");
+    }
+
+    /// DESIGN.md: native menu labels are sentence case (review 17, D7). After the first word, only "FAQ" and the
+    /// product name keep capitals; every label keeps its mnemonic.
+    #[test]
+    fn menu_labels_are_sentence_case() {
+        let labels: Vec<&str> = VIEW_GROUPS
+            .iter()
+            .flat_map(|g| g.iter().map(|(_, label)| *label))
+            .chain([DEVTOOLS_LABEL, UPLOAD_LABEL])
+            .collect();
+        for label in &labels {
+            assert!(label.contains('&'), "{label} has no mnemonic");
+            let plain = label.replace('&', "");
+            for word in plain.split_whitespace().skip(1) {
+                assert!(
+                    !word.starts_with(|c: char| c.is_ascii_uppercase()),
+                    "{label}: '{word}' is capitalized (sentence case)"
+                );
+            }
+        }
+        assert_eq!(UPLOAD_LABEL, "&Upload a game");
+        assert!(labels.contains(&"My &profile"));
+        assert!(labels.contains(&"Take &screenshot"));
+        assert!(labels.contains(&"Toggle &fullscreen"));
+        assert_eq!(DEVTOOLS_LABEL, "Toggle &developer tools");
     }
 
     /// Every View item id is either forwarded or handled in Rust.

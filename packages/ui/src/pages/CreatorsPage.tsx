@@ -6,6 +6,7 @@ import { useAuth } from "../context/auth";
 import { CreatorCard, CreatorCardSkeleton } from "../components/CreatorCard";
 import { EmptyState, ErrorState, Pagination } from "../components/common";
 import { useFollows } from "../components/Follow";
+import { PageHeader } from "../components/PageHeader";
 import { CREATOR_SORTS, CREATOR_SORT_LABELS, CREATORS_PER_PAGE, creatorsPath, isValidCreator, parseCreatorSort } from "../creators";
 import { parsePage, useAsync, useDocumentTitle } from "../util";
 
@@ -52,11 +53,7 @@ export function CreatorsPage() {
 
   return (
     <div className="pf-container pf-page pf-creators">
-      <header className="pf-pagehead">
-        <h1 ref={headingRef} tabIndex={-1}>
-          Creators
-        </h1>
-        <p className="pf-muted">People who make games on Pixelforge Arcade.</p>
+      <PageHeader title="Creators" description="People who make games on Pixelforge Arcade." headingRef={headingRef}>
         <nav className="pf-tabs" aria-label="Sort creators">
           {CREATOR_SORTS.map((s) => (
             <Link key={s} to={creatorsPath(s)} className={`pf-tab${s === sort ? " is-active" : ""}`} aria-current={s === sort ? "page" : undefined}>
@@ -64,7 +61,7 @@ export function CreatorsPage() {
             </Link>
           ))}
         </nav>
-      </header>
+      </PageHeader>
       {list.error ? (
         <ErrorState error={list.error} onRetry={list.reload} />
       ) : !ready ? (

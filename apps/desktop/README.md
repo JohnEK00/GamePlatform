@@ -1,6 +1,7 @@
 # @webgame/desktop — Pixelforge Arcade (Tauri v2)
 
-Desktop shell that mounts `<WebGameApp>` from `@webgame/ui` (hash router) inside a Tauri v2 webview and adds:
+Desktop shell that mounts `<WebGameApp>` from `@webgame/ui` (hash router; composed from its public parts
+`WebGameProviders` + `HashRouter` + `WebGameRoutes` so desktop-only `MenuStatusToasts` can use the UI's toasts) inside a Tauri v2 webview and adds:
 
 - **Native file picker** (`platform.pickFile`): the Rust command `pick_file(filters)` opens the native dialog
   (tauri-plugin-dialog Rust API, filters derived from the field's `accept` string), reads the chosen file (regular file,
@@ -39,11 +40,13 @@ Desktop shell that mounts `<WebGameApp>` from `@webgame/ui` (hash router) inside
   without the `os-notifications` Cargo feature, where the setting is not rendered. Clicking a toast uses the platform
   default (focus/open the app); there is no deep link.
 - **Native menu** (`src-tauri/src/menu.rs`):
-  - File → Upload game (`#/upload`), Open local game folder… (Ctrl+O; on `#/studio` it dispatches the
+  - File → Upload a game (`#/upload`), Open local game folder… (Ctrl+O; on `#/studio` it dispatches the
     `STUDIO_OPEN_FOLDER_EVENT` window event from @webgame/ui, otherwise it sets `window.__webgameStudioOpenPending`
     and navigates to `#/studio`, so loading goes through the Studio's normal Open folder flow), Settings (`#/settings`), Quit
-  - View → Home (`#/`, F032), Browse games (`#/browse`, F032), Search (`#/search`, F033), My Profile (`#/me`), Play History (`#/me/history`, F043), Feed (Ctrl+Shift+F, `#/feed`), Notifications (Ctrl+Shift+N, `#/notifications`), Collections (Ctrl+Shift+L, `#/collections`), Creators (`#/creators`, F035), Take Screenshot
-    (Ctrl+Shift+S), Controls (Ctrl+Shift+K), Reload (Ctrl+R), Toggle Fullscreen (F11), Toggle Developer Tools (debug builds only)
+  - View → Home (`#/`, F032), Browse games (`#/browse`, F032), Search (`#/search`, F033), My profile (`#/me`), Play history (`#/me/history`, F043), Feed (Ctrl+Shift+F, `#/feed`), Notifications (Ctrl+Shift+N, `#/notifications`), Collections (Ctrl+Shift+L, `#/collections`), Creators (`#/creators`, F035), Take screenshot
+    (Ctrl+Shift+S), Controls (Ctrl+Shift+K), Reload (Ctrl+R), Toggle fullscreen (F11), Toggle developer tools (debug builds only).
+    Labels are sentence case (docs/DESIGN.md). With no game player or Studio preview open, Take screenshot and Controls
+    show the polite toast "Open a game first" instead of doing nothing.
   - Help → Help and FAQ (`#/help`), Make a game (`#/docs`), About (`#/about`: version and server)
 
   F034: there is no native About dialog. `/about`'s "This app" section is `platform.aboutExtra` =

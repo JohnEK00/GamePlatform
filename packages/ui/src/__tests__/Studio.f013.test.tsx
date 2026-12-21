@@ -118,7 +118,7 @@ const stored = () => deserializeSession(localStorage.getItem(STUDIO_STORAGE_KEY)
 const linkTo = (version: number, apiBase = API): StudioLink => ({ gameId: "g1", title: "Space Dodge", version, apiBase });
 
 async function openPublish() {
-  const btn = await screen.findByRole("button", { name: /⬆ Publish/ });
+  const btn = await screen.findByRole("button", { name: "Publish" });
   await act(async () => fireEvent.click(btn));
   return screen.getByRole("dialog", { name: "Publish" });
 }
@@ -358,7 +358,7 @@ describe("Studio Open menu, link and reload (F013)", () => {
 
   it("Open → My game… lists games and opens the chosen one", async () => {
     const { download } = setup({ games: [summary(), summary({ id: "g2", title: "Pixel Peaks", published: false })] });
-    await screen.findByRole("button", { name: /⬆ Publish/ });
+    await screen.findByRole("button", { name: "Publish" });
     await openMenuItem("My game…");
     const dialog = screen.getByRole("dialog", { name: "Open one of your games" });
     expect(await within(dialog).findByText("Draft")).toBeTruthy();
@@ -405,7 +405,7 @@ describe("Studio Open menu, link and reload (F013)", () => {
       const reloadLocalProject = vi.fn(async () => ({ manifest, files: { "main.js": "// v2 from disk", "lib/a.js": "// a2" }, localFolder: folder }));
       const { replace } = setup({ platform: { openLocalProject, reloadLocalProject } });
       replace.mockResolvedValue(game({ version: 5 }));
-      await screen.findByRole("button", { name: /⬆ Publish/ });
+      await screen.findByRole("button", { name: "Publish" });
       await openMenuItem("Local folder…");
       await waitFor(() => expect(editor().value).toBe("// v1"));
       const reloadBtn = screen.getByRole("button", { name: /Reload folder/ });

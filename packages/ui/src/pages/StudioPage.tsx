@@ -60,6 +60,11 @@ declare global {
 
 const MANIFEST = "game.json";
 const ZIP_ACCEPT = ".zip,application/zip";
+// Toolbar glyphs (decorative, aria-hidden), built from code points to keep these lines ASCII-only.
+const GLYPH_RUN = String.fromCodePoint(0x25b6);
+const GLYPH_PUBLISH = String.fromCodePoint(0x2b06);
+const GLYPH_EXPORT = String.fromCodePoint(0x2b07);
+const GLYPH_RELOAD = String.fromCodePoint(0x21bb);
 const ASSET_ACCEPT = ALLOWED_EXTENSIONS.filter((e) => e !== "json" && e !== "js").map((e) => `.${e}`).join(",");
 
 function templateProject(id: string): StudioProject {
@@ -860,6 +865,24 @@ export function StudioPage() {
           </span>
         </div>
         <div className="pf-studio__actions">
+          {/* Review 17 D5 (audit M9): Run first and the only filled button (--run), then Publish as a default button.
+              The glyphs are aria-hidden so the accessible names are just "Run" and "Publish". */}
+          <button type="button" className="pf-btn pf-btn--sm pf-btn--run" onClick={run} title="Run (Ctrl/Cmd+S)">
+            <span aria-hidden="true">{GLYPH_RUN}</span> Run
+          </button>
+          {user ? (
+            <button
+              type="button"
+              className="pf-btn pf-btn--sm"
+              onClick={() => (problems.length ? toast.error("Fix the project problems first", problems[0]) : setPublishing(true))}
+            >
+              <span aria-hidden="true">{GLYPH_PUBLISH}</span> Publish
+            </button>
+          ) : (
+            <Link to="/login?next=%2Fstudio" className="pf-btn pf-btn--sm" title="Your project is kept in this browser">
+              Log in to publish
+            </Link>
+          )}
           <label className="pf-sr-only" htmlFor="pf-st-template">
             New from template
           </label>
@@ -882,7 +905,7 @@ export function StudioPage() {
           <OpenMenu items={openItems} />
           {localFolder && platform.reloadLocalProject && (
             <button type="button" className="pf-btn pf-btn--sm" title={`Reload ${localFolder.name} from disk`} onClick={reloadFolder}>
-              ↻ Reload folder
+              <span aria-hidden="true">{GLYPH_RELOAD}</span> Reload folder
             </button>
           )}
           <input
@@ -895,23 +918,7 @@ export function StudioPage() {
           />
           <input ref={zipInputRef} type="file" hidden accept={ZIP_ACCEPT} data-testid="studio-zip-input" onChange={(e) => void onZipPicked(e.target.files?.[0])} />
           <button type="button" className="pf-btn pf-btn--sm" onClick={exportZip}>
-            ⬇ Export .zip
-          </button>
-          {user ? (
-            <button
-              type="button"
-              className="pf-btn pf-btn--sm pf-btn--primary"
-              onClick={() => (problems.length ? toast.error("Fix the project problems first", problems[0]) : setPublishing(true))}
-            >
-              ⬆ Publish
-            </button>
-          ) : (
-            <Link to="/login?next=%2Fstudio" className="pf-btn pf-btn--sm pf-btn--primary" title="Your project is kept in this browser">
-              Log in to publish
-            </Link>
-          )}
-          <button type="button" className="pf-btn pf-btn--sm pf-btn--run" onClick={run} title="Run (Ctrl/Cmd+S)">
-            ▶ Run
+            <span aria-hidden="true">{GLYPH_EXPORT}</span> Export .zip
           </button>
         </div>
       </header>

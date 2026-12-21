@@ -9,6 +9,8 @@ import { IMAGE_ACCEPT } from "../pages/UploadPage";
 
 /** F028: client-side banner size limit (the server rejects bigger files with 413). */
 export const BANNER_MAX_BYTES = 2 * 1024 * 1024;
+/** The panel heading's id (Settings "On this page" target). */
+export const BANNER_SETTINGS_TITLE_ID = "settings-banner";
 
 /**
  * F028 Settings "Banner" panel: preview (3:1), file picker, upload with progress, and Remove. Hidden when the server
@@ -66,7 +68,9 @@ export function BannerSettings() {
 
   return (
     <section className="pf-form pf-panel pf-banner-settings">
-      <h2 className="pf-panel__title">Banner</h2>
+      <h2 className="pf-panel__title" id={BANNER_SETTINGS_TITLE_ID} tabIndex={-1}>
+        Banner
+      </h2>
       <div className="pf-banner-preview">
         {user.bannerUrl ? (
           <img src={api.url(user.bannerUrl)} alt="Your current banner" />

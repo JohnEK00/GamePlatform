@@ -5556,12 +5556,6 @@ a.pf-tab {
   font-size: 0.76rem;
 }
 
-.pf-notifs__actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
 .pf-notifs__panel:focus {
   outline: none;
 }
@@ -7427,6 +7421,45 @@ a.pf-post-attachment:focus-visible {
   .pf-help__toc ul {
     columns: 1;
   }
+}
+
+/* ---------- Review 17 D8: shared "On this page" list (Settings) ---------- */
+.pf-toc ul {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 20px;
+}
+.pf-toc a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  color: var(--pf-text-2);
+  text-decoration: none;
+}
+.pf-toc a:hover,
+.pf-toc a:focus-visible {
+  color: var(--pf-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+@media (max-width: 640px) {
+  .pf-toc ul {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 16px;
+  }
+  .pf-toc a {
+    min-height: var(--pf-hit);
+  }
+}
+.pf-settings .pf-panel__title {
+  scroll-margin-top: calc(var(--pf-header-h) + 16px);
+}
+.pf-settings .pf-panel__title:focus:not(:focus-visible) {
+  outline: none;
 }
 
 /* ---------- F033: Search page (and the tags index) ---------- */

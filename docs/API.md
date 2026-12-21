@@ -3038,7 +3038,7 @@ There are **no new endpoints, fields, status codes, error texts or rate-limit bu
 
 ### Search matching (normative; unchanged)
 This writes down the F033 rule. The implementation now uses full-text candidate indexes, and results, orders, `total` values and capped counts must stay identical.
-- **The term:** `q` is trimmed and at most 100 code points (unchanged).
+- **The term:** `q` is trimmed and at most 100 code points. Since review 17 this is enforced on `GET /api/games` too (after the rate limit): a longer `q` answers 400 `bad_request` "q must be at most 100 characters", as on `/api/search`. A blank `q` still means no search.
 - **Games** (`GET /api/games?q=`, and the games count of `GET /api/search`). A published game matches when any of these holds:
   - its `title` contains `q`;
   - its `description` contains `q`;
@@ -3061,13 +3061,13 @@ This writes down the F033 rule. The implementation now uses full-text candidate 
   3. `Limit::Search` (429).
 
   These are unchanged.
-- **Hot tags:** the 16 tags carried by the most games (all games, published or not; ties by tag ascending). For them, the server keeps a snapshot of the first **480** entries of the list, in list order, and the list's `total`. The snapshot is refreshed every 5 × `CREATORS_TTL_SECS` (default 300 s). With `CREATORS_TTL_SECS = 0` it is rebuilt on every request.
+- **Hot tags:** the 16 tags carried by the most games (all games, published or not; ties by tag ascending). For them, the server keeps a snapshot of the first **480** entries of the list, in list order, and the list's `total`. The snapshot is refreshed every 5 × `CREATORS_TTL_SECS` (default 300 s). With `CREATORS_TTL_SECS = 0` there is no snapshot, and every request reads live data under the search gate.
 - **Served from the snapshot**, for a hot tag, when `offset ≥ total` or `min(offset + perPage, total) ≤ 480`:
   - **No search permit is taken, so these requests never get the search 503.** They still spend a `Limit::Search` token.
   - `total` and the order are as of the last refresh.
-  - Every returned collection is re-checked at request time: it must exist, be public and hold at least one published game. Collections that fail the check are left out, so a page can hold fewer than `perPage` items while `total` is unchanged.
+  - Every returned collection is re-checked at request time: it must exist, be public and still hold at least one published game carrying the tag. Collections that fail the check are left out, so a page can hold fewer than `perPage` items while `total` is unchanged.
   - A collection that newly qualifies, or whose match count changed, shows up in its new place at the next refresh.
-- **Everything else** (other tags, pages past entry 480, or no snapshot available) reads live data under the search gate, exactly as before.
+- **Everything else** (other tags, pages past entry 480, no snapshot available, or `CREATORS_TTL_SECS = 0`) reads live data under the search gate, exactly as before.
 - **Privacy is unchanged:** private collections, unpublished games and tags used only on unpublished games are never revealed, and the snapshot is never exposed directly.
 
 ### Feed and comments (unchanged)

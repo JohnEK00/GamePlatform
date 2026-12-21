@@ -10,6 +10,9 @@ import { MutedList } from "./MutedList";
 
 type Key = keyof Settings;
 
+/** The panel title's id (Settings "On this page" target). */
+export const NOTIFICATION_SETTINGS_TITLE_ID = "pf-notif-settings-title";
+
 /**
  * The switches, in display order (F007 spec § 2.4; F018 adds `pins`, F021 `collections`, F024 adds `screenshots`,
  * F031 `postReplies` and `postHearts` right after `pins`, F046 `mentions` after `postHearts`).
@@ -89,9 +92,9 @@ export function NotificationSettingsSection() {
   };
 
   return (
-    <section id="notifications" ref={sectionRef} className="pf-panel pf-notif-settings" aria-labelledby="pf-notif-settings-title">
+    <section id="notifications" ref={sectionRef} className="pf-panel pf-notif-settings" aria-labelledby={NOTIFICATION_SETTINGS_TITLE_ID}>
       <fieldset className="pf-notif-settings__fieldset">
-        <legend id="pf-notif-settings-title" className="pf-panel__title">
+        <legend id={NOTIFICATION_SETTINGS_TITLE_ID} className="pf-panel__title" tabIndex={-1}>
           Notifications
         </legend>
         {error ? (
