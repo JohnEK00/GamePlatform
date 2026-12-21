@@ -5,7 +5,24 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 
 **Direction (2026-11-17, set by the user):** new work should improve the **platform itself**: more pages, UI improvements, public profile pages, and letting people post. Platform items (profiles, posts, home and discovery, navigation and search, new pages) come first. Engine-only and notification-plumbing items (F025, F026) move to the bottom. Creation tools (F011, F014) and the desktop library (F010) sit in between.
 
-**Cycle plan (2026-12-18):** F046 (@mentions) shipped. This round is the quality round: **F049** (FTS5 search indexes), **F050** (tag collections snapshot) and a new **F052** (feed and comments costs). The three S items make one M round, backend only ([spec](features/F049-search-fts-and-query-costs.md)). **Shipped 2026-12-21:** every § 0.13 budget met; no-match search 300 → 39 ms, top-tag collections 806 → 0.4 ms, feed 115 → 43 ms, comments 28 → 1.5 ms. Also adds `PRAGMA mmap_size` (the pool slowdown was reproduced after all).
+**Cycle plan (2026-12-21):** the F049 quality round shipped. This round goes back to the platform: **F042b** (block users, part 2) with **F040** (post threads 2) as one M round ([spec](features/F040-post-mutes-reply-hearts-and-blocks-2.md)).
+- **Why now:**
+  - F046 made threads busier (mentions pull people in), and there is still no way to step out of one post's notifications. F018 mutes only cover games and comment threads.
+  - Replies are the only content without a heart, so the quickest "+1" in a thread is missing.
+  - F042a's only entry point is the profile. Blocking where the harm happens (the reply, the comment) is the most-requested half of F042b.
+  - Both items are S, touch the same components (`PostCard`, `PostReplyItem`, notifications) and share one migration, so together they make one M round. F053 edits the same components and waits.
+- **Decisions:**
+  - **Post mutes:** a new `post_mutes` table (not a `notification_mutes` rebuild), checked in `try_notify` next to the F018 check. A mute silences every notification whose `postId` is the post: `postReply`, `postHeart`, the new `postReplyHeart`, and post and reply `mention`. Any signed-in user can mute any post. `Mute post` on the permalink, `Mute this post` on notification rows, post rows in Settings → Muted.
+  - **One shared mute cap of 500** (games, threads and posts), with the message `You can mute at most 500 games, threads and posts; unmute some in Settings` for all three.
+  - **Reply hearts:** `post_reply_hearts` with a trigger-kept `post_replies.hearts`, `PUT`/`DELETE /api/post-replies/{id}/heart`, and a new kind `postReplyHeart` (per reply, actor dedupe) under the existing `postHearts` switch. The block check is against the reply's author only.
+  - **Block from content:** `Block` next to `Report` on posts, replies and comments, opening the F042a dialog from one app-level host. After a block, every item by that user on the page collapses and focus lands on the placeholder.
+  - **Collections, changed from the pitch:** Explore collections and collection search are filtered on the server (correct totals), like Explore creators and people search. Tag pages and the game page shelf collapse cards in the client instead, so the F050 snapshot and shelf totals stay viewer-independent.
+  - **Follow lists, changed from the pitch:** they had no Follow buttons. Rows gain `FollowButton` (with `isFollowing` from the server), which shows `Blocked` for blocked users and `You` on your own row.
+- **Query plans:** every new statement names its index; a plan test with `analyze_full`, and an ignored `f040_cost` test with explicit budgets (thread with hearts ≤ 15 ms, reply heart ≤ 10 ms, post mute ≤ 10 ms, mutes list ≤ 30 ms, Explore with 1,000 blocks ≤ 5 ms, collection search within the F049 budgets).
+- **Migration:** `0036_f040.sql`. The next free number becomes `0037`.
+- **Next after this cycle:** F053 (edit posts and replies), then F054 (#tags in posts). New proposals: F055 (saved posts) and F056 (item actions menu).
+
+**Earlier cycle (2026-12-18):** F046 (@mentions) shipped. That round was the quality round: **F049** (FTS5 search indexes), **F050** (tag collections snapshot) and a new **F052** (feed and comments costs). The three S items make one M round, backend only ([spec](features/F049-search-fts-and-query-costs.md)). **Shipped 2026-12-21:** every § 0.13 budget met; no-match search 300 → 39 ms, top-tag collections 806 → 0.4 ms, feed 115 → 43 ms, comments 28 → 1.5 ms. Also adds `PRAGMA mmap_size` (the pool slowdown was reproduced after all).
 - **Why now:**
   - **Search:** the no-match search (about 191 ms), the games count (up to about 330 ms) and the top-tag collections list (about 265 ms) are the platform's costliest reads. They are why the search gate turns players away with `Search is busy`.
   - **Feed and comments:** the F046 cost run flagged the 50-item feed (83 ms) and the comments page (36.5 ms) as the costliest social pages.
@@ -261,10 +278,12 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F049 | Full-text search: FTS5 trigram candidate indexes for games and collections, results identical to today (with F050 and F052 in one quality round) | S | shipped |
 | F050 | Tag collections cost: the 16 hottest tags' collection lists from a snapshot (folded into F049) | S | shipped |
 | F052 | Feed and comments cost: an (actor, kind, id) index for the feed, comment counts from existing indexes (folded into F049) | S | shipped |
-| F042b | Block users, part 2: block from posts, replies and comments; hide blocked curators' collections; `Blocked` on follower lists (F042 follow-up) | S | proposed |
-| F040 | Post threads 2: mute a post's notifications and hearts on replies | S | proposed |
+| F042b | Block users, part 2: block from posts, replies and comments; hide blocked curators' collections; `Blocked` on follower lists (F042 follow-up; one round with F040) | S | specced |
+| F040 | Post threads 2: mute a post's notifications and hearts on replies (with F042b) | S | specced |
 | F053 | Edit posts and replies: a 24-hour edit window with an `Edited` label, mentions re-resolved | S | proposed |
 | F054 | #tags in posts: link `#tag` to tag pages, and a Posts section on tag pages | M | proposed |
+| F055 | Saved posts: bookmark posts privately and read them on a `/me/saved` page | S | proposed |
+| F056 | Item actions menu: one `⋯` menu for Report, Block, Mute and Pin on posts, replies and comments | S | proposed |
 | F051 | Share a screenshot as a post: pick one of your F015 screenshots in the composer (F038 follow-up) | S | proposed |
 | F047 | Curated home picks: admin-chosen Featured games on the home page | S | proposed |
 | F027 | Featured screenshots: owners pin up to 3 shots on the game page | S | proposed |
@@ -695,8 +714,13 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: attaching no longer requires visiting the game or collection page first, and a half-written dev log survives a page change.
 - **Areas**: frontend only (dialog, composer, local draft). No backend changes: F030's `POST /api/posts` already takes either id.
 
-### F040: Post threads 2: mute a post and hearts on replies (S, proposed; after F031)
-- **Pitch**: "Mute notifications" on a post (permalink and `/notifications` items), stored as a new post mute target and listed in Settings → Muted, suppressing `postReply`/`postHeart` (and, after F046, `mention` in that post and its replies) for that post. Hearts on post replies (`post_reply_hearts`, a heart on each reply, a `postReplyHeart` notification or a merge into `postHeart`, decided in the spec).
+### F040: Post threads 2: mute a post and hearts on replies (S, specced → [spec](features/F040-post-mutes-reply-hearts-and-blocks-2.md); one M round with F042b)
+- **Specced 2026-12-21.** The shape:
+  - **Post mutes:** a new `post_mutes` table, `PUT`/`DELETE /api/notifications/mutes/posts/{postId}`, and `Post.notificationsMuted` on `GET /api/posts/{id}` only. A mute silences every notification whose `postId` is the post (`postReply`, `postHeart`, `postReplyHeart`, post and reply `mention`) and marks the unread ones read. Post rows join `GET /api/notifications/mutes`, and one cap of 500 now covers games, threads and posts.
+  - **Reply hearts:** `post_reply_hearts`, `post_replies.hearts`, `PUT`/`DELETE /api/post-replies/{id}/heart` (`Limit::Heart`, 403 on a block with the reply's author), `PostReply.hearts`/`myHeart`, and the kind `postReplyHeart` (per reply, actor dedupe) under the existing `postHearts` switch.
+  - **UI:** `Mute post` on the permalink, `Mute this post` on notification rows, post rows in Settings → Muted, and a heart on every reply.
+  - Migration `0036_f040.sql`.
+- **Original pitch** (kept for history): "Mute notifications" on a post (permalink and `/notifications` items), stored as a new post mute target and listed in Settings → Muted, suppressing `postReply`/`postHeart` (and, after F046, `mention` in that post and its replies) for that post. Hearts on post replies (`post_reply_hearts`, a heart on each reply, a `postReplyHeart` notification or a merge into `postHeart`, decided in the spec).
 - **User value**: participants in a busy thread can step away, and replies get the same "+1" as comments.
 - **Areas**: backend (mute target: `notification_mutes` needs a nullable `game_id` or a separate table, plus `NotificationMute` gaining a post variant; reply hearts), frontend (mute buttons, Muted list rows, reply hearts). No engine changes.
 
@@ -746,8 +770,14 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: with posts and replies (F030/F031) players talk to each other directly. A personal block is the basic safety tool every social platform needs, and it doesn't wait for an admin.
 - **Areas**: backend (`user_blocks` table, `PUT`/`DELETE /api/users/{u}/block`, `GET /api/users/me/blocks`; checks in the follow, reply, comment, heart and notification write paths and read-time filters), frontend (block buttons, collapsed items, Settings list), desktop (verification). No engine changes.
 
-### F042b: Block users, part 2 (S, proposed; added 2026-12-14; split out of F042)
-- **Pitch:**
+### F042b: Block users, part 2 (S, specced inside F040 → [spec](features/F040-post-mutes-reply-hearts-and-blocks-2.md) § 0.10–0.12; added 2026-12-14; split out of F042)
+- **Specced 2026-12-21, as one round with F040.** The shape:
+  - `Block` (`Block @{u}`) next to `Report` on posts, post replies and comments, opening the F042a dialog from one app-level host (`BlockActionProvider`). After a block, every item by that user on the page collapses, and focus lands on the placeholder's `Show`.
+  - Explore collections (a per-request exclusion over the snapshot, which now keeps owner ids) and collection search (a `NOT EXISTS` on the owner, `LIKE` and FTS forms) leave out blocked curators, with correct totals.
+  - **Changed from the pitch:**
+    - tag pages and the game page shelf collapse the cards in the client (`Show collection`) instead of filtering, so the F050 snapshot and the shelf totals stay viewer-independent;
+    - follow lists had no Follow buttons, so rows gain them (`isFollowing` from the server), showing `Blocked` for blocked users and `You` on your own row.
+- **Original pitch** (kept for history):
   - A `Block @name` action next to `Report` on posts, post replies and comments (the F042a dialog; hidden on your own items).
   - Blocked curators' collections are left out of Explore collections (a per-request exclusion over the snapshot, like F042a creators), collection search, tag pages and the game page "Featured in collections" shelf, with correct totals.
   - Rows for blocked users in follower and following lists show `Blocked` instead of `Follow`.
@@ -875,3 +905,21 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: posts join the genre conversation. A tag page shows what people are saying about puzzle games next to the games and collections, and creators reach players browsing their genre, not only their followers.
 - **Areas**: backend (a parser shared with the client, one table, a tag posts endpoint with plan tests), frontend (linkify extension, tag page section, `#` suggestions reusing the F046 autocomplete), desktop (verification). No engine changes.
 - **Depends on**: F030, F036, F046.
+
+### F055: Saved posts (S, proposed; added 2026-12-21)
+- **Pitch**:
+  - A `Save` / `Saved` toggle on every post card (signed in), and a private **`/me/saved`** page listing your saved posts, newest save first, 20 at a time with `Load more`, each with `Remove`. Linked from the account menu (`Saved posts`), the menu sheet's You group and desktop View → Saved Posts.
+  - `PUT`/`DELETE /api/posts/{id}/save` (idempotent, `Limit::Heart`-sized bucket), `GET /api/users/me/saved?cursor=` (`Post` items as the viewer sees them), and `Post.saved` (signed in; absent elsewhere when anonymous). One table `post_saves (user_id, post_id, created_at)` with a `(user_id, created_at DESC)` index; 1,000 saves at most.
+  - Saves are private: no counts, no notifications, never visible to the author. Blocked authors' saved posts stay listed and collapse (F042a). Deleted posts drop out by cascade.
+- **User value**: players keep dev logs, tips and links to come back to, and creators' posts get a second life beyond the feed. It's a new personal page built entirely from existing post cards.
+- **Areas**: backend (one table, three endpoints, a plan test), frontend (toggle on `PostCard`, one page, nav links), desktop (menu item, verification). No engine changes.
+- **Depends on**: F030, F038, F042a.
+
+### F056: Item actions menu (S, proposed; added 2026-12-21; follow-up to F040/F042b)
+- **Pitch**:
+  - Posts, post replies and comments get one **`⋯`** menu button (`More actions for post by {name}`) at the end of their actions row, following the APG menu-button pattern already used by the F034 user menu (arrow keys, Escape, focus return, 44 px rows on touch).
+  - It holds the secondary actions that F040 and F042b added inline: `Report`, `Block @{u}`, `Mute post` (permalink), `Pin to profile`/`Unpin` (your own posts), plus `Copy link`. The row keeps only the heart, replies, `Reply` and `Delete`.
+  - Dialogs opened from the menu (report, block, pin confirm) return focus to the `⋯` button.
+- **User value**: cards stop growing a button for every feature, so the heart and replies stand out (DESIGN § 1.3), and phones get room in the actions row. One consistent place for safety actions.
+- **Areas**: frontend (a shared `ItemMenu` component, three item components, styles, DESIGN.md pattern), desktop (verification). No backend or engine changes.
+- **Depends on**: F040/F042b.

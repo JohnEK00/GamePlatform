@@ -3124,8 +3124,8 @@ There is one migration, `0035_f049.sql`, after which the next free number become
   … FROM games_fts f CROSS JOIN games g NOT INDEXED ON g.rowid = f.rowid
          CROSS JOIN users u ON u.id = g.owner_id
 
-  -- page:  {GAME_SELECT_FTS} WHERE games_fts MATCH ? AND {today's terms} ORDER BY {order} LIMIT ? OFFSET ?
-  -- total: SELECT COUNT(*) FROM {GAMES_FTS_FROM} WHERE games_fts MATCH ? AND {today's terms}
+  -- page (as shipped, see "F049 implementation notes"): a deferred join - inner SELECT g.rowid ... COUNT(*) OVER () FROM {GAMES_FTS_FROM} WHERE games_fts MATCH ? AND {today's terms} ORDER BY {order} LIMIT ? OFFSET ?, outer loads GAME_SELECT rows by rowid in that order
+  -- total: COUNT(*) OVER () from the page; SELECT COUNT(*) FROM {GAMES_FTS_FROM} WHERE ... only when a page past the end is empty
   -- GET /api/search games count:
   --        SELECT COUNT(*) FROM (SELECT 1 FROM {GAMES_FTS_FROM} WHERE games_fts MATCH ? AND {today's terms} LIMIT 1001)
   ```
@@ -3250,3 +3250,169 @@ There is one migration, `0035_f049.sql`, after which the next free number become
 - **File databases open with `PRAGMA mmap_size = 268435456`** (`db::MMAP_SIZE`). After a large sorting statement, the pool connection handed out next stayed about 3x slower through the page cache; memory-mapped reads remove that. In-memory test databases are unaffected.
 - **`GET /api/games?q=` on FTS (3+ code points) uses a deferred join:** the inner statement selects narrow candidate rows in the requested order with `COUNT(*) OVER ()` and `LIMIT/OFFSET`; the outer statement loads full rows by rowid. The total comes from the window count; a separate count runs only when a page past the end is empty. Short queries keep the earlier page form.
 - **Measured costs** replace the F033/F036/F046 figures above: see the [F049 spec](features/F049-search-fts-and-query-costs.md) implementation notes (no-match `/api/search` 300 → 39 ms; top-tag collections 806 → 0.4 ms from the snapshot; feed 115 → 43 ms; comments 28 → 1.5 ms).
+
+## F040 additions
+Post mutes and hearts on post replies (F040), with blocking from content, blocked curators' collections and follow-list Follow buttons (F042b). Spec: `docs/features/F040-post-mutes-reply-hearts-and-blocks-2.md`, whose § 0 settles every ambiguity. Contract: API § F040 additions.
+
+There is one migration, `0036_f040.sql`, after which the next free number becomes `0037`. One new notification kind (`postReplyHeart`), no new rate-limit bucket, no new crates, no engine changes and no Tauri capability changes.
+
+- **Migration `0036_f040.sql`** (verbatim):
+  ```sql
+  -- F040 (+ F042b): post mutes and hearts on post replies (docs/ARCHITECTURE.md § F040 additions).
+
+  -- 1. Post mutes. A separate table: notification_mutes.game_id is NOT NULL and backs every F018
+  --    statement. The primary key (sqlite_autoindex_post_mutes_1) serves the write-path check and the cap count.
+  CREATE TABLE post_mutes (
+      user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      post_id    TEXT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,                                                    -- RFC3339 millis Z
+      PRIMARY KEY (user_id, post_id)
+  );
+  CREATE INDEX idx_post_mutes_user_created ON post_mutes(user_id, created_at DESC, post_id DESC);   -- the list
+  CREATE INDEX idx_post_mutes_post         ON post_mutes(post_id);                                  -- post-delete cascade
+
+  -- 2. Reply hearts (one per user and reply). The counter is maintained by the triggers below; never
+  --    write it directly, and never use INSERT OR REPLACE (its implicit delete skips the trigger).
+  ALTER TABLE post_replies ADD COLUMN hearts INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE post_reply_hearts (
+      reply_id   TEXT NOT NULL REFERENCES post_replies(id) ON DELETE CASCADE,
+      user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,                                                    -- RFC3339 millis Z
+      PRIMARY KEY (reply_id, user_id)
+  );
+  CREATE INDEX idx_post_reply_hearts_user ON post_reply_hearts(user_id);           -- user-delete cascade
+  CREATE TRIGGER trg_post_reply_hearts_insert AFTER INSERT ON post_reply_hearts
+  BEGIN
+      UPDATE post_replies SET hearts = hearts + 1 WHERE id = NEW.reply_id;
+  END;
+  CREATE TRIGGER trg_post_reply_hearts_delete AFTER DELETE ON post_reply_hearts
+  BEGIN
+      UPDATE post_replies SET hearts = hearts - 1 WHERE id = OLD.reply_id;
+  END;
+  ```
+  - No changes to `notifications` or `notification_events`. A `postReplyHeart` notification uses `notifications.post_id` (the reply's post) and `notification_events.post_reply_id` (the reply). Their existing cascades and `notification_events_last_gone` remove it when the reply or the post is deleted.
+  - No setting column: `Kind::PostReplyHeart.setting_column()` is `post_hearts`.
+  - No backfill: existing replies start at 0 hearts.
+- **Notifications** (`src/notifications.rs`):
+  - `Kind::PostReplyHeart` (`"postReplyHeart"`, column `post_hearts`); `Kind::ALL` has 12 kinds. `reply_heart_group(id)` = `reply:{id}` (group keys are per kind).
+  - **The mute check** (`MUTED`, used by both `try_notify` statements) becomes, parenthesised:
+    ```sql
+    -- ?1 recipient, ?5 game, ?9 thread, ?11 post
+    (EXISTS (SELECT 1 FROM notification_mutes m
+             WHERE m.user_id = ?1 AND m.game_id = ?5 AND (m.thread_id IS NULL OR m.thread_id = ?9))
+     OR (?11 IS NOT NULL AND EXISTS (SELECT 1 FROM post_mutes pm INDEXED BY sqlite_autoindex_post_mutes_1
+                                     WHERE pm.user_id = ?1 AND pm.post_id = ?11)))
+    ```
+    The insert statement already binds `?11` = `post_id`. The restore (`UPDATE notification_events SET retracted_at = NULL …`) statement gains two binds after `?9`: `?10` = `collection_id` (unused there) and `?11` = `post_id`. Every kind with a `post_id` is covered: `postReply`, `postHeart`, `postReplyHeart` and post or reply `mention`. The block check stays the first statement.
+  - **Post mute statements** (verbatim):
+    ```sql
+    -- POST_MUTED_SQL (?1 user, ?2 post): Post.notificationsMuted and the "already muted" step
+    SELECT 1 FROM post_mutes INDEXED BY sqlite_autoindex_post_mutes_1 WHERE user_id = ?1 AND post_id = ?2;
+
+    -- POST_MUTE_COUNT_SQL (?1 user): the post half of the shared cap
+    SELECT COUNT(*) FROM post_mutes INDEXED BY sqlite_autoindex_post_mutes_1 WHERE user_id = ?1;
+
+    -- POST_MUTE_INSERT_SQL (?1 user, ?2 post, ?3 now, ?4 = MUTES_PER_USER = 500). 0 rows → the route
+    -- tells the cap (post still exists → 422) from a deleted post (404).
+    INSERT INTO post_mutes (user_id, post_id, created_at)
+    SELECT ?1, ?2, ?3
+    WHERE ({VISIBLE_MUTE_COUNT}) + ({POST_MUTE_COUNT_SQL}) < ?4
+      AND EXISTS (SELECT 1 FROM posts INDEXED BY sqlite_autoindex_posts_1 WHERE id = ?2)
+    ON CONFLICT (user_id, post_id) DO NOTHING;
+
+    -- MUTE_POST_MARK_READ_SQL (?1 user, ?2 post, ?3 now): every unread notification of the user about P
+    UPDATE notifications INDEXED BY idx_notifications_post SET read_at = ?3
+    WHERE post_id = ?2 AND recipient_id = ?1 AND read_at IS NULL;
+
+    -- UNMUTE_POST_SQL (?1 user, ?2 post)
+    DELETE FROM post_mutes WHERE user_id = ?1 AND post_id = ?2;
+
+    -- POST_MUTES_LIST_SQL (?1 user, ?2 = MUTE_EXCERPT_CHARS = 80)
+    SELECT pm.post_id, pm.created_at, substr(p.body, 1, ?2) AS excerpt,
+           u.id AS a_id, u.username AS a_username, u.display_name AS a_display_name,
+           u.avatar_ext AS a_avatar_ext, u.avatar_version AS a_avatar_version
+    FROM post_mutes pm INDEXED BY idx_post_mutes_user_created
+    CROSS JOIN posts p INDEXED BY sqlite_autoindex_posts_1 ON p.id = pm.post_id
+    CROSS JOIN users u INDEXED BY sqlite_autoindex_users_1 ON u.id = p.author_id
+    WHERE pm.user_id = ?1
+    ORDER BY pm.created_at DESC, pm.post_id DESC;
+    ```
+    - `VISIBLE_MUTE_COUNT` is the existing review 6 statement (unchanged). The F018 game and thread inserts change their guard from `({VISIBLE_MUTE_COUNT}) < ?4` to `({VISIBLE_MUTE_COUNT}) + ({POST_MUTE_COUNT_SQL}) < ?4`, with the user as `?1` in both. All three routes answer the cap with `MUTE_CAP_MESSAGE` (`You can mute at most 500 games, threads and posts; unmute some in Settings`).
+    - `mute_post` runs `POST_MUTED_SQL` → (not muted) `POST_MUTE_INSERT_SQL` → `MUTE_POST_MARK_READ_SQL` in one `BEGIN IMMEDIATE`, returning the F018 `MuteResult`.
+    - `idx_notifications_post` is the F031 partial index (`WHERE post_id IS NOT NULL`); `post_id = ?2` implies it.
+    - An empty body gives `excerpt = ''`, returned as `null`.
+  - **`list_mutes`** runs the F018 game/thread statement and `POST_MUTES_LIST_SQL` (each at most 500 rows) and merges them in Rust: `createdAt` desc; on a tie, game and thread rows first; within each source its own order. `NotificationMute.game` becomes `Option`, and `post: Option<MutedPost>` is added.
+  - **`list_page`:** `PostReplyHeart` joins the F031 newest-live-reply batch (`post_reply_id` events) for `path` and the reply excerpt. `post_id` is returned. `event_count` = `actor_count`. No statement changes.
+- **Reply hearts** (`src/routes/post_replies.rs`; statements verbatim):
+  ```sql
+  -- REPLY_META_SQL (?1 reply): 404 when none
+  SELECT author_id, post_id FROM post_replies INDEXED BY sqlite_autoindex_post_replies_1 WHERE id = ?1;
+
+  -- REPLY_HEART_INSERT_SQL (?1 reply, ?2 user, ?3 now); rows_affected = 1 → notify
+  INSERT OR IGNORE INTO post_reply_hearts (reply_id, user_id, created_at)
+  SELECT ?1, ?2, ?3
+  WHERE EXISTS (SELECT 1 FROM post_replies INDEXED BY sqlite_autoindex_post_replies_1 WHERE id = ?1);
+
+  -- REPLY_UNHEART_SQL (?1 reply, ?2 user); rows_affected = 1 → retract
+  DELETE FROM post_reply_hearts WHERE reply_id = ?1 AND user_id = ?2;
+
+  -- REPLY_HEARTS_SQL (?1 reply): the count after the change (404 when the reply vanished)
+  SELECT hearts FROM post_replies INDEXED BY sqlite_autoindex_post_replies_1 WHERE id = ?1;
+
+  -- MY_REPLY_HEARTS_SQL (?1 viewer, ?2 JSON array of the response's reply ids): once per response, signed in only
+  SELECT j.value FROM json_each(?2) j
+  CROSS JOIN post_reply_hearts h INDEXED BY sqlite_autoindex_post_reply_hearts_1
+    ON h.reply_id = j.value AND h.user_id = ?1;
+  ```
+  - `REPLY_SELECT` gains `r.hearts` after `r.created_at`. Its `CROSS JOIN` and `INDEXED BY` forms are unchanged, so `post_replies_page_sql()` keeps its F031 plan.
+  - The heart handler order: auth → `REPLY_META_SQL` (404) → `Limit::Heart` → own reply (422) → `blocks::ensure_can_interact(actor, [reply author])` (403) → `REPLY_HEART_INSERT_SQL` → `notify_pool` (`Kind::PostReplyHeart`, `Dedupe::Actor`, `group_key` = `reply:{id}`, `post_id` = the reply's post, `event_post_reply_id` = the reply) → `REPLY_HEARTS_SQL`.
+  - The un-heart handler: auth → 404 → `Limit::Heart` → `REPLY_UNHEART_SQL` → `retract_pool(author, PostReplyHeart, reply:{id}, actor)` → `REPLY_HEARTS_SQL`.
+  - Routes: `.route("/post-replies/{id}/heart", put(heart_post_reply).delete(unheart_post_reply))`.
+- **`Post.notificationsMuted`** (`routes/posts.rs`): `Option<bool>` with `skip_serializing_if = "Option::is_none"`. Only `get_post` sets it (`POST_MUTED_SQL` when signed in, else `false`). `posts_for` and every list leave it `None`, so lists gain no per-item probe.
+- **Explore collections exclusion** (`collections_snapshot.rs`, `routes/collections.rs`):
+  ```sql
+  -- explore_rows_sql(): the snapshot refresh; explore_ids_sql() with c.owner_id added (same WHERE and ORDER BY)
+  SELECT c.id, c.owner_id FROM collections c WHERE {explore_rule("c.visibility")}
+  ORDER BY c.updated_at DESC, c.id DESC;
+  ```
+  - `explore_ids_sql()` stays (review 13 tests use it). `ExploreSnapshot` keeps `owners: Vec<String>` parallel to `ids`.
+  - `page_excluding(offset, limit, &HashSet<String>) -> Vec<String>` walks the order skipping blocked owners' entries. `count_owned_by(&HashSet<String>) -> usize` gives the number to subtract from `total`. Both are one pass with no allocation beyond the page (the `CreatorsSnapshot` pattern).
+  - `list_collections` loads `blocks::blocked_ids` (≤ 1,000, `BLOCKED_IDS_SQL`) only when signed in; with no blocks it takes today's path. `explore_page_sql()` and its live re-check are unchanged.
+- **Collection search filter** (`routes/search.rs`): `COLLECTIONS_WHERE` becomes `collections_where(viewer_param)`:
+  ```sql
+  +c.visibility = 'public' AND c.published_games > 0
+  AND (c.title LIKE ?3 ESCAPE '\' OR c.description LIKE ?3 ESCAPE '\')
+  AND NOT EXISTS (SELECT 1 FROM user_blocks bl INDEXED BY sqlite_autoindex_user_blocks_1
+                  WHERE bl.blocker_id = {viewer_param} AND bl.blocked_id = c.owner_id)
+  ```
+  - Viewer binds (the id, or `NULL` when anonymous, which makes the filter a no-op): the `LIKE` page `?6`; the FTS page `?7` (after the match `?6`); the `LIKE` total and capped count `?4`; the FTS total and capped count `?5` (after the match `?4`).
+  - The FTS forms keep `collections_fts f CROSS JOIN collections c NOT INDEXED ON c.rowid = f.rowid`; the probe is one primary-key lookup per candidate.
+  - Tag and game collection lists, and the F050 snapshot, are unchanged (the client collapses).
+- **Follow lists** (`routes/follows.rs`): `list_side` takes the optional viewer. After the page, when signed in and the page isn't empty, one `creators::IS_FOLLOWING_SQL` (`?1` viewer, `?2` JSON array of the page's ids) sets `is_following`; the viewer's own row is `false`. Items are `FollowListUser { #[serde(flatten)] user: UserRef, is_following: bool }`. The page and count statements are unchanged.
+- **Cost.**
+  - A notification write adds one primary-key probe of `post_mutes` when it has a `post_id`.
+  - A thread response adds one batch of at most 200 primary-key probes when signed in. A permalink adds one probe.
+  - The Explore exclusion is O(snapshot) per signed-in request with blocks. The collection search filter is one probe per candidate.
+  - A follow list page adds one batch of at most 100 probes.
+- **Plan test** `tests/f040.rs` `f040_query_plans_with_statistics`. It follows `f046`: it populates the tables, runs `analyze_full`, and uses connections opened before and after `ANALYZE` with real binds.
+  - **Post mutes:** `POST_MUTED_SQL` and the `MUTED` post branch (checked through both `try_notify` statements' plans): `sqlite_autoindex_post_mutes_1 (user_id=? AND post_id=?)`. `POST_MUTE_COUNT_SQL`: `sqlite_autoindex_post_mutes_1 (user_id=?)`, covering. `POST_MUTE_INSERT_SQL`: those probes plus `sqlite_autoindex_posts_1 (id=?)`. `MUTE_POST_MARK_READ_SQL`: `idx_notifications_post (post_id=?)`. `POST_MUTES_LIST_SQL`: `idx_post_mutes_user_created (user_id=?)`, then `p` and `u` by primary key, with no temp B-tree.
+  - **Reply hearts:** `REPLY_META_SQL`, `REPLY_HEARTS_SQL` and the insert guard: `sqlite_autoindex_post_replies_1 (id=?)`. `MY_REPLY_HEARTS_SQL`: `json_each` first, then `sqlite_autoindex_post_reply_hearts_1 (reply_id=? AND user_id=?)`. `post_replies_page_sql()`: the F031 plan (`idx_post_replies_post_created`, no temp B-tree).
+  - **Follow lists:** `IS_FOLLOWING_SQL`: `sqlite_autoindex_follows_1 (follower_id=? AND followee_id=?)`.
+  - **Explore:** `explore_rows_sql()` has the same plan text as `explore_ids_sql()`.
+  - **Collection search** (page, total and capped count; `LIKE` and FTS): the F049 plans, plus `bl` through `sqlite_autoindex_user_blocks_1 (blocker_id=? AND blocked_id=?)`.
+  - There is no `SCAN` of `post_mutes`, `post_reply_hearts`, `post_replies`, `notifications`, `follows` or `user_blocks`.
+- **Cost test** `f040_cost` (`#[ignore]`): the `f049_cost` scale plus 300,000 reply hearts, 100,000 post mutes, 100,000 blocks and a 200-reply post with 5,000 reply hearts. The F049 method (cold run reported, median and mean of 20, ABAB comparisons, `F040_BASELINE=1` baseline mode). It asserts the spec § 6 budgets on the median, and every request stays under 1 s.
+- **Existing plan tests:** `tests/f049.rs` collection assertions gain the `bl` probe. `tests/f018.rs` and `tests/review6.rs` assert `MUTE_CAP_MESSAGE`. Every other plan test passes unchanged.
+- **UI** (`@webgame/ui`):
+  - `api/types.ts`, `api/client.ts`: the new fields, kinds and four methods.
+  - `notifications.ts`: `postReplyHeart` (kind, text) and post mute actions. `components/muteSupport.ts`: the `post` target and toasts. `components/MutePostButton.tsx` (new). `components/MutedList.tsx`: post rows. `NotificationItem`, `NotificationSettings`, `NotificationsPage`: icon, hint, toasts.
+  - `components/HeartButton.tsx`: `subject: "reply"`. `components/PostThread.tsx`: reply hearts.
+  - `components/Block.tsx`: `BlockActionProvider` (one dialog per app, inside `BlocksProvider` in `WebGameProviders`), `useBlockAction`, `BlockItemButton`, `BlockDialog.returnFocus`, and `BlockedItem` `itemKey` with `data-blocked-item`/`data-blocked-user`. `blocks.ts`: the new dialog point 3. `PostCard`, `PostReplyItem`, `CommentItem` and `PostPage` wire the button or the key.
+  - `components/CollectionCard.tsx`: the collapse (`data-kind="collection"`).
+  - `pages/FollowListPage.tsx`: Follow buttons and `You`.
+  - `pages/HelpPage.tsx`: two new entries and two changed ones.
+- **Desktop.** No source changes. OS notification text comes from `osNotificationText`.
+- **Ownership:**
+  - backend-dev: `migrations/0036_f040.sql` (new), `src/notifications.rs`, `src/collections_snapshot.rs`, `src/routes/notifications.rs`, `src/routes/post_replies.rs`, `src/routes/posts.rs`, `src/routes/collections.rs`, `src/routes/search.rs`, `src/routes/follows.rs`, `src/routes/mod.rs`, `tests/f040.rs` (new), whole-object comparisons and the cap message in existing suites, `tests/f049.rs` (collection plans), `backend/README.md`.
+  - frontend-dev: `api/types.ts`, `api/client.ts`, `notifications.ts`, `blocks.ts`, `components/muteSupport.ts`, `components/MutePostButton.tsx` (new), `components/MutedList.tsx`, `components/HeartButton.tsx`, `components/PostCard.tsx`, `components/PostThread.tsx`, `components/CommentItem.tsx`, `components/Block.tsx`, `components/CollectionCard.tsx`, `components/NotificationItem.tsx`, `components/NotificationSettings.tsx`, `pages/NotificationsPage.tsx`, `pages/PostPage.tsx`, `pages/FollowListPage.tsx`, `pages/HelpPage.tsx`, `WebGameApp.tsx`, `styles.css`, `index.ts`, `packages/ui/README.md` and tests.
+  - desktop-dev: `src/__tests__/f040.desktop.test.tsx` (new).

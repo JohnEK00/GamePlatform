@@ -735,6 +735,6 @@ These are listed with their audit ids. None blocks this round.
 
 ## Implementation notes (as shipped)
 - **Type floor:** `.pf-badge--entry` and `.pf-controls__tag` were also raised to `var(--pf-fs-min)`. They weren't on the § 6.3 list, but the type-floor test needs them.
-- **Search page:** it keeps its own `scrollIntoView` instead of switching to `revealInline`, which § 3 left optional.
+- **Follow-up for § 9.4 (corrected by review 17):** `PostCard`'s Report button has an `aria-label`, so the glyph was never in its accessible name; it is wrapped in `aria-hidden` for consistency in the review-17 fixes.
 - **Follow-up for § 9.4:** `PostCard`'s `⚑ Report` still has the glyph in its accessible name. It wasn't in the § 9.4 table.
 - **Not yet done:** the manual checks in § 13 (375/768/1280 px, a landscape dialog, Windows contrast theme, a screen reader). They can't run headless.

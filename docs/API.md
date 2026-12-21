@@ -3074,3 +3074,144 @@ This writes down the F033 rule. The implementation now uses full-text candidate 
 - `GET /api/feed` returns the same items in the same order for every `kinds`, `cursor` and `limit`.
 - `GET /api/games/{id}/comments` returns the same `total` (top-level comments that aren't pinned) and `totalAll` (all comments and replies).
 - Only the cost changes (ARCHITECTURE § F049).
+
+## F040 additions
+Post mutes and hearts on post replies (F040), with blocking from content, blocked curators' collections and follow-list Follow buttons (F042b, folded in). Spec: `docs/features/F040-post-mutes-reply-hearts-and-blocks-2.md`, whose § 0 settles every ambiguity. All earlier rules apply, including F018 (mutes), F031 (hearts) and F042 (blocks). There are four new endpoints, one new notification kind, new response fields, one changed error message, and filters on two more read endpoints. No new rate-limit bucket. "A" is the viewer or blocker, "B" a user A blocked, and "P" a post.
+
+### Types
+```ts
+type PostReply = {
+  ...F046,
+  hearts: number;               // distinct users who hearted the reply (>= 0)
+  myHeart: boolean;             // the viewer hearted it; false when anonymous
+}
+
+type PostReplyHeartResponse = { hearted: boolean; hearts: number }   // the state and count after the request
+
+type Post = {
+  ...F046,
+  notificationsMuted?: boolean; // GET /api/posts/{id} ONLY: the viewer muted this post; false when not or when anonymous.
+                                // Absent from every other response that returns a Post.
+}
+
+type NotificationKind = ...F046 | "postReplyHeart";
+
+type MuteTarget = "game" | "thread" | "post";
+
+type MutedPost = {
+  id: string;
+  author: UserRef;
+}
+
+type NotificationMute = {
+  target: MuteTarget;
+  game: NotificationGame | null;  // game and thread rows: the game (as F018); post rows: null
+  threadId: string | null;        // thread rows only
+  post: MutedPost | null;         // post rows only; null for game and thread rows
+  excerpt: string | null;         // thread: as F018; post: the first 80 code points of the post body, null when the body is empty; game: null
+  path: string;                   // game and thread: as F018; post: "/p/{postId}"
+  createdAt: string;
+}
+
+type FollowListUser = UserRef & {
+  isFollowing: boolean;           // the viewer follows this user; false when anonymous and on the viewer's own row
+}
+```
+- Clients must treat a missing `hearts`/`myHeart` as "reply hearts not supported" (no heart), a missing `notificationsMuted` as "post muting not supported here" (no button), and a missing `isFollowing` as `false`.
+- Clients must still ignore notifications with an unknown `kind` (F007) and mute rows with an unknown `target`.
+
+### Endpoints
+| Method | Path | Body | Response |
+|---|---|---|---|
+| PUT 🔒 | /api/post-replies/{id}/heart | – | `PostReplyHeartResponse` (`hearted: true`; idempotent) |
+| DELETE 🔒 | /api/post-replies/{id}/heart | – | `PostReplyHeartResponse` (`hearted: false`; idempotent) |
+| PUT 🔒 | /api/notifications/mutes/posts/{postId} | – | `MuteState` (`muted: true`; idempotent) |
+| DELETE 🔒 | /api/notifications/mutes/posts/{postId} | – | `MuteState` (`muted: false`; idempotent) |
+
+Request bodies are ignored on all four.
+
+**`PUT /api/post-replies/{id}/heart`**, checked in this order:
+1. Auth → 401.
+2. Unknown reply → 404 `not_found` `Reply not found`.
+3. `Limit::Heart` (shared with post and comment hearts) → 429 `rate_limited` with `Retry-After`.
+4. The caller wrote the reply → 422 `validation` `You can't heart your own reply`.
+5. A block in either direction between the caller and **the reply's author** → 403 `forbidden` `You can't interact with this user` (F042). The post's author isn't checked.
+6. Already hearted → 200, nothing changes. Otherwise the heart is stored and the reply's author is notified (`postReplyHeart`, below).
+7. 200 `{ hearted: true, hearts }`.
+
+Hearting works on locked posts.
+
+**`DELETE /api/post-replies/{id}/heart`:** steps 1–3, then the caller's heart is removed if any (its unread `postReplyHeart` event is retracted), then 200 `{ hearted: false, hearts }`. Never refused by a block.
+
+**`PUT /api/notifications/mutes/posts/{postId}`**, checked in this order:
+1. Auth → 401.
+2. `Limit::Notifications` → 429.
+3. `postId` longer than 64 bytes or unknown → 404 `not_found` `Post not found`.
+4. Already muted → 200 (no cap check; `createdAt` unchanged; step 6 still runs).
+5. The caller already has **500** mutes (games, threads and posts together; below) → 422 `validation` `You can mute at most 500 games, threads and posts; unmute some in Settings`.
+6. Mute, and mark every **unread** notification of the caller with `postId` = P as read (any kind). Returns `{ muted: true, unread }`.
+
+A post deleted between step 3 and the write → 404. Any signed-in user can mute any post, blocks included.
+
+**`DELETE /api/notifications/mutes/posts/{postId}`:** auth → 401; `Limit::Notifications` → 429; then the caller's mute of P is removed if any. Never 404. It marks nothing unread and restores nothing. Returns `{ muted: false, unread }`.
+
+### Post mute scope (server side; checked when a notification is written)
+| Mute | Suppresses, for the muting user only |
+|---|---|
+| post `P` | every notification whose `postId` is P: `postReply`, `postHeart`, `postReplyHeart`, and `mention` with `mentionIn` `post` or `postReply` |
+
+- Comment mentions, `follow` and every game kind are never affected. F018 game and thread mutes still don't affect post kinds.
+- As in F018: the kind's setting and every mute both apply; a muted event neither creates a notification nor joins an unread group; a heart re-toggle while muted restores nothing.
+- Mutes last until removed, or until the post or the user is deleted.
+
+### Shared mute cap (changes F018)
+- A user has at most **500 mutes in total**: game and thread mutes on games they can currently see (the review 6 rule) plus every post mute. The cap is checked only when adding a mute.
+- `PUT …/mutes/games/{gameId}`, `PUT …/mutes/threads/{commentId}` and `PUT …/mutes/posts/{postId}` all answer 422 `validation` **`You can mute at most 500 games, threads and posts; unmute some in Settings`**. This replaces the F018 message.
+
+### `postReplyHeart` notifications
+| Kind | Written when | Recipient | Group | Joins an unread group? |
+|---|---|---|---|---|
+| `postReplyHeart` | `PUT /api/post-replies/{id}/heart` adds a heart | the reply's author (never the hearter) | per reply | yes; per-actor dedupe, retract on un-heart (the F031 `postHeart` rules) |
+
+- **Fields:** `actors` = the hearters (up to 3, newest first), `actorCount`, `eventCount` = `actorCount`, `game: null`, `postId` = the reply's post, `commentId: null`, `threadId: null`, `excerpt` = the reply body's first 140 code points, `ownsThread: false`, `creatorHeart: false`, `mentionIn: null`, `path` = `/p/{postId}?reply={replyId}`.
+- **Setting:** `postHearts` (no new field).
+- **Deleting** the reply or its post deletes the notification, read or unread.
+- **Client text:** `{actor} hearted your reply`, with the shared actor phrase (`Mia and Sam`, `Mia and 2 others`). Desktop OS notifications use the same text and never include `excerpt`.
+
+### Changed endpoints
+- **`GET /api/posts/{id}/replies`** and **`POST /api/posts/{id}/replies`:** every `PostReply` gains `hearts` and `myHeart` (a new reply: `0`, `false`).
+- **`GET /api/posts/{id}`:** gains `notificationsMuted`.
+- **`GET /api/notifications/mutes`:** lists post mutes too. `items` are newest first by `createdAt`; on a tie, game and thread rows come before post rows; within each group the earlier tie-breaks apply (insertion order desc for game and thread rows, `postId` desc for post rows). `total` = `items.length`.
+- **`GET /api/users/{username}/followers`** and **`…/following`:** 🔓 with an optional viewer. Items are `FollowListUser` (a `UserRef` plus `isFollowing`). Order, `total` and paging are unchanged, and no row is filtered.
+- **`GET /api/collections`** (Explore collections): for a signed-in viewer, collections whose owner the viewer blocked are left out, and `total` is reduced by the number left out, so pages stay consistent. Anonymous requests are unchanged.
+- **`GET /api/search/collections`** and the **`collections` count of `GET /api/search`:** for a signed-in viewer, collections whose owner the viewer blocked are left out; `total` and the count agree. This applies to short (`LIKE`) and long (FTS) terms alike. Anonymous requests are unchanged.
+- **Unchanged:** `GET /api/tags/{tag}/collections` and `GET /api/games/{id}/collections` still return B's collections to A (clients collapse them), so their `total` stays viewer-independent and the F050 snapshot rules are unchanged. `GET /api/users/{username}/collections` and `GET /api/collections/{id}` are unchanged.
+
+### Blocks (F042b)
+- **The 403 rule** (API § F042 "Interaction rule") gains one row:
+
+  | Endpoint | The other user(s) checked |
+  |---|---|
+  | `PUT /api/post-replies/{id}/heart` | the reply's author |
+
+- **Never refused by a block:** `DELETE /api/post-replies/{id}/heart`, and every mute and unmute.
+- **Notifications:** `postReplyHeart` follows the F042 rule (never written while a block exists either way; purged from A's inbox at block time).
+
+### Rate limits
+- Reply hearts use **`Limit::Heart`** (shared with post and comment hearts).
+- Post mutes use **`Limit::Notifications`** (shared with the F018 mutes).
+- No new bucket.
+
+### Web clients
+- **Reply hearts:** every reply in a post thread has a heart toggle (`Heart reply by {name}`, `aria-pressed`), interactive when signed in and not your own.
+- **Mute post:** the post permalink has `Mute post` / `Unmute post` for signed-in viewers. Post notifications on `/notifications` have `Mute this post`. Settings → Notifications → Muted lists post mutes (`Post by {name}`) with `Unmute`.
+- **Block from content:** posts, post replies and comments by other people have `Block` (`Block @{username}`), which opens the F042 confirm dialog. After a block, everything by that user on the page collapses at once.
+- **Collections:** collection cards by a blocked user are collapsed (`Hidden: you blocked @{username}.` with `Show collection`).
+- **Follow lists:** every row has a Follow button (`Blocked` for users you blocked; `You` on your own row).
+- **Desktop:** the same UI. No desktop-specific behaviour.
+
+### Privacy
+- Post mutes are private: only `notificationsMuted` and the caller's own mutes list expose them. They never appear in reports, admin rows, previews or other users' responses.
+- Reply heart counts are public, like post hearts. No endpoint lists who hearted a reply.
+- `isFollowing` describes only the caller's own follows.
+- The collection filters use only the viewer's own blocks (one direction), as people search does, and never reveal who blocked whom.
