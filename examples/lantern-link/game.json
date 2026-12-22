@@ -1,0 +1,25 @@
+{
+  "name": "Lantern Link",
+  "entry": "main.js",
+  "width": 480,
+  "height": 270,
+  "engine": "1",
+  "description": "A co-op puzzle platformer for 1-4 players. Hold pressure plates for your friends, stand on their heads, and carry the lantern whose light makes glass bridges solid. Everyone has to reach the door. Plays solo offline too: push a crate onto the plate.",
+  "controls": "Arrows/A/D move, Space/W/Up jump, E/K lantern (pick up or put down), walk into crates to push them, Q/Backspace menu (reset crates, leave), P photo, M mute. Menus: click, or arrows + Enter. Touch: on-screen buttons. Remap keys with ⌨.",
+  "multiplayer": { "mode": "coop", "minPlayers": 1, "maxPlayers": 4 },
+  "actions": [
+    { "id": "left", "name": "Move left", "keys": ["ArrowLeft", "KeyA"], "gamepad": ["Left"] },
+    { "id": "right", "name": "Move right", "keys": ["ArrowRight", "KeyD"], "gamepad": ["Right"] },
+    { "id": "jump", "name": "Jump", "keys": ["Space", "ArrowUp", "KeyW"], "gamepad": ["A"] },
+    { "id": "interact", "name": "Lantern / interact", "keys": ["KeyE", "KeyK"], "gamepad": ["X"] },
+    { "id": "menu", "name": "Menu", "keys": ["KeyQ", "Backspace"], "gamepad": ["Start"] },
+    { "id": "photo", "name": "Screenshot", "keys": ["KeyP"], "gamepad": ["Back"] },
+    { "id": "mute", "name": "Mute", "keys": ["KeyM"] }
+  ],
+  "leaderboard": { "order": "asc", "format": "time", "label": "Best time" },
+  "achievements": [
+    { "id": "first_glow", "name": "First Glow", "description": "Clear the first level." },
+    { "id": "gem_hoard", "name": "Gem Hoard", "description": "Collect every gem in a single run." },
+    { "id": "linked", "name": "Linked Lanterns", "description": "Finish every level online with at least one friend." }
+  ]
+}
