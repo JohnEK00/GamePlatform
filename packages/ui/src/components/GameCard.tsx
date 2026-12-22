@@ -5,6 +5,7 @@ import { playedText } from "../history";
 import { formatCount, formatDate, isRecentlyUpdated, timeAgo } from "../util";
 import { FavoriteButton } from "./Favorite";
 import { Avatar, Skeleton, StarsDisplay, Thumbnail } from "./common";
+import { MultiplayerBadge, multiplayerOf, multiplayerSpoken } from "./MultiplayerBadge";
 
 /** F003: optional emphasis for discovery shelves. */
 export type GameCardHighlight = "trending" | "related";
@@ -48,6 +49,8 @@ export function GameCard({ game, showStatus, highlight, sharedTags, lastPlayedAt
     : "";
   // N7: the link's aria-label replaces its content, so the badge must be part of the label (and the
   // visual badge is hidden from AT to avoid a double announcement).
+  // F060: the multiplayer badge is decorative too; its spoken form ends the label.
+  const mp = multiplayerOf(game);
   const linkLabel = `Play ${game.title}${
     showDraft
       ? ", draft"
@@ -56,7 +59,7 @@ export function GameCard({ game, showStatus, highlight, sharedTags, lastPlayedAt
         : showUpdated
           ? `, ${updatedTitle.charAt(0).toLowerCase()}${updatedTitle.slice(1)}`
           : ""
-  }`;
+  }${mp ? `, ${multiplayerSpoken(mp)}` : ""}`;
   return (
     <article className="pf-card">
       <Link to={`/games/${game.id}`} className="pf-card__link" aria-label={linkLabel}>
@@ -79,6 +82,7 @@ export function GameCard({ game, showStatus, highlight, sharedTags, lastPlayedAt
             New version
           </span>
         )}
+        <MultiplayerBadge game={game} decorative className="pf-card__badge pf-card__badge--end" />
       </Link>
       <div className="pf-card__body">
         <h3 className="pf-card__title">

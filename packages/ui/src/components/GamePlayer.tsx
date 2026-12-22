@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { isApiError } from "../api/client";
 import type { Game, Score, ScoreSubmitResult, UnlockAchievementResponse } from "../api/types";
-import { useApi } from "../context/config";
+import { useApi, useConfig } from "../context/config";
+import { NetRelay, netRecv, type NetRoomView, type NetSocketConstructor } from "../net/NetRelay";
+import { appShareUrl } from "../share";
 import { useAuth } from "../context/auth";
 import { useToast } from "../context/toast";
 import { errorMessage, formatScore } from "../util";
@@ -35,7 +37,7 @@ import {
 } from "../leaderboard";
 
 export type GamePlayerGame = Pick<Game, "id" | "title" | "width" | "height"> &
-  Partial<Pick<Game, "playUrl" | "version" | "published" | "isOwner" | "leaderboard" | "actions" | "controlsHint">>;
+  Partial<Pick<Game, "playUrl" | "version" | "published" | "isOwner" | "leaderboard" | "actions" | "controlsHint" | "multiplayer">>;
 
 /** F009: how long the one-time "See and change the controls" hint stays up. */
 export const CONTROLS_HINT_MS = 8000;
@@ -57,7 +59,20 @@ export type GamePlayerProps = {
   /** F005: after "Set as thumbnail" from the screenshot tray (owner only). */
   onGameUpdated?: (game: Game) => void;
   className?: string;
+  /** F060: WebSocket constructor for the relay (tests); defaults to the global WebSocket. */
+  WebSocketImpl?: NetSocketConstructor;
 };
+
+/** F060: the text of the net chip in the player toolbar. */
+export function netChipText(room: Pick<NetRoomView, "code" | "peers" | "maxPlayers">): string {
+  return `Online \u00b7 Room ${room.code} \u00b7 ${room.peers.length}/${room.maxPlayers}`;
+}
+
+/** F060: the invite link (game page URL with ?room=CODE), or null when this host has no web URL to share. */
+export function inviteLink(config: Parameters<typeof appShareUrl>[0], gameId: string, code: string): string | null {
+  const url = appShareUrl(config, `/games/${encodeURIComponent(gameId)}?room=${encodeURIComponent(code)}`);
+  return /^https?:\/\/[^/]/i.test(url) ? url : null;
+}
 
 /** How long `webgame:hello` waits for the cloud save prefetch before answering with local data (GAME_FORMAT v2). */
 export const CLOUD_LOAD_TIMEOUT_MS = 400;
@@ -210,8 +225,18 @@ type GameMessage =
  * Sandboxed iframe player. Untrusted game code runs at an opaque origin and can only talk to us via
  * postMessage; messages are accepted ONLY when `event.source === iframe.contentWindow`.
  */
-export function GamePlayer({ game, onPlayRecorded, onScoreSubmitted, onAchievementUnlocked, onGameUpdated, className = "" }: GamePlayerProps) {
+export function GamePlayer({
+  game,
+  onPlayRecorded,
+  onScoreSubmitted,
+  onAchievementUnlocked,
+  onGameUpdated,
+  className = "",
+  WebSocketImpl,
+}: GamePlayerProps) {
   const api = useApi();
+  const config = useConfig();
+  const location = useLocation();
   const { user, token } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
@@ -238,8 +263,9 @@ export function GamePlayer({ game, onPlayRecorded, onScoreSubmitted, onAchieveme
   const [controlsHinting, setControlsHinting] = useState(false);
 
   // Latest values for the message handler without re-subscribing.
-  const latest = useRef({ user, token, onPlayRecorded, onScoreSubmitted, onAchievementUnlocked, game, defaults, showControls, controlsOpen });
-  latest.current = { user, token, onPlayRecorded, onScoreSubmitted, onAchievementUnlocked, game, defaults, showControls, controlsOpen };
+  const search = location.search;
+  const latest = useRef({ user, token, onPlayRecorded, onScoreSubmitted, onAchievementUnlocked, game, defaults, showControls, controlsOpen, search });
+  latest.current = { user, token, onPlayRecorded, onScoreSubmitted, onAchievementUnlocked, game, defaults, showControls, controlsOpen, search };
   /** Achievement ids already sent (or being sent) by this player instance. */
   const unlocked = useRef(new Set<string>());
   /**
@@ -396,7 +422,45 @@ export function GamePlayer({ game, onPlayRecorded, onScoreSubmitted, onAchieveme
     setReady(false);
     setError(null);
     playRecorded.current = false;
+    gameReady.current = false;
   }, [game.id, game.version, reloadKey]);
+
+  // ---- F060: online multiplayer relay (one per running game frame; the frame itself never opens a socket) ----
+  /** The current frame reported webgame:ready (reset on reload, before the relay effect below runs). */
+  const gameReady = useRef(false);
+  const relay = useRef<NetRelay | null>(null);
+  const [netRoom, setNetRoom] = useState<NetRoomView | null>(null);
+  const [netOnline, setNetOnline] = useState(false);
+  const hasMultiplayer = !!game.multiplayer;
+  const frameKey = `${game.id}|${game.version ?? ""}|${reloadKey}`;
+  const frameKeyRef = useRef(frameKey);
+  frameKeyRef.current = frameKey;
+  const wsImpl = useRef(WebSocketImpl);
+  wsImpl.current = WebSocketImpl;
+  useEffect(() => {
+    const gameId = game.id;
+    const r = new NetRelay({
+      unavailable: !token ? "signin" : !hasMultiplayer ? "unsupported" : null,
+      getTicket: () => api.createNetTicket(gameId),
+      socketUrl: (ticket) => api.netSocketUrl(gameId, ticket),
+      deliver: (msg) => iframeRef.current?.contentWindow?.postMessage(netRecv(msg), "*"),
+      onRoom: (room) => setNetRoom(room),
+      onStatus: (status) => setNetOnline(status === "online"),
+      WebSocketImpl: wsImpl.current,
+    });
+    relay.current = r;
+    setNetRoom(null);
+    setNetOnline(false);
+    // A sign-in change while the same game keeps running: it gets the new status straight away.
+    if (gameReady.current) r.announce(null);
+    const myFrame = frameKey;
+    return () => {
+      if (relay.current === r) relay.current = null;
+      // Same frame (sign-in or multiplayer change): tell the game its connection is gone. Reload / unmount: just close.
+      if (frameKeyRef.current === myFrame) r.shutdown();
+      else r.dispose();
+    };
+  }, [api, game.id, frameKey, token, hasMultiplayer]);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -513,9 +577,16 @@ export function GamePlayer({ game, onPlayRecorded, onScoreSubmitted, onAchieveme
           }
           return;
         }
+        case "webgame:net-send": {
+          relay.current?.handleGameMessage((data as { msg?: unknown }).msg);
+          return;
+        }
         case "webgame:ready": {
           setReady(true);
           setError(null);
+          // F060: the net status (and an invite from ?room=CODE) for every game boot.
+          gameReady.current = true;
+          relay.current?.announce(new URLSearchParams(latest.current.search).get("room"));
           // F009: the one-time "See and change the controls" hint (games with actions only).
           if (latest.current.defaults.length > 0 && !latest.current.controlsOpen && takeControlsHint(g.id)) setControlsHinting(true);
           if (playRecorded.current) return;
@@ -708,6 +779,23 @@ export function GamePlayer({ game, onPlayRecorded, onScoreSubmitted, onAchieveme
     }
   };
 
+  const copyInvite = async () => {
+    const room = netRoom;
+    if (!room) return;
+    const link = inviteLink(config, game.id, room.code);
+    const text = link ?? room.code;
+    try {
+      const clip = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+      if (!clip || typeof clip.writeText !== "function") throw new Error("Clipboard unavailable");
+      await clip.writeText(text);
+      if (link) toast.success("Invite link copied");
+      else toast.success("Room code copied", room.code);
+    } catch {
+      toast.show({ kind: "info", title: link ? "Copy this invite link" : "Room code", message: text, duration: 10_000 });
+    }
+  };
+  const showNetChip = netOnline && netRoom !== null;
+
   const w = game.width > 0 ? game.width : 16;
   const h = game.height > 0 ? game.height : 9;
 
@@ -760,6 +848,17 @@ export function GamePlayer({ game, onPlayRecorded, onScoreSubmitted, onAchieveme
       </span>
       <div className="pf-player__bar">
         <span className="pf-player__title">{game.title}</span>
+        {showNetChip && netRoom && (
+          <div className="pf-netchip">
+            <span className="pf-netchip__text" role="status">
+              <span className="pf-netchip__dot" aria-hidden="true" />
+              {netChipText(netRoom)}
+            </span>
+            <button type="button" className="pf-btn pf-btn--ghost pf-btn--sm pf-netchip__copy" onClick={() => void copyInvite()}>
+              Copy invite link
+            </button>
+          </div>
+        )}
         <div className="pf-player__controls">
           <button type="button" className="pf-iconbtn" onClick={() => setReloadKey((k) => k + 1)} aria-label="Restart game" title="Restart">
             ↻

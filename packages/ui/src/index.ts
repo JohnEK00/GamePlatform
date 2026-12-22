@@ -3,7 +3,7 @@ export { WebGameApp, WebGameProviders, WebGameRoutes } from "./WebGameApp";
 export type { WebGameAppProps } from "./WebGameApp";
 
 // API
-export { ApiClient, ApiError, isApiError, buildQuery, resolveApiUrl, parseRetryAfter, rateLimitMessage, KEEPALIVE_MAX_BODY_BYTES } from "./api/client";
+export { ApiClient, ApiError, isApiError, buildQuery, resolveApiUrl, parseRetryAfter, rateLimitMessage, KEEPALIVE_MAX_BODY_BYTES, toWebSocketUrl } from "./api/client";
 export type { ApiClientOptions } from "./api/client";
 export {
   normalizeComment,
@@ -53,6 +53,8 @@ export {
   GAME_LEADERBOARD_THROTTLE_MAX,
   GAME_LEADERBOARD_THROTTLE_WINDOW_MS,
   CONTROLS_HINT_MS,
+  netChipText,
+  inviteLink,
 } from "./components/GamePlayer";
 export { FavoritesProvider, FavoriteButton, useFavorites } from "./components/Favorite";
 export type { FavoriteButtonProps, FavoriteState, FavoritesApi } from "./components/Favorite";
@@ -218,6 +220,20 @@ export type { CodeEditorHandle, CodeEditorProps } from "./studio/CodeEditor";
 export type { GamePlayerProps, GamePlayerGame } from "./components/GamePlayer";
 export { GameCard, GameCardSkeleton, GameGrid } from "./components/GameCard";
 export type { GameCardProps, GameCardHighlight } from "./components/GameCard";
+// F060: online multiplayer (parent-side relay and badges)
+export {
+  NetRelay,
+  parseNetClientMessage,
+  normalizeRoomCode,
+  netRecv,
+  netStatusMsg,
+  NET_SEND_MAX_BYTES,
+  NET_QUEUE_MAX,
+  ROOM_CODE_ALPHABET,
+} from "./net/NetRelay";
+export type { NetStatus, NetUnavailableReason, NetPeer, NetRoomView, NetClientMessage, NetSocket, NetSocketConstructor, NetRelayOptions } from "./net/NetRelay";
+export { MultiplayerBadge, multiplayerOf, multiplayerLabel, multiplayerSpoken } from "./components/MultiplayerBadge";
+export type { MultiplayerBadgeProps } from "./components/MultiplayerBadge";
 export { RelatedGames, RELATED_GAMES_LIMIT } from "./components/RelatedGames";
 export { VersionHistory } from "./components/VersionHistory";
 export type { VersionHistoryProps } from "./components/VersionHistory";

@@ -63,6 +63,7 @@ import type {
   ThreadState,
   PlayResponse,
   PreviewTokenResponse,
+  NetTicketResponse,
   RatingResponse,
   RegisterRequest,
   Score,
@@ -211,6 +212,21 @@ export function resolveApiUrl(baseUrl: string, path: string | null | undefined):
   if (/^[a-z][a-z0-9+.-]*:/i.test(path) || path.startsWith("//")) return path;
   const base = baseUrl.replace(/\/+$/, "");
   return base + (path.startsWith("/") ? path : `/${path}`);
+}
+
+/**
+ * F060: the WebSocket URL for an API `path`. An absolute http(s) base maps to ws(s); an empty or relative base is
+ * resolved against `origin` (defaults to `window.location`), whose http(s) scheme maps the same way.
+ */
+export function toWebSocketUrl(baseUrl: string, path: string, origin?: string): string {
+  let base = (baseUrl ?? "").trim().replace(/\/+$/, "");
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(base)) {
+    const o = origin ?? (typeof window !== "undefined" && window.location ? window.location.origin : "");
+    const root = o.replace(/\/+$/, "");
+    base = base.startsWith("//") ? `${root.split("//")[0]}${base}` : `${root}${base && !base.startsWith("/") ? "/" : ""}${base}`;
+  }
+  const full = base + (path.startsWith("/") ? path : `/${path}`);
+  return full.replace(/^https:/i, "wss:").replace(/^http:/i, "ws:");
 }
 
 type RequestOptions = {
@@ -463,6 +479,14 @@ export class ApiClient {
   /** Owner-only: mint a short-lived preview token for an unpublished game. Never put the session token in an iframe URL. */
   createPreviewToken(id: string): Promise<PreviewTokenResponse> {
     return this.request(`/api/games/${encodeURIComponent(id)}/preview-token`, { method: "POST" });
+  }
+  /** F060: a single-use, 30 s ticket for the game's relay socket (auth). 404 not visible, 409 no multiplayer, 429. */
+  createNetTicket(id: string): Promise<NetTicketResponse> {
+    return this.request(`/api/games/${encodeURIComponent(id)}/net/ticket`, { method: "POST" });
+  }
+  /** F060: `ws(s)://…/api/games/{id}/net?ticket=…` for the relay socket, derived from baseUrl (see `toWebSocketUrl`). */
+  netSocketUrl(id: string, ticket: string): string {
+    return toWebSocketUrl(this.baseUrl, `/api/games/${encodeURIComponent(id)}/net${buildQuery({ ticket })}`);
   }
   rateGame(id: string, score: number): Promise<RatingResponse> {
     return this.request(`/api/games/${encodeURIComponent(id)}/rating`, { method: "PUT", json: { score } });

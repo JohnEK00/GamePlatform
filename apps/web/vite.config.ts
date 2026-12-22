@@ -123,8 +123,12 @@ export default defineConfig(({ command }) => ({
     // Keep Host as localhost:5173 (changeOrigin: false) so the backend's player page references
     // {ORIGIN}=http://localhost:5173 and engine/bundle requests also flow through this proxy.
     // Only /games/{id}/files/* is proxied: /games/{id} itself is an SPA route.
+    // F060: `/api` also carries the multiplayer relay WebSocket (GET /api/games/{id}/net), hence `ws: true`.
     proxy: Object.fromEntries(
-      ["/api", "/play", "/runtime", "^/games/[^/]+/files/", "/media"].map((p) => [p, { target: BACKEND, changeOrigin: false }]),
+      ["/api", "/play", "/runtime", "^/games/[^/]+/files/", "/media"].map((p) => [
+        p,
+        { target: BACKEND, changeOrigin: false, ...(p === "/api" ? { ws: true } : {}) },
+      ]),
     ),
   },
   preview: { port: 4173 },
