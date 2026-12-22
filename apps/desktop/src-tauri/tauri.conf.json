@@ -32,7 +32,7 @@
         "img-src": "'self' asset: http://asset.localhost http: https: data: blob:",
         "media-src": "'self' http: https: data: blob:",
         "font-src": "'self' data:",
-        "connect-src": "'self' ipc: http://ipc.localhost http://localhost:* http://127.0.0.1:* http: https: ws://localhost:*",
+        "connect-src": "'self' ipc: http://ipc.localhost http://localhost:* http://127.0.0.1:* http: https: ws://localhost:* ws://127.0.0.1:* ws: wss:",
         "frame-src": "http://localhost:* http://127.0.0.1:* http: https:",
         "object-src": "'none'",
         "base-uri": "'self'",

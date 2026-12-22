@@ -26,10 +26,14 @@ function allows(directive: string, url: string): boolean {
   const u = new URL(url);
   return sources(directive).some((src) => {
     if (/^[a-z][a-z0-9+.-]*:$/i.test(src)) {
-      // A scheme source; "http:" also matches https (CSP3 upgrade rule).
-      return u.protocol === src || (src === "http:" && u.protocol === "https:");
+      // A scheme source; "http:" also matches https and "ws:" matches wss (CSP3 upgrade rule).
+      return (
+        u.protocol === src ||
+        (src === "http:" && u.protocol === "https:") ||
+        (src === "ws:" && u.protocol === "wss:")
+      );
     }
-    const m = /^(https?):\/\/([^/:]+)(?::(\d+|\*))?$/.exec(src);
+    const m = /^(https?|wss?):\/\/([^/:]+)(?::(\d+|\*))?$/.exec(src);
     if (!m) return false;
     if (`${m[1]}:` !== u.protocol || m[2] !== u.hostname) return false;
     return m[3] === "*" || (m[3] ?? "") === u.port;
@@ -60,6 +64,33 @@ describe("tauri.conf.json CSP (F016 controls sync)", () => {
 
   it.each(servers)("frame-src allows game iframes served by %s", (input) => {
     expect(allows("frame-src", `${normalizeServerUrl(input)}/play/g_123/`)).toBe(true);
+  });
+
+  // F060: GamePlayer (in the app window, never the iframe) opens {server}/api/games/{id}/net?ticket=... over
+  // ws:// for http servers and wss:// for https servers.
+  it.each(servers)("connect-src allows the F060 net WebSocket to %s", (input) => {
+    const server = normalizeServerUrl(input)!;
+    const wsUrl = `${server.replace(/^http/, "ws")}/api/games/g_123/net?ticket=t_abc`;
+    expect(allows("connect-src", wsUrl)).toBe(true);
+  });
+
+  it("connect-src lists ws://localhost:*, ws://127.0.0.1:*, ws: and wss: explicitly (F060)", () => {
+    // Explicit, not via the CSP3 rule that lets http(s) sources match ws(s), which WebViews apply unevenly.
+    expect(sources("connect-src")).toEqual(
+      expect.arrayContaining(["ws://localhost:*", "ws://127.0.0.1:*", "ws:", "wss:"]),
+    );
+  });
+
+  it("F060 did not loosen the other directives", () => {
+    expect(csp["default-src"]).toBe("'self' ipc: http://ipc.localhost");
+    expect(csp["script-src"]).toBe("'self'");
+    expect(csp["frame-src"]).toBe("http://localhost:* http://127.0.0.1:* http: https:");
+    expect(csp["object-src"]).toBe("'none'");
+    for (const d of Object.keys(csp).filter((k) => k !== "connect-src")) {
+      expect(sources(d)).not.toContain("ws:");
+      expect(sources(d)).not.toContain("wss:");
+      expect(sources(d)).not.toContain("*");
+    }
   });
 
   it("does not fall back to default-src for connections (which would block the server)", () => {
