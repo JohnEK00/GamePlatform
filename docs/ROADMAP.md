@@ -5,7 +5,17 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 
 **Direction (2026-11-17, set by the user):** new work should improve the **platform itself**: more pages, UI improvements, public profile pages, and letting people post. Platform items (profiles, posts, home and discovery, navigation and search, new pages) come first. Engine-only and notification-plumbing items (F025, F026) move to the bottom. Creation tools (F011, F014) and the desktop library (F010) sit in between.
 
-**Cycle plan (2026-12-22):** F040 + F042b shipped. This round is **F053** (edit posts and replies) as one S round ([spec](features/F053-edit-posts-and-replies.md)).
+**Cycle plan (2026-12-22, second round):** F053 shipped. UI-POLISH-2 ([design](design/UI-POLISH-2.md)) is being implemented. The next round is **F056** (item actions menu) as one S round, frontend plus desktop test updates ([spec](features/F056-item-actions-menu.md), [design](design/F056-item-actions-menu.md)). **It starts after UI-POLISH-2 merges**, because both edit `PostCard`, `PostThread`, `CommentItem`, `Report` and `styles.css`.
+- **Why now:** AUDIT-2026-12-21-2 M1 (rows of six to eight equal-weight controls, two to three rows on phones), M2 (Block + Report split at 375 px), M6 (heart and Reply order) and L7 all close with it. F053 just added one more inline button, and F055 and F057 would each add another. Doing F056 first means they add a menu item instead.
+- **Decisions (the design's open questions):**
+  - **Delete stays inline for moderators** too: one rule, `canDelete` means inline.
+  - **Copy link** on replies and comments is in scope; it's always present, so every item has the same row.
+  - **F053's Edit moves into the menu** (first in the You group); the editor returns focus to `⋯`.
+  - **Report** has one rule everywhere: not yours (so signed-out visitors now see `Report comment`, with the log-in toast).
+  - **No Unblock in the menu**; one model at every width; no API change.
+- **Next after this cycle:** **F055 + F057** as one M round (two S items; each adds one menu item, and their backend files don't overlap: post saves vs comment edits), then **F054** (#tags in posts, M).
+
+**Earlier cycle (2026-12-22):** F040 + F042b shipped. That round was **F053** (edit posts and replies) as one S round ([spec](features/F053-edit-posts-and-replies.md)). **Shipped 2026-12-22.**
 - **Why now:** it is the most common request on any posting platform, and the last missing basic of posts and replies. F040 + F042b were waiting on the same components (`PostCard`, `PostReplyItem`) and have shipped.
 - **Decisions:**
   - **Who and when:** the author only (admins delete, as today), for 24 hours after `createdAt`. `Post.canEdit`/`PostReply.canEdit` tell the client.
@@ -297,10 +307,10 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F042b | Block users, part 2: block from posts, replies and comments; hide blocked curators' collections; `Blocked` on follower lists (F042 follow-up; one round with F040) | S | shipped |
 | F040 | Post threads 2: mute a post's notifications and hearts on replies (with F042b) | S | shipped |
 | F053 | Edit posts and replies: a 24-hour edit window with an `Edited` label, mentions re-resolved | S | shipped |
-| F054 | #tags in posts: link `#tag` to tag pages, and a Posts section on tag pages | M | proposed |
+| F056 | Item actions menu: one `⋯` menu for Report, Block, Mute and Pin on posts, replies and comments | S | specced |
 | F055 | Saved posts: bookmark posts privately and read them on a `/me/saved` page | S | proposed |
-| F056 | Item actions menu: one `⋯` menu for Report, Block, Mute and Pin on posts, replies and comments | S | proposed |
 | F057 | Edit comments: the F053 edit window, label and mention diff for game comments and comment replies | S | proposed |
+| F054 | #tags in posts: link `#tag` to tag pages, and a Posts section on tag pages | M | proposed |
 | F051 | Share a screenshot as a post: pick one of your F015 screenshots in the composer (F038 follow-up) | S | proposed |
 | F047 | Curated home picks: admin-chosen Featured games on the home page | S | proposed |
 | F027 | Featured screenshots: owners pin up to 3 shots on the game page | S | proposed |
@@ -937,9 +947,17 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
   - Saves are private: no counts, no notifications, never visible to the author. Blocked authors' saved posts stay listed and collapse (F042a). Deleted posts drop out by cascade.
 - **User value**: players keep dev logs, tips and links to come back to, and creators' posts get a second life beyond the feed. It's a new personal page built entirely from existing post cards.
 - **Areas**: backend (one table, three endpoints, a plan test), frontend (toggle on `PostCard`, one page, nav links), desktop (menu item, verification). No engine changes.
-- **Depends on**: F030, F038, F042a.
+- **Depends on**: F030, F038, F042a, F056.
+- **Note (2026-12-22, F056):** under the F056 row rule the toggle is a `Save post` / `Unsave post` entry in the post's More actions menu (You group), not an inline button.
 
-### F056: Item actions menu (S, proposed; added 2026-12-21; follow-up to F040/F042b)
+### F056: Item actions menu (S, specced 2026-12-22 → [spec](features/F056-item-actions-menu.md), [design](design/F056-item-actions-menu.md); added 2026-12-21; follow-up to F040/F042b)
+- **Specced 2026-12-22.** Changes from the pitch:
+  - **Edit moves in too:** F053 shipped an inline `Edit`; it becomes the first item of the You group, and the editor returns focus to `⋯`.
+  - **Moderate group:** the comment owner tools (`Pin`, `Lock replies`) move into the menu; `Mute thread` joins `Mute post`.
+  - **Comments:** the heart now comes before `Reply` (audit M6). The post thread heading becomes `Replies` + a muted count (audit L7).
+  - **Report** is shown on every item that isn't yours, signed out included (the log-in toast).
+  - **Shared pieces:** `useMenuButton` (extracted from the user menu), `useCopyLink` (extracted from `CopyLinkButton`), `useBlockItemAction` and `useReportPrompt`.
+  - **Starts after UI-POLISH-2 merges.**
 - **Pitch**:
   - Posts, post replies and comments get one **`⋯`** menu button (`More actions for post by {name}`) at the end of their actions row, following the APG menu-button pattern already used by the F034 user menu (arrow keys, Escape, focus return, 44 px rows on touch).
   - It holds the secondary actions that F040 and F042b added inline: `Report`, `Block @{u}`, `Mute post` (permalink), `Pin to profile`/`Unpin` (your own posts), plus `Copy link`. The row keeps only the heart, replies, `Reply` and `Delete`.
@@ -955,4 +973,5 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
   - Decides what F053 didn't need to: edits under comment mode `off` or `repliesOnly` (F020), slow mode (edits don't count), a pinned comment (stays pinned) and a thread lock (F017; refused, like replies on locked posts).
 - **User value**: comments are where most players talk about games; fixing a typo shouldn't mean losing hearts, replies or a pin.
 - **Areas**: backend (one endpoint, `comments.edited_at`, the mention diff for comments, plan test), frontend (`CommentItem` Edit and an inline editor on the F053 pattern), desktop (verification). No engine changes.
-- **Depends on**: F006, F017, F020, F046, F053.
+- **Depends on**: F006, F017, F020, F046, F053, F056.
+- **Note (2026-12-22, F056):** `Edit` is the first entry of the comment's More actions menu (You group), as F056 does for posts and replies; the editor returns focus to `⋯`.
