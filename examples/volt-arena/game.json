@@ -1,0 +1,27 @@
+{
+  "name": "Volt Arena",
+  "entry": "main.js",
+  "width": 640,
+  "height": 360,
+  "engine": "1",
+  "description": "A top-down twin-stick arena shooter for 2-4 players online. Dash between cover, grab shields and rapid-fire cells, and be first to 10 eliminations before the 3-minute clock runs out. Play offline against 1-3 bots.",
+  "controls": "WASD/arrows or left stick move. Mouse or right stick aims. Click/Space/RT fire, Shift/right click/LB dash. Backspace/Start menu, P photo, M mute. Touch: left thumb moves, right thumb aims and fires, the round button dashes. Remap keys with the controls panel.",
+  "multiplayer": { "mode": "pvp", "minPlayers": 2, "maxPlayers": 4 },
+  "actions": [
+    { "id": "up", "name": "Move up", "keys": ["KeyW", "ArrowUp"], "gamepad": ["Up"] },
+    { "id": "down", "name": "Move down", "keys": ["KeyS", "ArrowDown"], "gamepad": ["Down"] },
+    { "id": "left", "name": "Move left", "keys": ["KeyA", "ArrowLeft"], "gamepad": ["Left"] },
+    { "id": "right", "name": "Move right", "keys": ["KeyD", "ArrowRight"], "gamepad": ["Right"] },
+    { "id": "fire", "name": "Fire", "keys": ["Mouse0", "Space", "KeyJ"], "gamepad": ["RT", "RB"] },
+    { "id": "dash", "name": "Dash", "keys": ["ShiftLeft", "Mouse2", "KeyK"], "gamepad": ["LB", "A"] },
+    { "id": "menu", "name": "Menu", "keys": ["Backspace", "KeyO"], "gamepad": ["Start"] },
+    { "id": "photo", "name": "Screenshot", "keys": ["KeyP"], "gamepad": ["Back"] },
+    { "id": "mute", "name": "Mute", "keys": ["KeyM"] }
+  ],
+  "leaderboard": { "order": "desc", "format": "number", "label": "Eliminations" },
+  "achievements": [
+    { "id": "first_zap", "name": "First Zap", "description": "Score your first elimination." },
+    { "id": "arc_streak", "name": "Arc Streak", "description": "Eliminate 3 opponents without being eliminated." },
+    { "id": "arena_champion", "name": "Arena Champion", "description": "Win a match, online or against bots." }
+  ]
+}
