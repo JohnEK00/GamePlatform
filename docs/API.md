@@ -3325,3 +3325,153 @@ When an edit changes the body, its mentions are resolved again from the new body
 ### Privacy
 - Earlier versions of a post or reply aren't stored, except the reported text in a report, which only admins see.
 - `editedAt` is public, like `createdAt`. `canEdit` describes only the caller.
+
+## F055 additions
+Saved posts: a private bookmark on posts and a list of the caller's saved posts. Spec: `docs/features/F055-saved-posts-and-comment-edits.md` (Part A), whose § 0 settles every ambiguity. All earlier rules apply. There are three new endpoints, one new `Post` field and one new rate-limit bucket. Saving is private: nothing about a save is ever shown to anyone but the saver.
+
+### Types
+```ts
+type Post = {
+  ...F053,
+  saved: boolean;               // the viewer saved this post; false when anonymous
+}
+
+type PostSaveResponse = { saved: boolean }     // the caller's save of that post after the request
+
+type SavedPost = {
+  post: Post;                   // as the caller sees it (saved: true)
+  savedAt: string;              // when the caller saved it (RFC3339 millis Z)
+}
+
+type SavedPostsPage = {
+  items: SavedPost[];           // newest save first
+  nextCursor: string | null;    // opaque; null when there are no more items
+}
+```
+- `saved` is returned by **every** response that returns a `Post` (lists, the feed, pinned posts, the permalink, create, edit, lock and pin responses, and `SavedPost.post`).
+- Clients must treat a missing `saved` as "not supported" (no Save control).
+
+### Endpoints
+| Method | Path | Body / Query | Response |
+|---|---|---|---|
+| PUT 🔒 | /api/posts/{id}/save | – | 200 `PostSaveResponse` (`saved: true`) |
+| DELETE 🔒 | /api/posts/{id}/save | – | 200 `PostSaveResponse` (`saved: false`) |
+| GET 🔒 | /api/users/me/saved-posts | `cursor`, `limit` | 200 `SavedPostsPage` |
+
+**`PUT /api/posts/{id}/save`** (idempotent), checked in this order:
+1. Auth → 401.
+2. Unknown post → 404 `not_found` `Post not found`.
+3. `Limit::PostSave` → 429 `rate_limited` with `Retry-After`.
+4. In one transaction:
+   1. already saved → 200 `{ saved: true }`, and nothing changes (the save keeps its place in the list);
+   2. the caller already has **1,000** saves → 422 `validation` `You can save at most 1000 posts`;
+   3. the post was deleted meanwhile → 404 `Post not found`;
+   4. otherwise the save is stored with `savedAt` = now.
+5. 200 `{ saved: true }`.
+
+It is never refused by a block in either direction (API § F042 "Never refused by a block" gains post saves). It is allowed on your own posts. It writes no notification, no feed or activity event, and no counter.
+
+**`DELETE /api/posts/{id}/save`** (idempotent):
+1. Auth → 401.
+2. `Limit::PostSave` → 429.
+3. The caller's save of that post is removed if it exists.
+4. 200 `{ saved: false }`, whether or not a save or the post existed.
+
+**`GET /api/users/me/saved-posts`**, checked in this order:
+1. Auth → 401.
+2. `cursor`: absent or blank → the first page; otherwise a positive decimal integer, else 400 `bad_request` `cursor must be a positive integer`. Cursors are opaque; clients must not build or parse them.
+3. `limit`: 1–50, clamped, default 20; a non-integer → 400 `bad_request` `limit must be an integer`.
+4. 200 `SavedPostsPage`: the caller's saves, **newest save first** (unsaving and saving again moves a post to the top), strictly after `cursor`. `nextCursor` is set from the page's last row when more rows exist, else `null`.
+
+- **Deleted posts** drop out at once (the save is removed with the post). A post deleted between the two reads of one request is skipped without changing `nextCursor`, so a page can be shorter than `limit`.
+- **Blocks don't filter the list.** Posts by users the caller blocked are returned like everywhere else; clients collapse them (F042).
+- Only the caller's own saves are ever listed. No endpoint lists anyone else's.
+- No rate limit.
+
+### Rate limits
+- **`Limit::PostSave`: 120 per 10 minutes, per user**, shared by `PUT` and `DELETE /api/posts/{id}/save`. Separate from `Limit::Save` (cloud game saves) and `Limit::Heart`.
+
+### Web clients
+- Posts have **`Save post`** / **`Unsave post`** in their More actions menu (`⋯`, F056) for signed-in users. Toasts: `Post saved` (action `View saved posts`), `Removed from saved posts` (action `Undo`).
+- **`/me/saved`** (`Saved posts`, signed in): the saved posts, newest first, 20 at a time with `Load more`. It is linked from the account menu and the menu sheet.
+- **Desktop:** View → **Saved posts** opens `/me/saved`.
+
+### Privacy
+- Saves are private to the saver: there are no save counts, no notifications, no feed items, and no endpoint or admin view that shows who saved what.
+- `Post.saved` describes only the caller. Deleting your account deletes your saves.
+
+## F057 additions
+Editing game comments and comment replies. Spec: `docs/features/F055-saved-posts-and-comment-edits.md` (Part B), whose § 0 settles every ambiguity. All earlier rules apply, including F006 (body rules, threads), F017 (locks, owner tools), F018 (thread mutes), F020 (comment modes, slow mode), F042 (blocks), F046 (mentions) and F053 (edit window, mention diff, report snapshot). There is one new endpoint, and there are new fields on `Comment`. `Report` changes for `comment` reports.
+
+### Types
+```ts
+type Comment = {
+  ...F046,
+  editedAt: string | null;      // last edit that changed the text (RFC3339 millis Z); null = never edited
+  canEdit: boolean;             // the viewer is the author, createdAt is less than 24 hours ago, and either the viewer
+                                // is the game's current owner or an admin, or the game's comment mode isn't "off" and
+                                // the comment's thread isn't locked; false when anonymous
+}
+
+type EditCommentRequest = {
+  body: string;                 // the whole new text (F006 comment body rules)
+  baseEditedAt?: string | null; // the editedAt the editor was opened with; absent = null
+}
+
+type Report = {
+  ...F053,
+  targetText: string | null;      // now also for comment reports created since F057: the whole comment at report time
+  targetEditedAt: string | null;  // now also for comment reports: the comment's current editedAt while it exists
+}
+```
+- `editedAt` and `canEdit` are returned on **every** `Comment`: list pages (threads, previews, pinned), `GET /api/comments/{id}` (comment and thread), `GET /api/comments/{id}/replies`, create and edit responses.
+- Clients must treat a missing `canEdit` as `false` (no Edit) and a missing `editedAt` as `null` (no label).
+
+### Endpoints
+| Method | Path | Body | Response |
+|---|---|---|---|
+| PATCH 🔒 author | /api/comments/{id} | `EditCommentRequest` | 200 `Comment` (as the author sees it) |
+
+**`PATCH /api/comments/{id}`**, checked in this order:
+1. Auth → 401.
+2. Malformed JSON → 400 `bad_request`. Not an object, `body` missing, or a field with the wrong JSON type → 422 `validation` (JSON extractor), as for create.
+3. Unknown comment, or its game isn't visible to the caller (unpublished and not theirs) → 404 `not_found` `Comment not found`.
+4. The caller isn't the comment's author → 403 `forbidden` (the game's owner and admins included).
+5. `Limit::PostEdit` → 429 `rate_limited` with `Retry-After`.
+6. `createdAt` is 24 hours ago or more → 422 `validation` `Comments can be edited for 24 hours after posting`.
+7. A block in either direction between the caller and the game's owner or, for a reply, the thread root's author or the `replyTo` user → 403 `forbidden` `You can't interact with this user` (F042; the table in API § F042 "Interaction rule" gains this row).
+8. The game's comment mode is `off` and the caller is neither the game's current owner nor an admin → 422 `Comments are turned off for this game`. Mode `repliesOnly` doesn't refuse edits, top-level included.
+9. The comment's thread is locked (the root's lock; it applies to the root and every reply) and the caller is neither the game's current owner nor an admin → 422 `This thread is locked`.
+10. Body rules (F006): trimmed, 1–2000 code points → else 422 `Comment must be 1-2000 characters`.
+11. In one transaction:
+    1. the comment is gone → 404 `Comment not found`; the window closed meanwhile → 422 (step 6); the thread was locked meanwhile → 422 (step 9);
+    2. the stored `editedAt` differs from `baseEditedAt` → 409 `conflict` `This comment was changed somewhere else. Close the editor and try again.`;
+    3. **no change** (the trimmed body equals the stored body) → 200 with the comment as stored; `editedAt` is unchanged and nothing else happens;
+    4. otherwise the body is written, `editedAt` = now, and mentions are re-resolved (below).
+12. 200 `Comment`.
+
+- **Slow mode** (F020) doesn't apply to edits: they neither wait nor restart the interval, and `waitSecs` is unaffected.
+- A comment's pin, lock, hearts, replies, `parentId`, `replyTo`, `createdAt` and position in every order are unchanged. A pinned comment stays pinned.
+- No notification is written about the edit itself. Notification and mute-list excerpts read the current text.
+
+### Mentions on comment edit (F046 and F053)
+The F053 rules ("Mentions on edit") apply to comments. When the text changes, mentions are resolved again. Added users get a `mention` notification under the F046 rules for comments (the same group, `mentionIn: "comment"`, thread mutes, the `mentions` setting, blocks, `Limit::MentionNotify`, nothing on unpublished games), with at most one per user and comment ever. Removed users lose their unread one. The F046 skip list applies as on create:
+- a top-level comment never mention-notifies the game's owner;
+- a reply never mention-notifies the thread root's author or the `replyTo` user.
+
+### Changed endpoints
+- Every endpoint that returns `Comment`: gains `editedAt` and `canEdit`.
+- `POST /api/reports` with `targetType: "comment"`: stores `targetText` (the whole comment). `GET /api/admin/reports` and `POST /api/admin/reports/{id}/resolve`: `targetEditedAt` is now also set for `comment` reports.
+
+### Rate limits
+- **`Limit::PostEdit`** (30 per 10 minutes, per user) is now shared by `PATCH /api/posts/{id}`, `PATCH /api/post-replies/{id}` and `PATCH /api/comments/{id}`. Comment edits don't spend `Limit::Comment`. A no-op save spends a token.
+
+### Web clients
+- Your own comments and comment replies have **`Edit`** in their More actions menu (`⋯`, F056) for 24 hours, unless comments are off or the thread is locked (owners and admins excepted). It opens an inline editor with `Cancel` and `Save`, and the toast is `Comment updated`.
+- Edited comments show **`Edited`** after the time, with the edit time as a tooltip and for screen readers.
+- The admin report queue quotes the reported comment text and notes when it was edited after it was reported.
+- **Desktop:** the same UI. No desktop-specific behaviour.
+
+### Privacy
+- Earlier versions of a comment aren't stored, except the reported text in a report, which only admins see.
+- `editedAt` is public, like `createdAt`. `canEdit` describes only the caller.

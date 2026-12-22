@@ -5,7 +5,26 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 
 **Direction (2026-11-17, set by the user):** new work should improve the **platform itself**: more pages, UI improvements, public profile pages, and letting people post. Platform items (profiles, posts, home and discovery, navigation and search, new pages) come first. Engine-only and notification-plumbing items (F025, F026) move to the bottom. Creation tools (F011, F014) and the desktop library (F010) sit in between.
 
-**Cycle plan (2026-12-22, second round):** F053 shipped. UI-POLISH-2 ([design](design/UI-POLISH-2.md)) is being implemented. The next round is **F056** (item actions menu) as one S round, frontend plus desktop test updates ([spec](features/F056-item-actions-menu.md), [design](design/F056-item-actions-menu.md)). **It starts after UI-POLISH-2 merges**, because both edit `PostCard`, `PostThread`, `CommentItem`, `Report` and `styles.css`.
+**Cycle plan (2026-12-22, third round):** F056 (item actions menu) is being implemented. The next round is **F055 + F057** (saved posts, and edit comments) as one M round, with one spec ([spec](features/F055-saved-posts-and-comment-edits.md)) and one migration (`0038_f055_f057.sql`). **It starts after F056 merges**: each item adds one entry to the F056 `⋯` menu, never an inline button.
+- **Why now:** the standing direction is platform pages, posts and profiles. F055 adds a new personal page (`/me/saved`) built from existing post cards. F057 closes the last edit gap: comments are where most players talk, and F053 already covers posts and replies. The backend files don't overlap (post saves against comment edits), so one round fits.
+- **Decisions:**
+  - **F055:**
+    - posts only;
+    - private: no counts, no notifications, never refused by blocks, and the list isn't filtered (blocked authors collapse);
+    - 1,000 saves per user, a keyset cursor with `Load more`, and `Undo` on removal;
+    - its own bucket, `Limit::PostSave` (`Limit::Save` is cloud game saves);
+    - `Save post` / `Unsave post` in the post menu's You group, after Edit;
+    - account menu, menu sheet and desktop View → Saved posts.
+  - **F057:**
+    - mirrors F053: 24 h window, `baseEditedAt` 409, mention diff with group dedupe, `reports.target_text` and `targetEditedAt` for comments, `Limit::PostEdit` shared;
+    - mode `repliesOnly` allows edits, and mode `off` refuses them (owner and admin exempt);
+    - slow mode doesn't apply; a pinned comment stays pinned;
+    - a locked thread freezes every comment in it, the root included (owner and admin exempt);
+    - edits mirror create's block check (game owner, root author, `replyTo`);
+    - the editor is `CommentForm`.
+- **Next after this cycle:** **F054** (#tags in posts, M), then **F051** (share a screenshot as a post, S) with **F047** (curated home picks, S).
+
+**Previous plan (2026-12-22, second round; F056 in progress):** F053 shipped. UI-POLISH-2 ([design](design/UI-POLISH-2.md)) is being implemented. The next round is **F056** (item actions menu) as one S round, frontend plus desktop test updates ([spec](features/F056-item-actions-menu.md), [design](design/F056-item-actions-menu.md)). **It starts after UI-POLISH-2 merges**, because both edit `PostCard`, `PostThread`, `CommentItem`, `Report` and `styles.css`.
 - **Why now:** AUDIT-2026-12-21-2 M1 (rows of six to eight equal-weight controls, two to three rows on phones), M2 (Block + Report split at 375 px), M6 (heart and Reply order) and L7 all close with it. F053 just added one more inline button, and F055 and F057 would each add another. Doing F056 first means they add a menu item instead.
 - **Decisions (the design's open questions):**
   - **Delete stays inline for moderators** too: one rule, `canDelete` means inline.
@@ -308,8 +327,8 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F040 | Post threads 2: mute a post's notifications and hearts on replies (with F042b) | S | shipped |
 | F053 | Edit posts and replies: a 24-hour edit window with an `Edited` label, mentions re-resolved | S | shipped |
 | F056 | Item actions menu: one `⋯` menu for Report, Block, Mute and Pin on posts, replies and comments | S | specced |
-| F055 | Saved posts: bookmark posts privately and read them on a `/me/saved` page | S | proposed |
-| F057 | Edit comments: the F053 edit window, label and mention diff for game comments and comment replies | S | proposed |
+| F055 | Saved posts: bookmark posts privately and read them on a `/me/saved` page (one round with F057) | S | specced |
+| F057 | Edit comments: the F053 edit window, label and mention diff for game comments and comment replies (one round with F055) | S | specced |
 | F054 | #tags in posts: link `#tag` to tag pages, and a Posts section on tag pages | M | proposed |
 | F051 | Share a screenshot as a post: pick one of your F015 screenshots in the composer (F038 follow-up) | S | proposed |
 | F047 | Curated home picks: admin-chosen Featured games on the home page | S | proposed |
@@ -940,7 +959,16 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **Areas**: backend (a parser shared with the client, one table, a tag posts endpoint with plan tests), frontend (linkify extension, tag page section, `#` suggestions reusing the F046 autocomplete), desktop (verification). No engine changes.
 - **Depends on**: F030, F036, F046.
 
-### F055: Saved posts (S, proposed; added 2026-12-21)
+### F055: Saved posts (S, specced 2026-12-22 → [spec](features/F055-saved-posts-and-comment-edits.md), Part A; one round with F057; added 2026-12-21)
+- **Specced 2026-12-22.** Changes from the pitch:
+  - **A menu entry, not a button:** `Save post` / `Unsave post` in the F056 You group, after `Edit`. Toasts: `Post saved` (with `View saved posts`) and `Removed from saved posts` (with `Undo`).
+  - **API:**
+    - `PUT`/`DELETE /api/posts/{id}/save` → `{ saved }`;
+    - `GET /api/users/me/saved-posts?cursor=&limit=` → `{ items: SavedPost[], nextCursor }`, where `SavedPost = { post, savedAt }`;
+    - `Post.saved` on every post response (`false` when anonymous).
+  - **Own bucket:** `Limit::PostSave` (120 per 10 min). `Limit::Save` is cloud game saves.
+  - **Table:** `post_saves` has an integer id as the cursor (re-saving moves a post to the top), `UNIQUE (user_id, post_id)`, and a post-delete index. Migration `0038_f055_f057.sql`.
+  - **Rules:** never refused by blocks, and the list isn't filtered. On the page, unsaving removes the card, and focus goes to the next card's `⋯`.
 - **Pitch**:
   - A `Save` / `Saved` toggle on every post card (signed in), and a private **`/me/saved`** page listing your saved posts, newest save first, 20 at a time with `Load more`, each with `Remove`. Linked from the account menu (`Saved posts`), the menu sheet's You group and desktop View → Saved Posts.
   - `PUT`/`DELETE /api/posts/{id}/save` (idempotent, `Limit::Heart`-sized bucket), `GET /api/users/me/saved?cursor=` (`Post` items as the viewer sees them), and `Post.saved` (signed in; absent elsewhere when anonymous). One table `post_saves (user_id, post_id, created_at)` with a `(user_id, created_at DESC)` index; 1,000 saves at most.
@@ -966,7 +994,14 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **Areas**: frontend (a shared `ItemMenu` component, three item components, styles, DESIGN.md pattern), desktop (verification). No backend or engine changes.
 - **Depends on**: F040/F042b.
 
-### F057: Edit comments (S, proposed; added 2026-12-22 as an F053 follow-up)
+### F057: Edit comments (S, specced 2026-12-22 → [spec](features/F055-saved-posts-and-comment-edits.md), Part B; one round with F055; added 2026-12-22 as an F053 follow-up)
+- **Specced 2026-12-22.** Decisions:
+  - **Comment modes:** `repliesOnly` allows edits, top-level included (it stops new threads only). `off` refuses them with `Comments are turned off for this game`. Owner and admin are exempt.
+  - **Locks, slow mode, pins:** a locked thread refuses edits of every comment in it, the root included (`This thread is locked`; owner and admin exempt; re-checked in the transaction). Slow mode doesn't apply to edits. A pinned comment stays pinned.
+  - **Blocks** mirror create: the game owner, the root author, and the `replyTo` user.
+  - **Mentions** use the F053 diff (now implemented for `comment_mentions`) with the create skip list.
+  - **Reports:** comment reports store `targetText` and get `targetEditedAt` (a third `LEFT JOIN`).
+  - **UI:** `Edit` first in the comment menu's You group. The editor is `CommentForm` (new `shortcutAction` prop). Focus returns to `more-btn-{id}`. The Help entry becomes `Can I edit a post, reply or comment?`.
 - **Pitch**:
   - Authors edit a game comment or comment reply for **24 hours** through `PATCH /api/comments/{id}` (`body`, `baseEditedAt`), with the comment body rules (2,000 code points), `Limit::PostEdit`, `Comment.editedAt`/`canEdit`, and the `Edited` label (F053's `EditedLabel`).
   - Mentions are re-resolved with the F053 diff (`comment_mentions`; group dedupe; unread withdrawals). Reports keep `targetText`.

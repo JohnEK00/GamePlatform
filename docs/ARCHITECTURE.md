@@ -3555,3 +3555,171 @@ One `⋯` More actions menu on posts, post replies and game comments. Spec: `doc
 - **Ownership:**
   - frontend-dev: `itemMenu.ts` (new), `components/useMenuButton.ts` (new), `components/ItemMenu.tsx` (new), `components/useCopyLink.tsx` (new), `components/CopyLinkButton.tsx`, `components/Layout.tsx`, `components/Block.tsx`, `components/Report.tsx`, `components/PostCard.tsx`, `components/PostThread.tsx`, `components/CommentItem.tsx`, `components/Comments.tsx`, `posts.ts`, `blocks.ts`, `pages/HelpPage.tsx`, `styles.css`, `index.ts`, `packages/ui/README.md` and tests.
   - desktop-dev: `src/__tests__/f036.desktop.test.tsx`, `f040.desktop.test.tsx`, `f053.desktop.test.tsx`, `f056.desktop.test.tsx` (new).
+
+## F055 additions
+Saved posts: a private save on posts, `Post.saved`, and the caller's list at `/me/saved`. Spec: `docs/features/F055-saved-posts-and-comment-edits.md` (Part A; § 0 is normative). Contract: API § F055 additions. It ships in one round with F057 (§ F057 additions below), **after F056 has merged**, and both share one migration.
+
+There is one migration, `0038_f055_f057.sql` (both features), after which the next free number becomes `0039`. There is one new rate-limit bucket (`Limit::PostSave`), no new notification kind, no new crates, no engine changes and no Tauri capability changes. The desktop menu gains one forwarded item.
+
+- **Migration `0038_f055_f057.sql`** (verbatim, the whole file):
+  ```sql
+  -- F055 + F057: saved posts and comment edits (docs/ARCHITECTURE.md § F055 additions and § F057 additions).
+
+  -- 1. F055: one row per (user, saved post). The INTEGER PRIMARY KEY is the save order and the list cursor: a post that is
+  --    unsaved and saved again gets a new row and moves to the top. At most 1000 rows per user (checked in Rust).
+  CREATE TABLE post_saves (
+      id         INTEGER PRIMARY KEY,
+      user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      post_id    TEXT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,                                       -- RFC3339 millis Z
+      UNIQUE (user_id, post_id)                                       -- sqlite_autoindex_post_saves_1: Post.saved probes, user-delete cascade
+  );
+  CREATE INDEX idx_post_saves_user_id ON post_saves(user_id, id);     -- the Saved posts list (newest first) and the cap count
+  CREATE INDEX idx_post_saves_post    ON post_saves(post_id);         -- post-delete cascade
+
+  -- 2. F057: the last edit that changed a comment's text (RFC3339 millis Z); NULL = never edited. Read with the row, never
+  --    filtered or sorted on, so no index.
+  ALTER TABLE comments ADD COLUMN edited_at TEXT;
+  ```
+  - No backfill: existing comments have `edited_at` NULL, and nobody has saves.
+  - No triggers and no counters: saves are never counted for display.
+- **Save statements** (verbatim; `routes/saved_posts.rs` (new), and `MY_SAVES_SQL` in `routes/posts.rs`):
+  ```sql
+  -- SAVE_EXISTS_SQL (?1 user, ?2 post): step 1 of the save transaction (BEGIN IMMEDIATE)
+  SELECT 1 FROM post_saves INDEXED BY sqlite_autoindex_post_saves_1 WHERE user_id = ?1 AND post_id = ?2;
+
+  -- SAVE_COUNT_SQL (?1 user): step 2, the 1000 cap
+  SELECT COUNT(*) FROM post_saves INDEXED BY idx_post_saves_user_id WHERE user_id = ?1;
+
+  -- SAVE_INSERT_SQL (?1 user, ?2 post, ?3 now): step 3; 0 rows = the post is gone (404)
+  INSERT INTO post_saves (user_id, post_id, created_at)
+  SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM posts INDEXED BY sqlite_autoindex_posts_1 WHERE id = ?2);
+
+  -- UNSAVE_SQL (?1 user, ?2 post)
+  DELETE FROM post_saves WHERE user_id = ?1 AND post_id = ?2;
+
+  -- SAVED_PAGE_SQL (?1 user, ?2 cursor = the last seen save id, or 9223372036854775807 for the first page, ?3 limit + 1)
+  SELECT s.id, s.post_id, s.created_at
+  FROM post_saves s INDEXED BY idx_post_saves_user_id
+  WHERE s.user_id = ?1 AND s.id < ?2
+  ORDER BY s.id DESC
+  LIMIT ?3;
+
+  -- MY_SAVES_SQL (?1 viewer, ?2 JSON array of the response's distinct post ids): Post.saved, in posts_for
+  SELECT j.value FROM json_each(?2) j
+  CROSS JOIN post_saves s INDEXED BY sqlite_autoindex_post_saves_1 ON s.user_id = ?1 AND s.post_id = j.value;
+  ```
+  - `saved_posts_batch_sql()` = `{POST_SELECT} WHERE p.id IN (SELECT value FROM json_each(?1))` (the feed's post batch form). Rows are mapped back to page order in Rust, and missing posts are skipped.
+  - **Save transaction** (`BEGIN IMMEDIATE`, so two saves by one user serialise and can't pass the cap together): `SAVE_EXISTS_SQL` (a row → commit nothing, 200) → `SAVE_COUNT_SQL` (≥ 1000 → 422) → `SAVE_INSERT_SQL` (0 rows → 404) → commit. The pre-transaction 404 uses `post_meta` (the hearts' lookup).
+  - **List:** `feed::parse_cursor` / `feed::parse_feed_limit` (the same messages) → `SAVED_PAGE_SQL` with `limit + 1` → `saved_posts_batch_sql()` → `posts_for(viewer)`. `nextCursor` = the `limit`th row's id when a `limit + 1`th row exists.
+- **Read path:** `posts_for` gains one statement when the viewer is signed in (`MY_SAVES_SQL`, one primary-key probe per distinct post, next to `MY_HEARTS_SQL`), and `Post` gains `saved: bool`. `POST_SELECT` and every page statement are unchanged, so they keep their plans. ARCHITECTURE § F030 "Read assembly" now reads: … (F031) one `myHeart` query and (F055) one `saved` query when the viewer is signed in, and (F038) one images query.
+- **Rate limit:** `Limit::PostSave` = `(120, 600 s)`, per user (`user:{id}`), charged after the 404 on `PUT` and first on `DELETE`.
+- **Routes** (`routes/mod.rs`): `.route("/posts/{id}/save", put(saved_posts::save_post).delete(saved_posts::unsave_post))` and `.route("/users/me/saved-posts", get(saved_posts::list_saved_posts))` (static, next to `/users/me/history`).
+- **Cost.** A post list adds one batched probe for signed-in viewers. A save is a transaction of three primary-key or index-range statements; the cap count reads at most 1,000 index entries. A list page is one index range of `limit + 1` rows plus the `posts_for` batch.
+- **Plan test** `tests/f055.rs` `f055_query_plans_with_statistics` (populate, `analyze_full`, connections opened before and after `ANALYZE`, real binds):
+  - `SAVE_EXISTS_SQL`: `COVERING INDEX sqlite_autoindex_post_saves_1 (user_id=? AND post_id=?)`. `SAVE_COUNT_SQL`: `COVERING INDEX idx_post_saves_user_id (user_id=?)`. `SAVE_INSERT_SQL`: the `EXISTS` probe by `sqlite_autoindex_posts_1 (id=?)`. `UNSAVE_SQL`: `sqlite_autoindex_post_saves_1 (user_id=? AND post_id=?)`.
+  - `SAVED_PAGE_SQL`: `idx_post_saves_user_id (user_id=? AND rowid<?)` (SQLite may print `id<?`; either is accepted), and no `TEMP B-TREE`.
+  - `MY_SAVES_SQL`: `json_each` outer, then `s` by `sqlite_autoindex_post_saves_1 (user_id=? AND post_id=?)`.
+  - `saved_posts_batch_sql()`: `p` by `sqlite_autoindex_posts_1 (id=?)`. `DELETE FROM post_saves WHERE post_id = ?1` (what the post-delete cascade runs): `idx_post_saves_post (post_id=?)`.
+  - `user_posts_page_sql()` and the feed's post batch keep their plans. No `SCAN` of `post_saves` or `posts`.
+- **Cost test** `f055_cost` (`#[ignore]`, `tests/f055/cost.rs`): the `f053_cost` scale plus 200,000 saves. The F049 method (`F055_BASELINE=1` baseline mode). It asserts the spec § 6 **absolute** median budgets (no ratio-to-baseline budgets), and every request stays under 1 s.
+- **UI** (`@webgame/ui`):
+  - `api/types.ts`, `api/client.ts`: `Post.saved`, `PostSaveResponse`, `SavedPost`, `SavedPostsPage`, `savePost` / `unsavePost` / `listSavedPosts`.
+  - `savedPosts.ts` (new, pure): path, page size, texts, `isValidSavedPost`, Help texts.
+  - `components/useSaveToggle.ts` (new): the optimistic toggle (the `useMuteToggle` pattern) with the toasts and an Undo that survives unmount.
+  - `components/PostCard.tsx`: the `Save post` / `Unsave post` entry in the `ItemMenu` You group (after `Edit`, before `Mute post`), and `onSavedChange`.
+  - `pages/SavedPostsPage.tsx` (new) and the `me/saved` route in `WebGameApp.tsx` (behind `RequireAuth`).
+  - `nav.ts`: `ACCOUNT_ITEMS` gains `Saved posts` → `/me/saved` after `Play history` (account menu and menu sheet), and `accountLinkCurrent` gains `saved`.
+  - `pages/HelpPage.tsx`: one entry.
+- **Desktop:** `src-tauri/src/menu.rs` forwards `"saved"` (View → `Sa&ved posts`, after Play history, no accelerator), and `src/nativeMenu.ts` maps it to `/me/saved`. No capability changes.
+- **Ownership:**
+  - backend-dev: `migrations/0038_f055_f057.sql` (new; both features), `src/ratelimit.rs`, `src/routes/saved_posts.rs` (new), `src/routes/posts.rs`, `src/routes/mod.rs`, `tests/f055.rs` and `tests/f055/cost.rs` (new), whole-`Post` comparisons in existing suites, `backend/README.md`.
+  - frontend-dev: `api/types.ts`, `api/client.ts`, `savedPosts.ts` (new), `components/useSaveToggle.ts` (new), `components/PostCard.tsx`, `pages/SavedPostsPage.tsx` (new), `WebGameApp.tsx`, `nav.ts`, `pages/HelpPage.tsx`, `styles.css`, `index.ts`, `packages/ui/README.md` and tests.
+  - desktop-dev: `src-tauri/src/menu.rs`, `src/nativeMenu.ts`, `README.md`, `src/__tests__/f055.desktop.test.tsx` (new).
+
+## F057 additions
+Editing game comments and comment replies for 24 hours, with the comment-specific rules for modes, slow mode, pins and locks. Spec: `docs/features/F055-saved-posts-and-comment-edits.md` (Part B; § 0 is normative). Contract: API § F057 additions. Same round and migration as F055: the column is part 2 of `0038_f055_f057.sql` (§ F055 above): `ALTER TABLE comments ADD COLUMN edited_at TEXT;`.
+
+- **Read path** (`routes/comments.rs` `comment_select()`): three columns are appended after `thread_muted`, before ` FROM comments c` (verbatim; joins unchanged):
+  ```sql
+  , c.edited_at AS edited_at, g.comment_mode AS game_comment_mode,
+  (CASE WHEN c.parent_id IS NULL THEN c.locked_at
+        ELSE (SELECT pr.locked_at FROM comments pr INDEXED BY sqlite_autoindex_comments_1 WHERE pr.id = c.parent_id)
+   END) IS NOT NULL AS thread_locked
+  ```
+  - The subquery runs only for replies: one primary-key probe of the root each.
+  - `Comment` gains `edited_at` and `can_edit`. `can_edit` is computed in Rust from the row, the `Viewer` and `cutoff` = `posts::edit_cutoff(now)`: `viewer == a_id && created_at > cutoff && (viewer.admin || is_creator || (game_comment_mode != "off" && !thread_locked))`. `is_creator` means the author is the game's owner, and here the author is the viewer. No new query per response.
+  - The list statements (`list_comments` page and pinned, `list_replies`, `load_comment_bare`) move into `pub fn comments_page_sql(sort)`, `pinned_comment_sql()`, `replies_page_sql()` and `comment_by_id_sql()`, with the same strings, for the plan test.
+- **Edit statements** (verbatim; `routes/comments.rs`):
+  ```sql
+  -- EDIT_COMMENT_ROW_SQL (?1 comment): the pre-transaction lookup, and the first statement of the edit transaction
+  SELECT c.user_id, c.game_id, c.parent_id, c.reply_to_user_id, c.body, c.created_at, c.edited_at,
+         g.owner_id, g.published, g.comment_mode,
+         CASE WHEN c.parent_id IS NULL THEN c.user_id ELSE rt.user_id END AS root_author_id,
+         CASE WHEN c.parent_id IS NULL THEN c.locked_at ELSE rt.locked_at END AS thread_locked_at
+  FROM comments c INDEXED BY sqlite_autoindex_comments_1
+  CROSS JOIN games g INDEXED BY sqlite_autoindex_games_1 ON g.id = c.game_id
+  LEFT JOIN comments rt INDEXED BY sqlite_autoindex_comments_1 ON rt.id = c.parent_id
+  WHERE c.id = ?1;
+
+  -- UPDATE_COMMENT_SQL (?1 comment, ?2 body, ?3 now)
+  UPDATE comments SET body = ?2, edited_at = ?3 WHERE id = ?1;
+  ```
+  - **Visibility** is decided from the row: `published = 1 OR owner_id = caller`, else 404 `Comment not found`.
+  - **Pre-transaction order** (API § F057): row (404) → author (403) → `Limit::PostEdit` → window → `blocks::ensure_can_interact(actor, [owner_id, root_author_id (replies), reply_to_user_id (replies)])` → mode `off` unless exempt → `thread_locked_at` unless exempt → body rules. "Exempt" is `exempt()` (the current owner, or `is_admin` loaded at most once).
+  - **Edit transaction** (`BEGIN IMMEDIATE`): `EDIT_COMMENT_ROW_SQL` → gone 404 / window 422 / lock 422 (unless exempt) / `edited_at IS NOT ?base` → 409 → no-op check (the trimmed body equals `body`; rolled back, nothing written) → `UPDATE_COMMENT_SQL` → `mentions::restore_for_edit(tx, MentionItem::Comment(id), body)` → commit. `comment_post_times` (slow mode) is never touched.
+  - **After the commit:** `mentions::apply_edit(state, actor, NotifyItem::comment(game_id, root_id, id, published), diff, skip)`. `root_id` is `parent_id` or the comment's own id. `skip` is `[owner_id]` for a top-level comment and `[root_author_id, reply_to_user_id]` for a reply. Then `load_comment` for the caller. No preview cache clear (comments have no link previews).
+- **Mention statements** (`src/mentions.rs`; verbatim):
+  ```sql
+  -- COMMENT_MENTION_IDS_SQL (?1 comment): the old set, inside the edit transaction
+  SELECT user_id FROM comment_mentions INDEXED BY sqlite_autoindex_comment_mentions_1 WHERE comment_id = ?1 ORDER BY position;
+  -- COMMENT_MENTIONS_CLEAR_SQL (?1 comment)
+  DELETE FROM comment_mentions WHERE comment_id = ?1;
+  ```
+  `restore_for_edit` handles `MentionItem::Comment` like posts and replies (the F053 early return is removed). The group key is the F046 `mention:comment:{id}`. `apply_edit` and the `Dedupe::Group` / `withdraw_pool` behaviour are the F053 ones, unchanged.
+- **Reports** (`routes/reports.rs`):
+  - `create_report` binds `target_text` = the stored comment body for `comment` (it was `NULL`).
+  - `REPORT_SELECT` (verbatim; the F053 statement plus the `tc` join and `tc.edited_at`):
+    ```sql
+    SELECT r.id, r.target_type, r.target_id, r.target_preview, r.target_game_id, r.reason, r.details, r.status,
+           r.resolution, r.created_at, r.resolved_at, r.target_post_id, r.target_text,
+           COALESCE(tp.edited_at, tr.edited_at, tc.edited_at) AS target_edited_at,
+           u.id AS u_id, u.username AS u_username, u.display_name AS u_display_name,
+           u.avatar_ext AS u_avatar_ext, u.avatar_version AS u_avatar_version,
+           s.id AS s_id, s.ext AS s_ext, pi.id AS pi_id, pi.ext AS pi_ext
+    FROM reports r JOIN users u ON u.id = r.reporter_id
+    LEFT JOIN screenshots s ON r.target_type = 'screenshot' AND s.id = r.target_id
+    LEFT JOIN post_images pi INDEXED BY idx_post_images_post_pos
+      ON r.target_type = 'post' AND pi.post_id = r.target_id AND pi.position = 0
+    LEFT JOIN posts tp INDEXED BY sqlite_autoindex_posts_1
+      ON r.target_type = 'post' AND tp.id = r.target_id
+    LEFT JOIN post_replies tr INDEXED BY sqlite_autoindex_post_replies_1
+      ON r.target_type = 'postReply' AND tr.id = r.target_id
+    LEFT JOIN comments tc INDEXED BY sqlite_autoindex_comments_1
+      ON r.target_type = 'comment' AND tc.id = r.target_id
+    ```
+    The Rust constant stays one line without `--` comments. `report_by_id_sql()` and the F053 rowid-first `admin_reports_page_sql()` wrap it unchanged, so the `tc` probe runs for the page's rows only. **The exact report plans in `tests/f038.rs` and `tests/f053.rs` gain the `tc` line.**
+- **Rate limit:** `Limit::PostEdit` (unchanged quota, `(30, 600 s)`) is now shared by the three `PATCH` endpoints. Its doc names `PATCH /api/comments/{id}`.
+- **Routes** (`routes/mod.rs`): `/comments/{id}` gains `.patch(comments::edit_comment)`.
+- **Cost.** A comment list response adds one primary-key probe per reply row (the thread lock) and a string compare per row. An edit is one transaction of at most three primary-key statements plus the F046 insert, and after the commit at most 5 notification writes and 5 withdraws. The admin report statement adds one primary-key probe per page row.
+- **Plan test** `tests/f057.rs` `f057_query_plans_with_statistics`:
+  - `EDIT_COMMENT_ROW_SQL`: `c` by `sqlite_autoindex_comments_1 (id=?)`, `g` by `sqlite_autoindex_games_1 (id=?)`, `rt` by `sqlite_autoindex_comments_1 (id=?)`. `UPDATE_COMMENT_SQL`: `sqlite_autoindex_comments_1 (id=?)`.
+  - The two comment mention statements: `sqlite_autoindex_comment_mentions_1 (comment_id=?)`.
+  - `comments_page_sql(New)`, `comments_page_sql(Top)` (still `idx_comments_game_hearts` with no `TEMP B-TREE`), `pinned_comment_sql()`, `replies_page_sql()`, `comment_by_id_sql()`: their pre-F057 plans plus `SEARCH pr USING INDEX sqlite_autoindex_comments_1 (id=?)` under a correlated scalar subquery.
+  - `report_by_id_sql()` and `admin_reports_page_sql()`: the F053 plans plus `SEARCH tc USING INDEX sqlite_autoindex_comments_1 (id=?)`.
+  - No `SCAN` of `comments`, `comment_mentions`, `games`, `notifications` or `reports`.
+- **Cost test** `f057_cost` (`#[ignore]`, `tests/f057/cost.rs`): the `f053_cost` scale plus 50,000 edited comments, a 200-reply locked thread and 10,000 comment reports. The F049 method (`F057_BASELINE=1`). It asserts the spec § 6 **absolute** median budgets, and every request stays under 1 s.
+- **UI** (`@webgame/ui`):
+  - `api/types.ts`, `api/client.ts`: `Comment.editedAt`/`canEdit`, `EditCommentRequest`, `editComment`.
+  - `api/comments.ts`: `normalizeComment` keeps `editedAt`/`canEdit`; `COMMENT_UPDATED_TOAST`.
+  - `components/CommentForm.tsx`: `shortcutAction?: string` (default `"post"`).
+  - `components/CommentEditForm.tsx` (new): the inline editor, built on `CommentForm`; it owns the request, the no-op check and the toast.
+  - `components/CommentItem.tsx`: `Edit` first in the `ItemMenu` You group, the editor swap (body replaced, actions row hidden), focus back to `more-btn-{id}`, `EditedLabel` (`pf-comment__edited pf-small`), `onUpdated` with the `latestEdit` local copy.
+  - `components/Comments.tsx`: `onCommentUpdated` patches `body`, `mentions`, `editedAt` and `canEdit` in place.
+  - `pages/AdminPage.tsx`: `comment` rows quote `targetText` and show the F053 "edited after it was reported" note (`View in context`).
+  - `posts.ts`: the Help question and answer cover comments.
+- **Desktop.** No source changes for F057. `f057.desktop.test.tsx` (new) checks the menu → editor → `PATCH` flow against the configured server.
+- **Ownership:**
+  - backend-dev: `src/routes/comments.rs`, `src/models.rs`, `src/mentions.rs`, `src/routes/reports.rs`, `src/routes/mod.rs`, `src/ratelimit.rs` (doc), `tests/f057.rs` and `tests/f057/cost.rs` (new), whole-`Comment` and whole-`Report` comparisons in existing suites, `tests/f038.rs` and `tests/f053.rs` (report plans), `backend/README.md`.
+  - frontend-dev: `api/types.ts`, `api/client.ts`, `api/comments.ts`, `components/CommentForm.tsx`, `components/CommentEditForm.tsx` (new), `components/CommentItem.tsx`, `components/Comments.tsx`, `pages/AdminPage.tsx`, `posts.ts`, `pages/HelpPage.tsx`, `styles.css`, `index.ts`, `packages/ui/README.md` and tests.
+  - desktop-dev: `src/__tests__/f057.desktop.test.tsx` (new).
