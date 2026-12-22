@@ -85,7 +85,7 @@ function gameLink(gameId: string | null | undefined): string | null {
   return gameId ? `/games/${encodeURIComponent(gameId)}` : null;
 }
 
-/** F053 section 0.9: a post or reply report quotes the whole reported text when the server kept it. */
+/** F053 section 0.9 (F057: comments too): a report quotes the whole reported text when the server kept it. */
 function reportedText(r: Report): string {
   return typeof r.targetText === "string" && r.targetText ? r.targetText : r.targetPreview;
 }
@@ -229,7 +229,9 @@ function ReportRow({ report, onResolved }: { report: Report; onResolved: (r: Rep
           </>
         ) : report.targetType === "comment" ? (
           <>
-            <blockquote className="pf-report-row__quote">{report.targetPreview}</blockquote>
+            {/* F057 section 0.19: the reported text (targetText, else the preview) and the edited-after note. */}
+            <blockquote className="pf-report-row__quote">{reportedText(report)}</blockquote>
+            <EditedAfterReport report={report} linkText="View in context" />
             {/* F006: the permalink opens the game page with the comment (or reply) highlighted and focused. */}
             {report.targetGameId && (
               <Link to={commentPermalink(report.targetGameId, report.targetId)} className="pf-small">

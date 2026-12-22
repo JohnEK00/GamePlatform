@@ -35,8 +35,14 @@ export function normalizeComment(c: RawComment, canDeleteFallback?: (c: RawComme
     canModerate: c.canModerate === true,
     // F018 (missing on older servers → undefined: muting not supported).
     threadMuted: typeof c.threadMuted === "boolean" ? c.threadMuted : undefined,
+    // F057 (missing on older servers: no label, no Edit).
+    editedAt: typeof c.editedAt === "string" && c.editedAt ? c.editedAt : null,
+    canEdit: c.canEdit === true,
   };
 }
+
+/** F057 section 0.20: the toast after a comment edit is saved. */
+export const COMMENT_UPDATED_TOAST = "Comment updated";
 
 /** F006: a thread with defaults for older servers (`replies ?? []`, `replyCount ?? 0`, never below the preview length). */
 export function normalizeThread(t: RawCommentThread, canDeleteFallback?: (c: RawComment) => boolean): CommentThread {

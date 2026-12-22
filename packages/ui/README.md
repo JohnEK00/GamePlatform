@@ -180,6 +180,40 @@ dialog it backs also uses `useFollows()`, `useNotifications()` and `useToast()`.
   the Copy link fallback field (`useCopyLink`, rendered in `.pf-itemmenu__fallback`). Comment Pin/Lock errors and
   completions focus `more-btn-{id}`.
 
+### Saved posts (F055)
+
+- **Menu entry:** signed-in users get `Save post` / `Unsave post` (named `Save post by {name}` / `Unsave post by
+  {name}`, class `pf-post__save`) in every `PostCard`'s "you" group, after `Edit` and before `Mute post`. It shows only
+  when the server sends a boolean `Post.saved` (older servers omit it). The text carries the state (no
+  `aria-pressed`).
+- **`useSaveToggle(post, { onChange? })`:** the optimistic toggle (the `useMuteToggle` pattern; only the newest
+  response is applied). It calls `api.savePost` / `api.unsavePost`, then `onChange(post, saved)`, then the toast:
+  `Post saved` with `View saved posts` (no action on `/me/saved`), or `Removed from saved posts` with `Undo`. Undo
+  calls `api.savePost` directly, so it works after the card unmounted. Errors revert and show the server's message.
+  `PostCard` passes its `onSavedChange` prop through.
+- **Page:** `SavedPostsPage` at `/me/saved` (behind `RequireAuth`, linked from the account menu and the menu sheet
+  after `Play history`): `api.listSavedPosts({ cursor?, limit: 20 })`, newest save first, cursor `Load more` (deduped
+  by post id). A confirmed unsave or a delete removes the card and focuses the next card's "..." (else the previous
+  one's, else the h1); Undo puts it back at its old index. Saves are private: no counts anywhere. Texts and
+  `isValidSavedPost` live in `savedPosts.ts`.
+
+### Editing comments (F057)
+
+- **Who and when:** `Edit` (named `Edit your comment`, class `pf-comment__edit`) is the first "you" entry of a
+  comment's or comment reply's menu when the server sends `canEdit: true` (the author, 24 hours, not while comments
+  are off or the thread is locked unless the author is the game's owner or an admin). No client timers.
+  `normalizeComment` keeps `editedAt` (else `null`) and sets `canEdit: c.canEdit === true`.
+- **Editor:** `CommentEditForm({ comment, onSaved, onCancel, textareaRef? })` is `CommentForm` labelled
+  `Edit comment` with `Comment text`, `Cancel` and `Save`, and `shortcutAction="save"` (the new `CommentForm` prop;
+  default `"post"`). An unchanged text just closes; otherwise it calls `api.editComment(id, { body, baseEditedAt })`
+  and toasts `Comment updated` (`COMMENT_UPDATED_TOAST`). Errors stay in the form's alert with the text kept, and
+  focus returns to the textarea.
+- **Item and list:** `CommentItem` swaps the body for the editor and hides the actions row; focus goes back to
+  `more-btn-{id}` (to the article when the response says `canEdit: false`). It keeps the latest saved copy
+  (`latestEdit`) and reports it through `onUpdated`; `Comments` patches `body`, `mentions`, `editedAt` and `canEdit`
+  in place. The head shows `EditedLabel` (`pf-comment__edited pf-small`) after the time. Comment report rows in the
+  admin queue quote `Report.targetText` and show the "Edited after it was reported" note with `View in context`.
+
 ### Host events
 
 Hosts (e.g. native menus) drive the UI with `window` CustomEvents; each does nothing when its target isn't mounted.
@@ -213,6 +247,7 @@ Hosts (e.g. native menus) drive the UI with `window` CustomEvents; each does not
 | `/u/:username/games`, `/u/:username/posts`, `/u/:username/screenshots`, `/u/:username/collections` | Profile sections (F028/F030) inside the profile shell (`?page=`). F045: the pinned post (`pinnedPost`) shows first, labelled `📌 Pinned`, in the Posts section and the Overview's Posts shelf (pinned plus 2). On your own Posts section every post has `Pin to profile` / `Unpin`; pinning while another post is pinned asks first. | – |
 | `/me` | Redirects to your own profile (F028) | 🔒 |
 | `/me/history?page=` | Play history (F043): the games you played while signed in, most recent first, 24 per page (`page` omitted for 1). Private (only you see it). `Remove` per game (announced; focus moves to the next card's Remove) and `Clear history` behind a confirm dialog. Linked from the account menu after Favorites and from the home shelf. | 🔒 |
+| `/me/saved` | Saved posts (F055): the posts you saved, newest save first, 20 at a time with `Load more`. Private. `Unsave post` in a card's menu removes it (with `Undo`). Linked from the account menu and the menu sheet after Play history. | 🔒 |
 | `/c/:id` | Collection page (F008). Public collections also show Posts about this collection (F043/F044; the curator's posts marked `Curator`). | – |
 | `/p/:id` | Post permalink (F030); `?attach=game:{id}` or `collection:{id}` on the composer routes pre-fills an attachment. F031: the reply thread below the post; `?reply={replyId}` highlights and focuses that reply | – |
 | `/u/:username/followers`, `/u/:username/following` | Follow lists (`?page=`) | – |
@@ -229,7 +264,7 @@ Hosts (e.g. native menus) drive the UI with `window` CustomEvents; each does not
 Each destination has one home per surface (the data lives in `nav.ts`):
 
 - **Header search (F033):** the box (`Search`, placeholder `Search games, people…`, 100 characters at most) submits to `/search?q=`, keeping `?type=` when already on `/search`; a blank box opens `/search`. It mirrors `?q=` on `/search` and `/browse` and is empty elsewhere.
-- **Wide header (> 860 px):** logo, main nav (`Browse`, `Creators`, `Feed` when signed in, `Studio`), search, bell, then `+ Upload` and the account menu, or `Log in` / `Sign up`. The account menu (`Profile`, `My games`, `Favorites`, `Play history`, `Collections` when supported, `Settings`, `Moderation` for admins, `Log out`) follows the menu-button pattern: Enter, Space or ArrowDown opens on the first item, ArrowUp on the last, arrows wrap, Home/End, Escape returns to the button, Tab closes.
+- **Wide header (> 860 px):** logo, main nav (`Browse`, `Creators`, `Feed` when signed in, `Studio`), search, bell, then `+ Upload` and the account menu, or `Log in` / `Sign up`. The account menu (`Profile`, `My games`, `Favorites`, `Play history`, `Saved posts`, `Collections` when supported, `Settings`, `Moderation` for admins, `Log out`) follows the menu-button pattern: Enter, Space or ArrowDown opens on the first item, ArrowUp on the last, arrows wrap, Home/End, Escape returns to the button, Tab closes.
 - **Narrow header (<= 860 px):** logo, bell (signed in) or `Log in`, and a menu toggle that opens `MenuSheet`. It is a modal dialog docked right with search, the account row and the Explore, Create, You and Pixelforge Arcade groups. It traps focus (`useModal`), locks page scroll, closes on Escape, the close button, a backdrop click, any route change or a switch back to wide, and slides in only without reduced motion.
 - **Footer:** brand and three columns: Play (Browse, Creators, Tags), Create (Studio, Docs, Upload) and Arcade (About, Help, Report a problem).
 - `aria-current="page"` marks the current page in the navs and breadcrumbs. The account items use `accountLinkCurrent`.

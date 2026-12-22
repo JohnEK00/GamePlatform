@@ -1,11 +1,12 @@
 //! Native application menu. Window actions (reload, fullscreen, devtools, quit) run in Rust;
 //! navigation items are forwarded to the webview as a `MENU_EVENT` event whose payload is the item id
-//! (`"upload"`, `"open-folder"`, `"settings"`, `"home"`, `"browse"`, `"search"`, `"profile"`, `"history"`, `"feed"`, `"notifications"`, `"collections"`, `"creators"`,
+//! (`"upload"`, `"open-folder"`, `"settings"`, `"home"`, `"browse"`, `"search"`, `"profile"`, `"history"`, `"saved"`, `"feed"`, `"notifications"`, `"collections"`, `"creators"`,
 //! `"help"`, `"docs"`, `"about"`, `"screenshot"`, `"controls"`), handled in src/nativeMenu.ts.
 //! `"help"` (Help → Help and FAQ) and `"about"` (Help → About Pixelforge Arcade) open the web pages `/help` and
 //! `/about` (F034; no accelerators). `/about` shows the app version and server, replacing the native About dialog. `"profile"` is View → My profile (no accelerator,
 //! F028), which opens the user's own profile via `/me`. `"history"` is View → Play history (directly after My
-//! profile, no accelerator, F043), which opens the private play history `/me/history`. `"notifications"` is View → Notifications (`CmdOrCtrl+Shift+N`, F007);
+//! profile, no accelerator, F043), which opens the private play history `/me/history`. `"saved"` is View → Saved
+//! posts (directly after Play history, no accelerator, F055), which opens the private `/me/saved`. `"notifications"` is View → Notifications (`CmdOrCtrl+Shift+N`, F007);
 //! `"collections"` is View → Collections (`CmdOrCtrl+Shift+L`, F008), which opens the user's collections.
 //! `"creators"` is View → Creators (no accelerator, F035), which opens the public `/creators` page.
 //! `"home"` (View → Home) and `"browse"` (View → Browse games) open the sectioned home page `/` and the full game
@@ -33,6 +34,7 @@ const FORWARDED: &[&str] = &[
     "search",
     "profile",
     "history",
+    "saved",
     "feed",
     "notifications",
     "collections",
@@ -68,6 +70,7 @@ const VIEW_GROUPS: &[&[(&str, &str)]] = &[
         ("search", "Se&arch"),
         ("profile", "My &profile"),
         ("history", "Play h&istory"),
+        ("saved", "Sa&ved posts"),
     ],
     &[
         ("feed", "F&eed"),
@@ -283,7 +286,10 @@ mod tests {
         assert_eq!(accelerator("search"), None);
         assert!(ACCELERATORS.iter().all(|(id, _)| *id != "search"));
         let ids: Vec<&str> = VIEW_GROUPS[0].iter().map(|(id, _)| *id).collect();
-        assert_eq!(ids, ["home", "browse", "search", "profile", "history"]);
+        assert_eq!(
+            ids,
+            ["home", "browse", "search", "profile", "history", "saved"]
+        );
         let label = VIEW_GROUPS[0][2].1;
         assert_eq!(label, "Se&arch");
     }
@@ -302,6 +308,22 @@ mod tests {
             .expect("history is in the first View group");
         assert_eq!(group[at - 1].0, "profile");
         assert_eq!(group[at].1, "Play h&istory");
+    }
+
+    /// F055: View → Saved posts is forwarded, sits directly after Play history, has no accelerator and owns the
+    /// `v` mnemonic.
+    #[test]
+    fn saved_is_forwarded_without_an_accelerator() {
+        assert!(FORWARDED.contains(&"saved"));
+        assert_eq!(accelerator("saved"), None);
+        assert!(ACCELERATORS.iter().all(|(id, _)| *id != "saved"));
+        let group = VIEW_GROUPS[0];
+        let at = group
+            .iter()
+            .position(|(id, _)| *id == "saved")
+            .expect("saved is in the first View group");
+        assert_eq!(group[at - 1].0, "history");
+        assert_eq!(group[at].1, "Sa&ved posts");
     }
 
     /// The Alt mnemonic (the letter after `&`) of every View item, devtools included, is present and unique.
@@ -329,6 +351,7 @@ mod tests {
         }
         assert!(seen.contains(&'a'), "Se&arch owns 'a'");
         assert!(seen.contains(&'i'), "Play h&istory owns 'i'");
+        assert!(seen.contains(&'v'), "Sa&ved posts owns 'v'");
     }
 
     /// DESIGN.md: native menu labels are sentence case (review 17, D7). After the first word, only "FAQ" and the

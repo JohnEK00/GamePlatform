@@ -19,6 +19,9 @@ import type {
   CommentListPage,
   CommentListQuery,
   CommentSettings,
+  EditCommentRequest,
+  PostSaveResponse,
+  SavedPostsPage,
   CreateGameInput,
   CreateReportRequest,
   CreatorStats,
@@ -506,6 +509,13 @@ export class ApiClient {
   deleteComment(commentId: string): Promise<void> {
     return this.request(`/api/comments/${encodeURIComponent(commentId)}`, { method: "DELETE" });
   }
+  /**
+   * F057: the author edits their comment or comment reply for 24 hours after posting. 200 `Comment` as the author sees
+   * it; 409 `conflict` when `baseEditedAt` is stale; 422 window, mode `off`, locked thread or body rules; 429.
+   */
+  editComment(commentId: string, req: EditCommentRequest): Promise<Comment> {
+    return this.request(`/api/comments/${encodeURIComponent(commentId)}`, { method: "PATCH", json: req });
+  }
   /** F017 (game owner or admin): pin a top-level comment; replaces the game's previous pin (`unpinnedId`). Idempotent. */
   pinComment(commentId: string): Promise<ThreadState> {
     return this.request(`/api/comments/${encodeURIComponent(commentId)}/pin`, { method: "PUT" });
@@ -920,6 +930,23 @@ export class ApiClient {
   /** Author or admin: turn replies on (idempotent). */
   unlockPost(id: string): Promise<Post> {
     return this.request(`/api/posts/${encodeURIComponent(id)}/lock`, { method: "DELETE" });
+  }
+
+  // ---------- F055: Saved posts ----------
+  /** Save a post (idempotent). 404 `Post not found`, 422 at the 1000 cap, 429 `Limit::PostSave`. Never refused by a block. */
+  savePost(id: string): Promise<PostSaveResponse> {
+    return this.request(`/api/posts/${encodeURIComponent(id)}/save`, { method: "PUT" });
+  }
+  /** Remove the caller's save (idempotent; 200 `{ saved: false }` whether or not it existed). 429 `Limit::PostSave`. */
+  unsavePost(id: string): Promise<PostSaveResponse> {
+    return this.request(`/api/posts/${encodeURIComponent(id)}/save`, { method: "DELETE" });
+  }
+  /**
+   * Private: the caller's saved posts, newest save first. `cursor` is the previous page's opaque `nextCursor` (omitted
+   * when null or empty); `limit` 1-50, default 20. 404 on servers without F055.
+   */
+  listSavedPosts(query: { cursor?: string | null; limit?: number } = {}, signal?: AbortSignal): Promise<SavedPostsPage> {
+    return this.request("/api/users/me/saved-posts", { query: { cursor: query.cursor || undefined, limit: query.limit }, signal });
   }
 
   // ---------- F042: Blocks ----------

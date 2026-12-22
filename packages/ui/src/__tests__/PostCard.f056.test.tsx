@@ -82,12 +82,13 @@ describe("PostCard F056: the menu per viewer (section 0.3)", () => {
     expect(mute.className).toBe("pf-post__mute");
   });
 
-  it("the author on the permalink: Copy link | Edit, Mute post, Pin to profile; no Block or Report", async () => {
-    const mine = socialPost("p1", { author: miaRef, canDelete: true, canEdit: true, notificationsMuted: false });
+  it("the author on the permalink: Copy link | Edit, Save post, Mute post, Pin to profile; no Block or Report", async () => {
+    // F055 section 0.7: Save post sits after Edit and before Mute post.
+    const mine = socialPost("p1", { author: miaRef, canDelete: true, canEdit: true, notificationsMuted: false, saved: false });
     const { article } = await show(mine, miaUser, { inThread: true, pinControl: { replaces: false, onChange: () => {} } });
     expect(row(article)).toEqual(["Delete", "more"]);
     const m = openItemMenu("More actions for post by Mia");
-    expect(menuShape(m)).toEqual(["Copy link", "|", "Edit", "Mute post", "Pin to profile"]);
+    expect(menuShape(m)).toEqual(["Copy link", "|", "Edit", "Save post", "Mute post", "Pin to profile"]);
     const edit = within(m).getByRole("menuitem", { name: "Edit your post" });
     expect(edit.className).toBe("pf-post__edit");
   });

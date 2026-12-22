@@ -776,6 +776,41 @@ export type { PostEditFormProps } from "./components/PostEditForm";
 export { EditedLabel } from "./components/EditedLabel";
 export type { EditedLabelProps } from "./components/EditedLabel";
 
+// F055: saved posts (PostSaveResponse, SavedPost, SavedPostsPage come from "./api/types")
+export {
+  SAVED_POSTS_PATH,
+  SAVED_POSTS_PER_PAGE,
+  SAVE_POST_TEXT,
+  UNSAVE_POST_TEXT,
+  savePostLabel,
+  POST_SAVED_TOAST,
+  POST_UNSAVED_TOAST,
+  VIEW_SAVED_POSTS_ACTION,
+  SAVE_UNDO_ACTION,
+  SAVE_ERROR_TITLE,
+  UNSAVE_ERROR_TITLE,
+  SAVED_POSTS_TITLE,
+  SAVED_POSTS_DESCRIPTION,
+  SAVED_POSTS_LOADING,
+  SAVED_POSTS_LOAD_MORE_ERROR,
+  SAVED_POSTS_UNREADABLE,
+  SAVED_POSTS_EMPTY_ICON,
+  SAVED_POSTS_EMPTY_TITLE,
+  SAVED_POSTS_EMPTY_BODY,
+  SAVED_POSTS_EMPTY_ACTION,
+  isValidSavedPost,
+  SAVED_HELP_QUESTION,
+  SAVED_HELP_ANSWER,
+} from "./savedPosts";
+export { useSaveToggle } from "./components/useSaveToggle";
+export type { SaveToggle, SaveToggleOptions } from "./components/useSaveToggle";
+export { SavedPostsPage } from "./pages/SavedPostsPage";
+
+// F057: editing comments (EditCommentRequest comes from "./api/types")
+export { COMMENT_UPDATED_TOAST } from "./api/comments";
+export { CommentEditForm } from "./components/CommentEditForm";
+export type { CommentEditFormProps } from "./components/CommentEditForm";
+
 // Utils
 export {
   formatCount,

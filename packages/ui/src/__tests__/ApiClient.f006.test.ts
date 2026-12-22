@@ -80,6 +80,9 @@ describe("F006 normalisation (older servers)", () => {
       pinned: false,
       locked: false,
       canModerate: false,
+      // F057 (API section F057 additions): missing editedAt reads as null and canEdit as false.
+      editedAt: null,
+      canEdit: false,
     });
     expect(normalizeComment(v1, () => true).canDelete).toBe(true);
     expect(normalizeComment({ ...v1, canDelete: false }, () => true).canDelete).toBe(false);

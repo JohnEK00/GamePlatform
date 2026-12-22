@@ -327,8 +327,8 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F040 | Post threads 2: mute a post's notifications and hearts on replies (with F042b) | S | shipped |
 | F053 | Edit posts and replies: a 24-hour edit window with an `Edited` label, mentions re-resolved | S | shipped |
 | F056 | Item actions menu: one `⋯` menu for Report, Block, Mute and Pin on posts, replies and comments | S | shipped |
-| F055 | Saved posts: bookmark posts privately and read them on a `/me/saved` page (one round with F057) | S | specced |
-| F057 | Edit comments: the F053 edit window, label and mention diff for game comments and comment replies (one round with F055) | S | specced |
+| F055 | Saved posts: bookmark posts privately and read them on a `/me/saved` page (one round with F057) | S | shipped |
+| F057 | Edit comments: the F053 edit window, label and mention diff for game comments and comment replies (one round with F055) | S | shipped |
 | F054 | #tags in posts: link `#tag` to tag pages, and a Posts section on tag pages | M | proposed |
 | F051 | Share a screenshot as a post: pick one of your F015 screenshots in the composer (F038 follow-up) | S | proposed |
 | F047 | Curated home picks: admin-chosen Featured games on the home page | S | proposed |
@@ -959,7 +959,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **Areas**: backend (a parser shared with the client, one table, a tag posts endpoint with plan tests), frontend (linkify extension, tag page section, `#` suggestions reusing the F046 autocomplete), desktop (verification). No engine changes.
 - **Depends on**: F030, F036, F046.
 
-### F055: Saved posts (S, specced 2026-12-22 → [spec](features/F055-saved-posts-and-comment-edits.md), Part A; one round with F057; added 2026-12-21)
+### F055: Saved posts (S, shipped 2026-12-22 → [spec](features/F055-saved-posts-and-comment-edits.md), Part A; one round with F057; added 2026-12-21)
 - **Specced 2026-12-22.** Changes from the pitch:
   - **A menu entry, not a button:** `Save post` / `Unsave post` in the F056 You group, after `Edit`. Toasts: `Post saved` (with `View saved posts`) and `Removed from saved posts` (with `Undo`).
   - **API:**
@@ -994,7 +994,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **Areas**: frontend (a shared `ItemMenu` component, three item components, styles, DESIGN.md pattern), desktop (verification). No backend or engine changes.
 - **Depends on**: F040/F042b.
 
-### F057: Edit comments (S, specced 2026-12-22 → [spec](features/F055-saved-posts-and-comment-edits.md), Part B; one round with F055; added 2026-12-22 as an F053 follow-up)
+### F057: Edit comments (S, shipped 2026-12-22 → [spec](features/F055-saved-posts-and-comment-edits.md), Part B; one round with F055; added 2026-12-22 as an F053 follow-up)
 - **Specced 2026-12-22.** Decisions:
   - **Comment modes:** `repliesOnly` allows edits, top-level included (it stops new threads only). `off` refuses them with `Comments are turned off for this game`. Owner and admin are exempt.
   - **Locks, slow mode, pins:** a locked thread refuses edits of every comment in it, the root included (`This thread is locked`; owner and admin exempt; re-checked in the transaction). Slow mode doesn't apply to edits. A pinned comment stays pinned.

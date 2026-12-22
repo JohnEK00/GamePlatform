@@ -7,7 +7,8 @@
 //! - [`for_posts`], [`for_replies`], [`for_comments`]: one batched read per response.
 //! - [`notify`]: the `mention` notifications, best effort, after the item's commit (spec § 0.6).
 //! - F053 edits: [`restore_for_edit`] (inside the edit transaction) and [`apply_edit`] (after
-//!   its commit) re-resolve an edited post's or reply's mentions and notify / withdraw the diff.
+//!   its commit) re-resolve an edited post's, reply's or (F057) comment's mentions and notify /
+//!   withdraw the diff.
 //!
 //! Logs never contain mention pairs (spec § 0.11).
 
@@ -62,6 +63,10 @@ pub const POST_MENTIONS_CLEAR_SQL: &str = "DELETE FROM post_mentions WHERE post_
 pub const REPLY_MENTION_IDS_SQL: &str = "SELECT user_id FROM post_reply_mentions INDEXED BY sqlite_autoindex_post_reply_mentions_1 WHERE reply_id = ?1 ORDER BY position";
 /// F053 (`?1` reply).
 pub const REPLY_MENTIONS_CLEAR_SQL: &str = "DELETE FROM post_reply_mentions WHERE reply_id = ?1";
+/// F057 (`?1` comment): the old set, inside the edit transaction.
+pub const COMMENT_MENTION_IDS_SQL: &str = "SELECT user_id FROM comment_mentions INDEXED BY sqlite_autoindex_comment_mentions_1 WHERE comment_id = ?1 ORDER BY position";
+/// F057 (`?1` comment).
+pub const COMMENT_MENTIONS_CLEAR_SQL: &str = "DELETE FROM comment_mentions WHERE comment_id = ?1";
 
 /// `?1` = JSON array of the response's post ids: once per response, sorted by position in Rust.
 pub const POST_MENTIONS_FOR_SQL: &str = "\
@@ -264,8 +269,7 @@ impl MentionDiff {
 }
 
 /// F053: re-resolve the mentions of an edited item inside its edit transaction: read the old
-/// ids, clear the rows, [`store`] the new body's, and return the diff. Comments can't be edited,
-/// so [`MentionItem::Comment`] changes nothing and returns an empty diff.
+/// ids, clear the rows, [`store`] the new body's, and return the diff. F057: comments too.
 pub async fn restore_for_edit(
     tx: &mut SqliteConnection,
     item: MentionItem<'_>,
@@ -274,7 +278,7 @@ pub async fn restore_for_edit(
     let (ids_sql, clear_sql, id) = match item {
         MentionItem::Post(id) => (POST_MENTION_IDS_SQL, POST_MENTIONS_CLEAR_SQL, id),
         MentionItem::Reply(id) => (REPLY_MENTION_IDS_SQL, REPLY_MENTIONS_CLEAR_SQL, id),
-        MentionItem::Comment(_) => return Ok(MentionDiff::default()),
+        MentionItem::Comment(id) => (COMMENT_MENTION_IDS_SQL, COMMENT_MENTIONS_CLEAR_SQL, id),
     };
     let old: Vec<String> = sqlx::query_scalar(ids_sql)
         .bind(id)
@@ -614,5 +618,61 @@ mod tests {
         );
         // Both empty.
         assert_eq!(MentionDiff::between(&[], &[]), MentionDiff::default());
+    }
+
+    /// F057: the comment arm reads the old set, clears it, stores the new body's and returns
+    /// the diff (against the migrated schema in memory).
+    #[tokio::test]
+    async fn f057_restore_for_edit_comment_arm() {
+        let db = crate::db::connect("sqlite::memory:").await.unwrap();
+        for name in ["owner", "mia", "sam", "kai"] {
+            sqlx::query(
+                "INSERT INTO users (id, username, username_lower, email, email_lower, \
+                 password_hash, display_name, bio, created_at) \
+                 VALUES (?1, ?1, ?1, ?1, ?1, 'h', ?1, '', '2026-01-01T00:00:00.000Z')",
+            )
+            .bind(name)
+            .execute(&db)
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO games (id, owner_id, title, description, entry, width, height, \
+             created_at, updated_at, published, actions_json, controls_hint) \
+             VALUES ('g1', 'owner', 'G', '', 'main.js', 800, 600, '2026-01-01T00:00:00.000Z', \
+             '2026-01-01T00:00:00.000Z', 1, '[]', '')",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO comments (id, game_id, user_id, body, created_at) \
+             VALUES ('c1', 'g1', 'owner', 'Hi @mia and @sam', '2026-01-01T00:00:00.000Z')",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        let mut tx = db.begin().await.unwrap();
+        let first = store(&mut tx, MentionItem::Comment("c1"), "Hi @mia and @sam")
+            .await
+            .unwrap();
+        assert_eq!(first, v(&["mia", "sam"]));
+        let diff = restore_for_edit(&mut tx, MentionItem::Comment("c1"), "Hi @sam and @kai")
+            .await
+            .unwrap();
+        assert_eq!(
+            diff,
+            MentionDiff {
+                added: v(&["kai"]),
+                removed: v(&["mia"])
+            }
+        );
+        let rows: Vec<String> = sqlx::query_scalar(COMMENT_MENTION_IDS_SQL)
+            .bind("c1")
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+        assert_eq!(rows, v(&["sam", "kai"]));
+        tx.commit().await.unwrap();
     }
 }

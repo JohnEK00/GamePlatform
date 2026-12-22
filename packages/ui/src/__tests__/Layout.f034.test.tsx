@@ -74,7 +74,7 @@ describe("Layout header (F034, wide)", () => {
     markCollectionsUnsupported(client);
     await renderWith(client, tree, "/", viewer);
     await openMenu();
-    expect(itemTexts()).toEqual(["Profile", "My games", "Favorites", "Play history", "Settings", "Log out"]);
+    expect(itemTexts()).toEqual(["Profile", "My games", "Favorites", "Play history", "Saved posts", "Settings", "Log out"]);
     const sep = menu().querySelector('[role="separator"]')!;
     expect(sep).not.toBeNull();
     expect(sep.nextElementSibling?.textContent).toBe("Log out");
@@ -84,8 +84,18 @@ describe("Layout header (F034, wide)", () => {
   it("user menu items and order (admin with collections)", async () => {
     await renderWith(makeClient(admin), tree, "/", admin);
     await openMenu();
-    expect(itemTexts()).toEqual(["Profile", "My games", "Favorites", "Play history", "Collections", "Settings", "Moderation", "Log out"]);
-    expect(menuItems().map((el) => el.getAttribute("href"))).toEqual(["/me", "/dashboard", "/favorites", "/me/history", "/collections", "/settings", "/admin", null]);
+    expect(itemTexts()).toEqual(["Profile", "My games", "Favorites", "Play history", "Saved posts", "Collections", "Settings", "Moderation", "Log out"]);
+    expect(menuItems().map((el) => el.getAttribute("href"))).toEqual([
+      "/me",
+      "/dashboard",
+      "/favorites",
+      "/me/history",
+      "/me/saved",
+      "/collections",
+      "/settings",
+      "/admin",
+      null,
+    ]);
   });
 
   it("aria-controls only while open; a mouse click does not move focus into the menu", async () => {

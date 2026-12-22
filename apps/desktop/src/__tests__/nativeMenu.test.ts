@@ -74,6 +74,7 @@ describe("native menu events", () => {
       ["settings", "/settings"],
       ["profile", "/me"],
       ["history", "/me/history"],
+      ["saved", "/me/saved"],
       ["feed", "/feed"],
       ["notifications", "/notifications"],
       ["collections", "/collections"],

@@ -66,20 +66,22 @@ pub struct Report {
     /// F031: the post of a `post` or `postReply` report; null otherwise and for older rows of
     /// other types.
     pub target_post_id: Option<String>,
-    /// F053: `post` and `postReply` reports created since F053: the whole body at report time
-    /// (`""` for an image-only post); null for other types and older reports.
+    /// F053: `post` and `postReply` reports created since F053, and (F057) `comment` reports
+    /// created since F057: the whole body at report time (`""` for an image-only post); null
+    /// for other types and older reports.
     pub target_text: Option<String>,
-    /// F053: `post` and `postReply` reports: the target's current `editedAt` while it exists;
-    /// null otherwise.
+    /// F053: `post`, `postReply` and (F057) `comment` reports: the target's current `editedAt`
+    /// while it exists; null otherwise.
     pub target_edited_at: Option<String>,
 }
 
 /// F053: the F038 statement plus `target_text`, `target_edited_at` and the `tp` / `tr`
-/// primary-key `LEFT JOIN`s (ARCHITECTURE § F053 "Reports").
+/// primary-key `LEFT JOIN`s (ARCHITECTURE § F053 "Reports"). F057: plus the `tc` join and
+/// `tc.edited_at` (ARCHITECTURE § F057 "Reports").
 const REPORT_SELECT: &str = "SELECT r.id, r.target_type, r.target_id, r.target_preview, \
      r.target_game_id, r.reason, r.details, r.status, r.resolution, r.created_at, \
      r.resolved_at, r.target_post_id, r.target_text, \
-     COALESCE(tp.edited_at, tr.edited_at) AS target_edited_at, \
+     COALESCE(tp.edited_at, tr.edited_at, tc.edited_at) AS target_edited_at, \
      u.id AS u_id, u.username AS u_username, u.display_name AS u_display_name, \
      u.avatar_ext AS u_avatar_ext, u.avatar_version AS u_avatar_version, \
      s.id AS s_id, s.ext AS s_ext, pi.id AS pi_id, pi.ext AS pi_ext \
@@ -90,33 +92,56 @@ const REPORT_SELECT: &str = "SELECT r.id, r.target_type, r.target_id, r.target_p
      LEFT JOIN posts tp INDEXED BY sqlite_autoindex_posts_1 \
        ON r.target_type = 'post' AND tp.id = r.target_id \
      LEFT JOIN post_replies tr INDEXED BY sqlite_autoindex_post_replies_1 \
-       ON r.target_type = 'postReply' AND tr.id = r.target_id";
+       ON r.target_type = 'postReply' AND tr.id = r.target_id \
+     LEFT JOIN comments tc INDEXED BY sqlite_autoindex_comments_1 \
+       ON r.target_type = 'comment' AND tc.id = r.target_id";
 
 /// The report statement for one id (`?1`), for the F038 plan test.
 pub fn report_by_id_sql() -> String {
     format!("{REPORT_SELECT} WHERE r.id = ?1")
 }
 
-/// The admin list page (`?1` status or NULL, `?2` limit, `?3` offset), for the F038 plan and
-/// cost tests.
+/// The admin list page (`?1` status, NULL for every status; `?2` limit, `?3` offset), for the
+/// F038 plan and cost tests. `by_status` is whether `?1` is bound to a status.
 ///
-/// F053: the page's rowids are picked first (`page`, the same filter, order, limit and offset
-/// on `reports` alone), and only those rows are joined. The filter can't use an index, so the
-/// page sorts every matching report; with the joins outside, the per-row `LEFT JOIN`s (the F038
-/// image and the F053 `tp`/`tr` probes) run for the page's rows only, not for every match
-/// before the sort (at 50,000 reports the old form went from 41 to 84 ms with the F053 joins).
-pub fn admin_reports_page_sql() -> String {
+/// F053: the page's rowids are picked first (`page`, the filter, order, limit and offset on
+/// `reports` alone), and only those rows are joined, so the per-row `LEFT JOIN`s (the F038
+/// image and the F053/F057 `tp`/`tr`/`tc` probes) run for the page's rows only.
+///
+/// Two forms, so the page is read in order from an index with no sort (migration 0039): with a
+/// status, `idx_reports_status_created_at (status, created_at)`; without, `idx_reports_created_at`.
+/// Both are ascending and scanned backwards, which yields `created_at DESC, rowid DESC` exactly
+/// (an index's implicit rowid is ascending). The single `(?1 IS NULL OR status = ?1)` form this
+/// replaces could use neither and sorted every matching report (about 14 ms for the 30,000
+/// open reports of the f057_cost scale). Only the 24-or-so picked rows are sorted again outside.
+pub fn admin_reports_page_sql(by_status: bool) -> String {
+    let page = if by_status {
+        "SELECT rowid AS page_rowid FROM reports INDEXED BY idx_reports_status_created_at \
+         WHERE status = ?1"
+    } else {
+        "SELECT rowid AS page_rowid FROM reports INDEXED BY idx_reports_created_at \
+         WHERE ?1 IS NULL"
+    };
     format!(
         "{} ORDER BY r.created_at DESC, r.rowid DESC",
         REPORT_SELECT.replacen(
             "FROM reports r ",
-            "FROM (SELECT rowid AS page_rowid FROM reports \
-               WHERE (?1 IS NULL OR status = ?1) \
-               ORDER BY created_at DESC, rowid DESC LIMIT ?2 OFFSET ?3) page \
-             CROSS JOIN reports r ON r.rowid = page.page_rowid ",
+            &format!(
+                "FROM ({page} ORDER BY created_at DESC, rowid DESC LIMIT ?2 OFFSET ?3) page \
+                 CROSS JOIN reports r ON r.rowid = page.page_rowid "
+            ),
             1
         )
     )
+}
+
+/// The admin list's `total` (`?1` status; `by_status` as in [`admin_reports_page_sql`]).
+fn admin_reports_total_sql(by_status: bool) -> &'static str {
+    if by_status {
+        "SELECT COUNT(*) FROM reports INDEXED BY idx_reports_status_created_at WHERE status = ?1"
+    } else {
+        "SELECT COUNT(*) FROM reports WHERE ?1 IS NULL"
+    }
 }
 
 fn report_from_row(row: &SqliteRow) -> Result<Report, sqlx::Error> {
@@ -203,7 +228,7 @@ pub async fn create_report(
         return Err(unknown_target_type());
     }
     // F031: the third value is `target_post_id` (the post of a post / postReply report). F053:
-    // the fourth is `target_text` (the whole stored body of a post / postReply).
+    // the fourth is `target_text` (the whole stored body of a post / postReply; F057: comment).
     let (game_id, preview, post_id, target_text): (
         Option<String>,
         String,
@@ -225,11 +250,12 @@ pub async fn create_report(
             fetch_visible_game(&state, &game_id, Some(&user.id))
                 .await
                 .map_err(|_| AppError::not_found("Comment"))?;
+            // F057: the whole comment at report time.
             (
                 Some(game_id),
                 text.chars().take(PREVIEW_MAX).collect(),
                 None,
-                None,
+                Some(text),
             )
         }
         "screenshot" => {
@@ -388,12 +414,12 @@ pub async fn admin_list_reports(
             )));
         }
     };
-    let filter = "(?1 IS NULL OR r.status = ?1)";
-    let total: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM reports r WHERE {filter}"))
+    let by_status = status.is_some();
+    let total: i64 = sqlx::query_scalar(admin_reports_total_sql(by_status))
         .bind(&status)
         .fetch_one(&state.db)
         .await?;
-    let rows = sqlx::query(&admin_reports_page_sql())
+    let rows = sqlx::query(&admin_reports_page_sql(by_status))
         .bind(&status)
         .bind(per_page)
         .bind(page_offset(page, per_page))

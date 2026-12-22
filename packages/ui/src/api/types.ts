@@ -255,6 +255,24 @@ export type Comment = {
    * (at most 5; [] when none).
    */
   mentions?: UserRef[];
+  /**
+   * F057. Older servers omit them: no Edit, no label. The time of the last edit that changed the text (RFC3339 millis
+   * Z); null = never edited.
+   */
+  editedAt?: string | null;
+  /**
+   * F057. Older servers omit them: no Edit, no label. The viewer is the author, the 24-hour window is open, and either
+   * the viewer is the game's owner or an admin, or comments aren't off and the thread isn't locked.
+   */
+  canEdit?: boolean;
+};
+
+/** F057: `PATCH /api/comments/{id}` (the author, for 24 hours after posting). */
+export type EditCommentRequest = {
+  /** The whole new text (F006 comment body rules). */
+  body: string;
+  /** The `editedAt` the editor was opened with; absent = null. A mismatch returns 409 `conflict`. */
+  baseEditedAt?: string | null;
 };
 
 /** F017: thread order of `GET /api/games/{id}/comments`. */
@@ -1130,6 +1148,27 @@ export type Post = {
   editedAt?: string | null;
   /** F053. Older servers omit them: no Edit, no label. The viewer is the author and the 24-hour window is open. */
   canEdit?: boolean;
+  /** F055. The viewer saved this post. Older servers omit it: no Save entry. False when anonymous. */
+  saved?: boolean;
+};
+
+/** F055: `PUT` / `DELETE /api/posts/{id}/save`. The caller's save of that post after the request. */
+export type PostSaveResponse = { saved: boolean };
+
+/** F055: one item of `GET /api/users/me/saved-posts`. */
+export type SavedPost = {
+  /** As the caller sees it (`saved: true`). */
+  post: Post;
+  /** When the caller saved it (RFC3339 millis Z). */
+  savedAt: string;
+};
+
+/** F055: `GET /api/users/me/saved-posts` (cursor paging). */
+export type SavedPostsPage = {
+  /** Newest save first. */
+  items: SavedPost[];
+  /** Opaque; null when there are no more items. */
+  nextCursor: string | null;
 };
 
 /** F038: one image of a post. */

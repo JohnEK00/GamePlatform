@@ -30,6 +30,7 @@ import { HelpPage } from "./pages/HelpPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { FavoritesPage } from "./pages/FavoritesPage";
 import { PlayHistoryPage } from "./pages/PlayHistoryPage";
+import { SavedPostsPage } from "./pages/SavedPostsPage";
 import { GameStatsPage } from "./pages/GameStatsPage";
 import { AdminPage } from "./pages/AdminPage";
 import { StudioPage } from "./pages/StudioPage";
@@ -183,6 +184,15 @@ export function WebGameRoutes({ extraRoutes }: { extraRoutes?: ReactNode }) {
           element={
             <RequireAuth>
               <PlayHistoryPage />
+            </RequireAuth>
+          }
+        />
+        {/* F055: the private saved posts. */}
+        <Route
+          path="me/saved"
+          element={
+            <RequireAuth>
+              <SavedPostsPage />
             </RequireAuth>
           }
         />

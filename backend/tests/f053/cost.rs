@@ -16,7 +16,10 @@ use crate::f040_cost::{
 
 /// The F053 additions (spec § 6), on top of the `f040_cost` scale. Without the F053 columns
 /// (the baseline run) only the reports are added, without `target_text`.
-async fn populate_f053(db: &sqlx::SqlitePool, f053: bool) {
+///
+/// F055/F057: `tests/f055.rs` and `tests/f057.rs` include this file too (as `f053_cost`) for
+/// the `f053_cost` scale, so this is `pub`.
+pub async fn populate_f053(db: &sqlx::SqlitePool, f053: bool) {
     if f053 {
         // 100,000 of the 300,000 posts and of the 300,000 replies are edited.
         exec_db(
@@ -63,8 +66,9 @@ async fn populate_f053(db: &sqlx::SqlitePool, f053: bool) {
     .await;
 }
 
-/// Users with no block either way with `user`, from `after` on, in id order.
-async fn unblocked_with(db: &sqlx::SqlitePool, user: &str, after: &str, n: i64) -> Vec<String> {
+/// Users with no block either way with `user`, from `after` on, in id order. (`pub` for
+/// `f057_cost`.)
+pub async fn unblocked_with(db: &sqlx::SqlitePool, user: &str, after: &str, n: i64) -> Vec<String> {
     sqlx::query_scalar(
         "SELECT u.id FROM users u WHERE u.id > ?2 AND u.id <> ?1 AND NOT EXISTS \
            (SELECT 1 FROM user_blocks b WHERE (b.blocker_id = u.id AND b.blocked_id = ?1) \
@@ -79,7 +83,7 @@ async fn unblocked_with(db: &sqlx::SqlitePool, user: &str, after: &str, n: i64) 
     .unwrap()
 }
 
-async fn username_of(db: &sqlx::SqlitePool, id: &str) -> String {
+pub async fn username_of(db: &sqlx::SqlitePool, id: &str) -> String {
     sqlx::query_scalar("SELECT username FROM users WHERE id = ?")
         .bind(id)
         .fetch_one(db)

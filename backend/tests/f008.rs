@@ -1600,7 +1600,26 @@ async fn migration_upgrade_from_0015() {
     let after: Vec<ReportRow> = sqlx::query_as(rows_sql).fetch_all(&db).await.unwrap();
     assert_eq!(before, after);
     let idx_after: Vec<(String, String)> = sqlx::query_as(idx_sql).fetch_all(&db).await.unwrap();
-    assert_eq!(idx_before, idx_after);
+    // The rebuild keeps every index; migration 0039 later swaps `idx_reports_status_created` for
+    // two ascending indexes (the admin list's page order).
+    let mut idx_want: Vec<(String, String)> = idx_before
+        .iter()
+        .filter(|(name, _)| name != "idx_reports_status_created")
+        .cloned()
+        .collect();
+    assert_eq!(idx_want.len() + 1, idx_before.len(), "{idx_before:?}");
+    idx_want.extend([
+        (
+            "idx_reports_created_at".to_string(),
+            "CREATE INDEX idx_reports_created_at ON reports(created_at)".to_string(),
+        ),
+        (
+            "idx_reports_status_created_at".to_string(),
+            "CREATE INDEX idx_reports_status_created_at ON reports(status, created_at)".to_string(),
+        ),
+    ]);
+    idx_want.sort();
+    assert_eq!(idx_want, idx_after);
     let trig_after: Vec<(String, String)> = sqlx::query_as(trig_sql).fetch_all(&db).await.unwrap();
     assert_eq!(trig_before, trig_after);
     let fk: Vec<(String,)> = sqlx::query_as("SELECT \"table\" FROM pragma_foreign_key_check")

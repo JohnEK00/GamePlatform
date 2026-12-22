@@ -7,6 +7,7 @@ import { MORE_ACTIONS_GLYPH } from "../itemMenu";
 import { MENTION_HELP_ANSWER, MENTION_HELP_QUESTION } from "../mentions";
 import { helpPath, isHelpTopicId, type HelpTopicId } from "../nav";
 import { EDIT_HELP_ANSWER, EDIT_HELP_QUESTION } from "../posts";
+import { SAVED_HELP_ANSWER, SAVED_HELP_QUESTION } from "../savedPosts";
 import { scrollBehavior, useDocumentTitle } from "../util";
 
 export type HelpEntry = { q: string; a: ReactNode };
@@ -186,6 +187,8 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
         q: "Can I heart a reply?",
         a: "Yes. Press the heart under any reply that isn't yours. The person who wrote it gets a notification unless they've turned off Hearts on my posts.",
       },
+      // F055 section 0.12.
+      { q: SAVED_HELP_QUESTION, a: SAVED_HELP_ANSWER },
     ],
   },
   {

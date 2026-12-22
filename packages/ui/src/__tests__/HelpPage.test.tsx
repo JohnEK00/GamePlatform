@@ -103,31 +103,44 @@ describe("HelpPage (F037)", () => {
     const answer =
       "Type @ and the start of a username in a post, reply or comment, then choose a person from the list. They get a notification unless they've turned off Mentions of me in Settings, and the name links to their profile. Only the first 5 people you mention in each post, reply or comment are linked and notified. People who blocked you, or whom you blocked, aren't notified and aren't suggested.";
     const qs = Array.from(section.querySelectorAll("h3")).map((h) => h.textContent);
-    expect(qs.slice(-5, -2)).toEqual(["How do I control notifications?", "How do @mentions work?", "Can I edit a post or reply?"]);
+    // F055 section 0.12 appends one more entry, so these are now -6..-3.
+    expect(qs.slice(-6, -3)).toEqual(["How do I control notifications?", "How do @mentions work?", "Can I edit a post, reply or comment?"]);
     expect(within(section).getByText(answer)).toBeTruthy();
   });
 
-  it("F053: the edit entry follows the mentions entry, verbatim", async () => {
+  it("F053/F057: the edit entry follows the mentions entry, verbatim", async () => {
     await setup();
     const section = document.querySelector<HTMLElement>('section[aria-labelledby="help-posts"]')!;
     const hs = Array.from(section.querySelectorAll("h3"));
-    const q = "Can I edit a post or reply?";
+    const q = "Can I edit a post, reply or comment?";
     const at = hs.findIndex((h) => h.textContent === q);
     expect(at).toBeGreaterThan(0);
     expect(hs[at - 1].textContent).toBe("How do @mentions work?");
     expect(hs[at + 1].textContent).toBe("How do I stop notifications from one post?");
     expect(hs[at].nextElementSibling!.textContent).toBe(
-      `Yes, for 24 hours after posting. Open the More actions menu (${MORE}) on your post or reply and choose Edit to change its text, or the descriptions of its images. Edited posts and replies show Edited. To change images or what's attached, delete the post and post it again. If you mention someone new, they get a notification; if you remove a mention they haven't seen yet, it disappears from their notifications.`,
+      `Yes, for 24 hours after posting. Open the More actions menu (${MORE}) on your post, reply or comment and choose Edit. You can change the text, and the descriptions of a post's images. Edited items show Edited. To change a post's images or what's attached, delete it and post it again. A comment can't be edited while comments are turned off for the game or its thread is locked. If you mention someone new, they get a notification; if you remove a mention they haven't seen yet, it disappears from their notifications.`,
     );
   });
 
-  it("F040: the post mute and reply heart entries close the posts topic, verbatim and in order", async () => {
+  it("F055: the saved posts entry closes the posts topic, verbatim", async () => {
+    await setup();
+    const section = document.querySelector<HTMLElement>('section[aria-labelledby="help-posts"]')!;
+    const hs = Array.from(section.querySelectorAll("h3"));
+    const last = hs[hs.length - 1];
+    expect(last.textContent).toBe("How do I save a post for later?");
+    expect(hs[hs.length - 2].textContent).toBe("Can I heart a reply?");
+    expect(last.nextElementSibling!.textContent).toBe(
+      `Open the More actions menu (${MORE}) on a post and choose Save post. Find your saved posts under Saved posts in your account menu, newest first. Only you can see them, and the author isn't told. Choose Unsave post to remove one. You can save up to 1,000 posts.`,
+    );
+  });
+
+  it("F040: the post mute and reply heart entries come before the saved posts entry, verbatim and in order", async () => {
     await setup();
     const section = document.querySelector<HTMLElement>('section[aria-labelledby="help-posts"]')!;
     const hs = Array.from(section.querySelectorAll("h3"));
     const mute = "How do I stop notifications from one post?";
     const heart = "Can I heart a reply?";
-    expect(hs.slice(-2).map((h) => h.textContent)).toEqual([mute, heart]);
+    expect(hs.slice(-3, -1).map((h) => h.textContent)).toEqual([mute, heart]);
     const answerOf = (q: string) => hs.find((h) => h.textContent === q)!.nextElementSibling!.textContent;
     expect(answerOf(mute)).toBe(
       `Open the post and choose Mute post in its More actions menu (${MORE}), or choose Mute this post on one of its notifications. You won't get notifications about replies, hearts or mentions in that post. Unmute it the same way, or in Settings under Notifications, Muted.`,
@@ -161,11 +174,13 @@ describe("HelpPage (F037)", () => {
       "How do I control notifications?",
       // F046 section 0.13.
       "How do @mentions work?",
-      // F053 section 0.16.
-      "Can I edit a post or reply?",
+      // F053 section 0.16 (F057 section 0.24 wording).
+      "Can I edit a post, reply or comment?",
       // F040 section 0.14.
       "How do I stop notifications from one post?",
       "Can I heart a reply?",
+      // F055 section 0.12.
+      "How do I save a post for later?",
     ]);
     // F042 section 0.16: the two block entries after the existing ones.
     expect(qs("reporting")).toEqual([

@@ -90,9 +90,10 @@ describe("CommentItem F056: the menu per viewer (section 0.3)", () => {
     expect(report.getAttribute("aria-haspopup")).toBe("dialog");
   });
 
-  it("the author: Copy link | Mute thread; no Block or Report", async () => {
-    await show(cm("c1", { author: bobRef, canDelete: true }), bob, { onDelete: () => {} });
-    expect(menuShape(openItemMenu("More actions for comment by Bob"))).toEqual(["Copy link", "|", "Mute thread"]);
+  it("the author: Copy link | Edit, Mute thread; no Block or Report", async () => {
+    // F057 section 0.21: Edit is first in the You group (with canEdit).
+    await show(cm("c1", { author: bobRef, canDelete: true, canEdit: true }), bob, { onDelete: () => {} });
+    expect(menuShape(openItemMenu("More actions for comment by Bob"))).toEqual(["Copy link", "|", "Edit", "Mute thread"]);
   });
 
   it("the game owner: Copy link | Mute thread | Pin, Lock replies | Block @sam, Report comment", async () => {

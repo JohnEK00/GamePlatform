@@ -43,7 +43,7 @@ Desktop shell that mounts `<WebGameApp>` from `@webgame/ui` (hash router; compos
   - File → Upload a game (`#/upload`), Open local game folder… (Ctrl+O; on `#/studio` it dispatches the
     `STUDIO_OPEN_FOLDER_EVENT` window event from @webgame/ui, otherwise it sets `window.__webgameStudioOpenPending`
     and navigates to `#/studio`, so loading goes through the Studio's normal Open folder flow), Settings (`#/settings`), Quit
-  - View → Home (`#/`, F032), Browse games (`#/browse`, F032), Search (`#/search`, F033), My profile (`#/me`), Play history (`#/me/history`, F043), Feed (Ctrl+Shift+F, `#/feed`), Notifications (Ctrl+Shift+N, `#/notifications`), Collections (Ctrl+Shift+L, `#/collections`), Creators (`#/creators`, F035), Take screenshot
+  - View → Home (`#/`, F032), Browse games (`#/browse`, F032), Search (`#/search`, F033), My profile (`#/me`), Play history (`#/me/history`, F043), Saved posts (`#/me/saved`, F055), Feed (Ctrl+Shift+F, `#/feed`), Notifications (Ctrl+Shift+N, `#/notifications`), Collections (Ctrl+Shift+L, `#/collections`), Creators (`#/creators`, F035), Take screenshot
     (Ctrl+Shift+S), Controls (Ctrl+Shift+K), Reload (Ctrl+R), Toggle fullscreen (F11), Toggle developer tools (debug builds only).
     Labels are sentence case (docs/DESIGN.md). With no game player or Studio preview open, Take screenshot and Controls
     show the polite toast "Open a game first" instead of doing nothing.

@@ -79,9 +79,10 @@ describe("AdminPage F053: reported text", () => {
     expect(quote(rows()[0])).toBe("The whole reply text");
   });
 
+  // F057 section 0.19: comment rows now quote targetText too (AdminPage.f057.test.tsx); screenshots still don't.
   it("other types ignore targetText", async () => {
-    await setup([report({ targetType: "comment", targetId: "c1", targetGameId: "g1", targetText: "should not show", targetPreview: "Comment preview" })]);
-    expect(quote(rows()[0])).toBe("Comment preview");
+    await setup([report({ targetType: "screenshot", targetId: "s1", targetGameId: "g1", targetText: "should not show", targetPreview: "Screenshot caption" })]);
+    expect(quote(rows()[0])).toBe("Screenshot caption");
   });
 });
 

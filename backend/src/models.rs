@@ -282,6 +282,12 @@ pub struct Comment {
     pub thread_muted: bool,
     /// F046: the users resolved when the comment was written, in first-appearance order (0–5).
     pub mentions: Vec<UserRef>,
+    /// F057: the last edit that changed the text; `None` (null) when never edited.
+    pub edited_at: Option<String>,
+    /// F057: the viewer is the author, `createdAt` is less than 24 hours ago, and either the
+    /// viewer is the game's current owner or an admin, or the game's comment mode isn't `off`
+    /// and the comment's thread isn't locked; false when anonymous.
+    pub can_edit: bool,
 }
 
 /// F006: a top-level comment with the oldest (at most 3) replies.

@@ -11,6 +11,7 @@ import { errorMessage, formatDate, timeAgo } from "../util";
 import { blockActionLabel, blockedItemKey } from "../blocks";
 import { COPY_LINK_TEXT, LINK_COPIED_TOAST, reportItemLabel, reportItemText } from "../itemMenu";
 import { appShareUrl } from "../share";
+import { SAVE_POST_TEXT, savePostLabel, UNSAVE_POST_TEXT } from "../savedPosts";
 import { BlockedItem, useBlockedCollapse, useBlockItemAction } from "./Block";
 import { EditedLabel } from "./EditedLabel";
 import { ItemMenu, type ItemMenuEntry } from "./ItemMenu";
@@ -23,6 +24,7 @@ import { PostAttachmentCard } from "./PostAttachmentCard";
 import { PostImages } from "./PostImages";
 import { ReportDialog, useReportPrompt } from "./Report";
 import { useCopyLink } from "./useCopyLink";
+import { useSaveToggle } from "./useSaveToggle";
 
 /**
  * F030 § 0.4: a post body as plain text, with safe URLs as external links (never HTML). F046 section 0.4: with `mentions`
@@ -73,6 +75,8 @@ export type PostCardProps = {
   pinned?: boolean;
   /** F045: author-only Pin/Unpin. `replaces`: another post is pinned now (pinning asks first). */
   pinControl?: { replaces: boolean; onChange: (post: Post, pinned: boolean) => void };
+  /** F055: called after the server confirmed a save or an unsave made on this card (and after its Undo). */
+  onSavedChange?: (post: Post, saved: boolean) => void;
 };
 
 const PIN = String.fromCodePoint(0x1f4cc);
@@ -80,7 +84,7 @@ const PIN = String.fromCodePoint(0x1f4cc);
 /**
  * F030 section 0.13: one post (head, body, attachment, actions). F031 section 0.11: with the server's F031 fields the actions row
  * shows the heart and (outside the thread) a replies link. F056: then Delete (when allowed) and the More actions menu
- * (Copy link, Edit, Mute post, Pin to profile, Block, Report). F042 section 0.13: a post by a user the viewer blocked
+ * (Copy link, Edit, Save post (F055), Mute post, Pin to profile, Block, Report). F042 section 0.13: a post by a user the viewer blocked
  * is collapsed to a placeholder with `Show post`.
  */
 export function PostCard(props: PostCardProps) {
@@ -109,6 +113,7 @@ function PostCardView({
   authorBadge,
   pinned = false,
   pinControl,
+  onSavedChange,
   rootRef,
 }: PostCardProps & { rootRef?: (el: HTMLElement | null) => void }) {
   const api = useApi();
@@ -204,7 +209,10 @@ function PostCardView({
   const muted = muteState === true;
   // F053 section 0.2: only when the server says so (older servers omit it); the client runs no timers.
   const showEdit = post.canEdit === true;
-  const block = useBlockItemAction(author, "post", post.id);
+  // F055 section 0.7: signed in, and only when the server sent `saved` (older servers omit it).
+  const { saved: saveState, toggle: toggleSave } = useSaveToggle(post, { onChange: onSavedChange });
+  const showSave = !!user && typeof saveState === "boolean";
+  const block =useBlockItemAction(author, "post", post.id);
   const reportPrompt = useReportPrompt();
   const copyLink = useCopyLink(appShareUrl(config, postPath(post.id)));
   const onCopyLink = () => {
@@ -246,6 +254,14 @@ function PostCardView({
   const share: ItemMenuEntry[] = [{ key: "copy", text: COPY_LINK_TEXT, onSelect: onCopyLink }];
   const you: ItemMenuEntry[] = [];
   if (showEdit) you.push({ key: "edit", text: "Edit", ariaLabel: "Edit your post", className: "pf-post__edit", onSelect: () => setEditing(true) });
+  if (showSave)
+    you.push({
+      key: "save",
+      text: saveState ? UNSAVE_POST_TEXT : SAVE_POST_TEXT,
+      ariaLabel: savePostLabel(saveState === true, name),
+      className: "pf-post__save",
+      onSelect: () => void toggleSave(!saveState),
+    });
   if (showMute)
     you.push({
       key: "mute",

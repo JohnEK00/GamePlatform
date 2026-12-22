@@ -1603,25 +1603,49 @@ async fn f038_query_plans_with_statistics() {
         // F053: the reported post's and reply's `edited_at`, by primary key.
         let report_tp = "SEARCH tp USING INDEX sqlite_autoindex_posts_1 (id=?) LEFT-JOIN";
         let report_tr = "SEARCH tr USING INDEX sqlite_autoindex_post_replies_1 (id=?) LEFT-JOIN";
+        // F057: the reported comment's `edited_at`, by primary key.
+        let report_tc = "SEARCH tc USING INDEX sqlite_autoindex_comments_1 (id=?) LEFT-JOIN";
         for rid in ["r0", "r1", "nothing"] {
             let label = format!("report {rid}, opened {when}");
             let plan = plan_of(conn, &report_by_id_sql(), &[B::S(rid)]).await;
             exact(&plan, report_join, &label);
             exact(&plan, report_tp, &label);
             exact(&plan, report_tr, &label);
+            exact(&plan, report_tc, &label);
             no_image_scan(&plan, &label);
         }
         for status in [B::Null, B::S("open")] {
             let label = format!("admin reports {status:?}, opened {when}");
+            let by_status = matches!(status, B::S(_));
             let plan = plan_of(
                 conn,
-                &admin_reports_page_sql(),
+                &admin_reports_page_sql(by_status),
                 &[status, B::I(50), B::I(0)],
             )
             .await;
+            // Migration 0039: the page is read in order from an index, with no sort; only the
+            // picked rows are sorted again outside (`SCAN page` onwards).
+            let page_scan = if by_status {
+                "SEARCH reports USING COVERING INDEX idx_reports_status_created_at (status=?)"
+            } else {
+                "SCAN reports USING COVERING INDEX idx_reports_created_at"
+            };
+            let outer = plan
+                .iter()
+                .position(|d| d == "SCAN page")
+                .unwrap_or_else(|| panic!("{label}: {plan:?}"));
+            assert!(
+                plan[..outer].iter().any(|d| d == page_scan),
+                "{label}: {plan:?}"
+            );
+            assert!(
+                !plan[..outer].iter().any(|d| d.contains("TEMP B-TREE")),
+                "{label}: {plan:?}"
+            );
             exact(&plan, report_join, &label);
             exact(&plan, report_tp, &label);
             exact(&plan, report_tr, &label);
+            exact(&plan, report_tc, &label);
             no_image_scan(&plan, &label);
         }
         // Regression: the profile page keeps its plan.

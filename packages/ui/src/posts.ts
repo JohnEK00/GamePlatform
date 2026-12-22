@@ -322,10 +322,10 @@ export function validateAltText(raw: string): string | null {
 export const EDIT_IMAGES_NOTE = "To change images or the attachment, delete the post and post it again.";
 export const POST_UPDATED_TOAST = "Post updated";
 export const REPLY_UPDATED_TOAST = "Reply updated";
-/** Help (topic `posts`, section 0.16), after the mentions entry. */
-export const EDIT_HELP_QUESTION = "Can I edit a post or reply?";
+/** Help (topic `posts`, section 0.16), after the mentions entry. F057 section 0.24: it covers comments too. */
+export const EDIT_HELP_QUESTION = "Can I edit a post, reply or comment?";
 export const EDIT_HELP_ANSWER =
-  `Yes, for 24 hours after posting. Open the More actions menu (${MORE_ACTIONS_GLYPH}) on your post or reply and choose Edit to change its text, or the descriptions of its images. Edited posts and replies show Edited. To change images or what's attached, delete the post and post it again. If you mention someone new, they get a notification; if you remove a mention they haven't seen yet, it disappears from their notifications.`;
+  `Yes, for 24 hours after posting. Open the More actions menu (${MORE_ACTIONS_GLYPH}) on your post, reply or comment and choose Edit. You can change the text, and the descriptions of a post's images. Edited items show Edited. To change a post's images or what's attached, delete it and post it again. A comment can't be edited while comments are turned off for the game or its thread is locked. If you mention someone new, they get a notification; if you remove a mention they haven't seen yet, it disappears from their notifications.`;
 
 /** The item was edited: `editedAt` is a non-empty string (older servers omit it: no label). */
 export function isEdited(item: { editedAt?: string | null } | null | undefined): boolean {

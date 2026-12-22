@@ -3252,7 +3252,7 @@ type EditPostReplyRequest = {
 
 type Report = {
   ...F038,
-  targetText: string | null;      // post and postReply reports created since F053: the whole body at report time
+  targetText: string | null;      // post and postReply reports created since F053 (and comment reports since F057, see § F057): the whole body at report time
                                   // ("" for an image-only post); null for other types and older reports
   targetEditedAt: string | null;  // post and postReply reports: the target's current editedAt while it exists; else null
 }

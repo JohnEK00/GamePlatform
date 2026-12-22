@@ -665,8 +665,22 @@ function CommentsList({ gameId, isGameOwner = false, focusCommentId = null }: Co
     );
   };
 
+  // ---------- F057: edits ----------
+  /** Section 0.23: patches only the edited fields of the matching root or reply (no move, no counts, no announcement). */
+  const onCommentUpdated = (c: Comment) => {
+    const edit = { body: c.body, mentions: c.mentions, editedAt: c.editedAt ?? null, canEdit: c.canEdit === true };
+    const patch = (x: Comment): Comment => (x.id === c.id ? { ...x, ...edit } : x);
+    setThreads((xs) =>
+      xs.map((t) => {
+        if (t.id === c.id) return { ...t, ...edit };
+        if (t.replies.some((r) => r.id === c.id)) return { ...t, replies: t.replies.map(patch) };
+        return t;
+      }),
+    );
+  };
+
   // ---------- Delete ----------
-  const deleteNow = async (c: Comment, thread: ThreadView) => {
+  const deleteNow =async (c: Comment, thread: ThreadView) => {
     const isReply = c.id !== thread.id;
     setDeleting(c.id);
     try {
@@ -961,6 +975,8 @@ function CommentsList({ gameId, isGameOwner = false, focusCommentId = null }: Co
     onDelete: (x: Comment) => onDelete(x, t),
     deleting: deleting === c.id,
     onHeartChange,
+    // F057 section 0.23.
+    onUpdated: onCommentUpdated,
     // F017: tools only on servers that know them (the item also requires a top-level comment with canModerate).
     onPin: f017 ? onPin : undefined,
     onLock: f017 ? (x: Comment) => void onLock(x) : undefined,

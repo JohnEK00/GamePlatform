@@ -1,4 +1,8 @@
 //! Game comments, F006 replies (one level) and hearts.
+//!
+//! F057 (docs/API.md § F057 additions): every `Comment` carries `editedAt` and `canEdit`; the
+//! author edits a comment or comment reply for 24 hours with `PATCH /api/comments/{id}`
+//! ([`edit_comment`]).
 
 use std::collections::HashMap;
 
@@ -23,6 +27,7 @@ use crate::models::{
 use crate::notifications::{self as notif, Dedupe, Kind, NewNotification};
 use crate::ratelimit::{ClientIp, Limit, key_for};
 use crate::routes::games::{fetch_visible_game, limit_user, page_offset, parse_paging};
+use crate::routes::posts::edit_cutoff;
 use crate::routes::screenshots::is_admin;
 
 pub const COMMENT_MAX: usize = 2000;
@@ -36,6 +41,52 @@ const THREAD_LOCKED: &str = "This thread is locked";
 const COMMENTS_OFF: &str = "Comments are turned off for this game";
 /// F020 step 5b: mode `repliesOnly`, a top-level post by someone who isn't exempt.
 const NEW_COMMENTS_OFF: &str = "New comments are turned off for this game";
+/// F057 step 6: `createdAt` is 24 hours ago or more (replies too: they are comments).
+pub const COMMENT_EDIT_WINDOW: &str = "Comments can be edited for 24 hours after posting";
+/// F057 step 11.2: the stored `editedAt` differs from `baseEditedAt`.
+pub const COMMENT_EDIT_CONFLICT: &str =
+    "This comment was changed somewhere else. Close the editor and try again.";
+
+/// F057 (`?1` comment): the pre-transaction lookup, and the first statement of the edit
+/// transaction. `c` and `rt` by the comments primary key, `g` by the games primary key; `CROSS
+/// JOIN` keeps `c` outermost.
+pub const EDIT_COMMENT_ROW_SQL: &str = "SELECT c.user_id, c.game_id, c.parent_id, c.reply_to_user_id, c.body, c.created_at, c.edited_at, \
+     g.owner_id, g.published, g.comment_mode, \
+     CASE WHEN c.parent_id IS NULL THEN c.user_id ELSE rt.user_id END AS root_author_id, \
+     CASE WHEN c.parent_id IS NULL THEN c.locked_at ELSE rt.locked_at END AS thread_locked_at \
+     FROM comments c INDEXED BY sqlite_autoindex_comments_1 \
+     CROSS JOIN games g INDEXED BY sqlite_autoindex_games_1 ON g.id = c.game_id \
+     LEFT JOIN comments rt INDEXED BY sqlite_autoindex_comments_1 ON rt.id = c.parent_id \
+     WHERE c.id = ?1";
+
+/// F057 (`?1` comment, `?2` body, `?3` now). Only the text and `edited_at` change.
+pub const UPDATE_COMMENT_SQL: &str = "UPDATE comments SET body = ?2, edited_at = ?3 WHERE id = ?1";
+
+/// F057: whether the comment-mode and thread-lock rules keep the author out of editing: the
+/// game's comment mode is `off` or the comment's thread is locked, and the viewer is neither an
+/// admin nor the game's current owner (`author_is_owner`: here the viewer is the author).
+pub fn comment_edit_locked_out(
+    viewer_admin: bool,
+    author_is_owner: bool,
+    comment_mode: &str,
+    thread_locked: bool,
+) -> bool {
+    !(viewer_admin || author_is_owner)
+        && (comment_mode == CommentMode::Off.as_db() || thread_locked)
+}
+
+/// F057 `Comment.canEdit`: the viewer wrote the comment, it was created after `cutoff`
+/// ([`edit_cutoff`]), and `locked_out` ([`comment_edit_locked_out`]) is false. False when
+/// anonymous.
+pub fn can_edit_comment(
+    viewer: Option<&str>,
+    author_id: &str,
+    created_at: &str,
+    cutoff: &str,
+    locked_out: bool,
+) -> bool {
+    viewer == Some(author_id) && created_at > cutoff && !locked_out
+}
 
 /// RFC3339 with millis and `Z`, the format of `now_rfc3339()` (string order is chronological).
 fn fmt_time(t: chrono::DateTime<chrono::Utc>) -> String {
@@ -67,14 +118,14 @@ fn slow_mode_wait(last: &str, secs: i64, now: chrono::DateTime<chrono::Utc>) -> 
 }
 
 /// F020/F017: the poster is the game's current owner or an admin. `admin` caches the
-/// `is_admin` lookup so a request loads it at most once.
+/// `is_admin` lookup so a request loads it at most once. `owner_id` is the game's owner.
 async fn exempt(
     state: &AppState,
     user_id: &str,
-    game: &GameRow,
+    owner_id: &str,
     admin: &mut Option<bool>,
 ) -> AppResult<bool> {
-    if user_id == game.owner_id {
+    if user_id == owner_id {
         return Ok(true);
     }
     if let Some(a) = *admin {
@@ -88,6 +139,10 @@ async fn exempt(
 /// F006 read shape (docs/ARCHITECTURE.md § F006, plus the F017 `pinned`, `locked` and
 /// `can_moderate` columns and the F018 `thread_muted` column). Binds: `?1` = viewer id or NULL, `?2` = 1
 /// when the viewer is an admin. Callers continue numbering at `?3`.
+///
+/// F057: `edited_at`, the game's `comment_mode` and `thread_locked` (the root's lock: the row's
+/// own for a top-level comment, one primary-key probe of the root for a reply) follow
+/// `thread_muted`, for `editedAt` and `canEdit` ([`can_edit_comment`]).
 fn comment_select() -> &'static str {
     "SELECT c.id, c.game_id, c.parent_id, c.body, c.created_at, \
      u.id AS a_id, u.username AS a_username, u.display_name AS a_display_name, \
@@ -106,6 +161,10 @@ fn comment_select() -> &'static str {
      (?1 IS NOT NULL AND c.parent_id IS NULL AND (?2 = 1 OR g.owner_id = ?1)) AS can_moderate, \
      (?1 IS NOT NULL AND c.parent_id IS NULL AND EXISTS (SELECT 1 FROM notification_mutes m \
        WHERE m.user_id = ?1 AND m.game_id = c.game_id AND m.thread_id = c.id)) AS thread_muted \
+     , c.edited_at AS edited_at, g.comment_mode AS game_comment_mode, \
+     (CASE WHEN c.parent_id IS NULL THEN c.locked_at \
+           ELSE (SELECT pr.locked_at FROM comments pr INDEXED BY sqlite_autoindex_comments_1 WHERE pr.id = c.parent_id) \
+      END) IS NOT NULL AS thread_locked \
      FROM comments c \
      JOIN users u ON u.id = c.user_id \
      JOIN games g ON g.id = c.game_id \
@@ -131,20 +190,43 @@ impl Viewer {
     }
 }
 
-fn comment_from_row(row: &SqliteRow) -> Result<Comment, sqlx::Error> {
+/// One comment from a [`comment_select`] row as `viewer` sees it. F057: `cutoff` is
+/// [`edit_cutoff`] for `canEdit` (computed from the row; no query).
+fn comment_from_row(
+    row: &SqliteRow,
+    viewer: &Viewer,
+    cutoff: &str,
+) -> Result<Comment, sqlx::Error> {
     let reply_to = match row.try_get::<Option<String>, _>("r_id")? {
         Some(_) => Some(user_ref_from_row(row, "r_")?),
         None => None,
     };
+    let author = user_ref_from_row(row, "a_")?;
+    let created_at: String = row.try_get("created_at")?;
+    let is_creator: bool = row.try_get("is_creator")?;
+    let mode: String = row.try_get("game_comment_mode")?;
+    let locked_out = comment_edit_locked_out(
+        viewer.admin,
+        is_creator,
+        &mode,
+        row.try_get("thread_locked")?,
+    );
+    let can_edit = can_edit_comment(
+        viewer.id.as_deref(),
+        &author.id,
+        &created_at,
+        cutoff,
+        locked_out,
+    );
     Ok(Comment {
         id: row.try_get("id")?,
         game_id: row.try_get("game_id")?,
-        author: user_ref_from_row(row, "a_")?,
+        author,
         body: row.try_get("body")?,
-        created_at: row.try_get("created_at")?,
+        created_at,
         parent_id: row.try_get("parent_id")?,
         reply_to,
-        is_creator: row.try_get("is_creator")?,
+        is_creator,
         hearts: row.try_get("hearts")?,
         my_heart: row.try_get("my_heart")?,
         creator_heart: row.try_get("creator_heart")?,
@@ -155,11 +237,68 @@ fn comment_from_row(row: &SqliteRow) -> Result<Comment, sqlx::Error> {
         thread_muted: row.try_get("thread_muted")?,
         // F046: filled by `attach_mentions`, once per response.
         mentions: Vec::new(),
+        edited_at: row.try_get("edited_at")?,
+        can_edit,
     })
 }
 
-fn comments_from_rows(rows: &[SqliteRow]) -> Result<Vec<Comment>, sqlx::Error> {
-    rows.iter().map(comment_from_row).collect()
+fn comments_from_rows(
+    rows: &[SqliteRow],
+    viewer: &Viewer,
+    cutoff: &str,
+) -> Result<Vec<Comment>, sqlx::Error> {
+    rows.iter()
+        .map(|r| comment_from_row(r, viewer, cutoff))
+        .collect()
+}
+
+/// F057: [`edit_cutoff`] now (`canEdit`).
+fn cutoff_now() -> String {
+    edit_cutoff(chrono::Utc::now())
+}
+
+/// A game's thread page (`?1` viewer, `?2` admin flag, `?3` game, `?4` limit, `?5` offset): its
+/// top-level comments except the pinned one, in `sort` order. Public for the F057 plan test.
+pub fn comments_page_sql(sort: CommentSort) -> String {
+    format!(
+        "{} WHERE c.game_id = ?3 AND c.parent_id IS NULL AND c.pinned_at IS NULL \
+         ORDER BY {} LIMIT ?4 OFFSET ?5",
+        comment_select(),
+        sort.order_by()
+    )
+}
+
+/// A game's pinned comment (`?1` viewer, `?2` admin flag, `?3` game).
+pub fn pinned_comment_sql() -> String {
+    format!(
+        "{} WHERE c.game_id = ?3 AND c.pinned_at IS NOT NULL",
+        comment_select()
+    )
+}
+
+/// A thread's replies page, oldest first (`?1` viewer, `?2` admin flag, `?3` root, `?4` limit,
+/// `?5` offset).
+pub fn replies_page_sql() -> String {
+    format!(
+        "{} WHERE c.parent_id = ?3 ORDER BY c.created_at, c.rowid LIMIT ?4 OFFSET ?5",
+        comment_select()
+    )
+}
+
+/// One comment by id (`?1` viewer, `?2` admin flag, `?3` comment).
+pub fn comment_by_id_sql() -> String {
+    format!("{} WHERE c.id = ?3", comment_select())
+}
+
+/// The reply previews of a set of roots (`?1` viewer, `?2` admin flag, `?3` JSON array of root
+/// ids, `?4` previews per root).
+pub fn reply_previews_sql() -> String {
+    format!(
+        "WITH p AS (SELECT id, ROW_NUMBER() OVER (PARTITION BY parent_id ORDER BY created_at, \
+         rowid) AS rn FROM comments WHERE parent_id IN (SELECT value FROM json_each(?3))) \
+         {} JOIN p ON p.id = c.id WHERE p.rn <= ?4 ORDER BY c.parent_id, p.rn",
+        comment_select()
+    )
 }
 
 /// F046: fill `mentions` on every comment of a response with one statement
@@ -185,13 +324,17 @@ async fn load_comment_bare(
     viewer: &Viewer,
     id: &str,
 ) -> AppResult<Option<Comment>> {
-    let row = sqlx::query(&format!("{} WHERE c.id = ?3", comment_select()))
+    let row = sqlx::query(&comment_by_id_sql())
         .bind(&viewer.id)
         .bind(viewer.admin_flag())
         .bind(id)
         .fetch_optional(&state.db)
         .await?;
-    Ok(row.as_ref().map(comment_from_row).transpose()?)
+    let cutoff = cutoff_now();
+    Ok(row
+        .as_ref()
+        .map(|r| comment_from_row(r, viewer, &cutoff))
+        .transpose()?)
 }
 
 /// One comment with its F046 `mentions`.
@@ -229,20 +372,15 @@ async fn threads_bare(
     }
     let ids = serde_json::to_string(&roots.iter().map(|c| c.id.as_str()).collect::<Vec<_>>())
         .map_err(|e| AppError::Internal(e.to_string()))?;
-    let rows = sqlx::query(&format!(
-        "WITH p AS (SELECT id, ROW_NUMBER() OVER (PARTITION BY parent_id ORDER BY created_at, \
-         rowid) AS rn FROM comments WHERE parent_id IN (SELECT value FROM json_each(?3))) \
-         {} JOIN p ON p.id = c.id WHERE p.rn <= ?4 ORDER BY c.parent_id, p.rn",
-        comment_select()
-    ))
-    .bind(&viewer.id)
-    .bind(viewer.admin_flag())
-    .bind(&ids)
-    .bind(REPLY_PREVIEW)
-    .fetch_all(&state.db)
-    .await?;
+    let rows = sqlx::query(&reply_previews_sql())
+        .bind(&viewer.id)
+        .bind(viewer.admin_flag())
+        .bind(&ids)
+        .bind(REPLY_PREVIEW)
+        .fetch_all(&state.db)
+        .await?;
     let mut previews: HashMap<String, Vec<Comment>> = HashMap::new();
-    for c in comments_from_rows(&rows)? {
+    for c in comments_from_rows(&rows, viewer, &cutoff_now())? {
         if let Some(p) = c.parent_id.clone() {
             previews.entry(p).or_default().push(c);
         }
@@ -320,8 +458,8 @@ pub struct ListCommentsQuery {
 }
 
 /// F017 thread order.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CommentSort {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommentSort {
     New,
     Top,
 }
@@ -381,36 +519,29 @@ pub async fn list_comments(
         .bind(&game_id)
         .fetch_one(&state.db)
         .await?;
-    let rows = sqlx::query(&format!(
-        "{} WHERE c.game_id = ?3 AND c.parent_id IS NULL AND c.pinned_at IS NULL \
-         ORDER BY {} LIMIT ?4 OFFSET ?5",
-        comment_select(),
-        sort.order_by()
-    ))
-    .bind(&viewer.id)
-    .bind(viewer.admin_flag())
-    .bind(&game_id)
-    .bind(per_page)
-    .bind(page_offset(page, per_page))
-    .fetch_all(&state.db)
-    .await?;
-    let pinned_row = sqlx::query(&format!(
-        "{} WHERE c.game_id = ?3 AND c.pinned_at IS NOT NULL",
-        comment_select()
-    ))
-    .bind(&viewer.id)
-    .bind(viewer.admin_flag())
-    .bind(&game_id)
-    .fetch_optional(&state.db)
-    .await?;
+    let rows = sqlx::query(&comments_page_sql(sort))
+        .bind(&viewer.id)
+        .bind(viewer.admin_flag())
+        .bind(&game_id)
+        .bind(per_page)
+        .bind(page_offset(page, per_page))
+        .fetch_all(&state.db)
+        .await?;
+    let pinned_row = sqlx::query(&pinned_comment_sql())
+        .bind(&viewer.id)
+        .bind(viewer.admin_flag())
+        .bind(&game_id)
+        .fetch_optional(&state.db)
+        .await?;
     // One `into_threads` call for the pinned root and the page (one preview query, one count
     // query), then split the pinned thread off the front.
     let has_pinned = pinned_row.is_some();
+    let cutoff = cutoff_now();
     let mut roots = Vec::with_capacity(rows.len() + 1);
     if let Some(row) = &pinned_row {
-        roots.push(comment_from_row(row)?);
+        roots.push(comment_from_row(row, &viewer, &cutoff)?);
     }
-    roots.extend(comments_from_rows(&rows)?);
+    roots.extend(comments_from_rows(&rows, &viewer, &cutoff)?);
     let mut items = into_threads(&state, &viewer, roots).await?;
     let pinned = if has_pinned && !items.is_empty() {
         Some(items.remove(0))
@@ -504,7 +635,7 @@ pub async fn create_comment(
         CommentMode::RepliesOnly => None,
     };
     if let Some(msg) = mode_blocks
-        && !exempt(&state, &user.id, &game, &mut admin).await?
+        && !exempt(&state, &user.id, &game.owner_id, &mut admin).await?
     {
         return Err(AppError::validation(msg));
     }
@@ -552,14 +683,14 @@ pub async fn create_comment(
     .await?;
     // F017: the game owner and admins bypass thread locks. `is_admin` is loaded only for a
     // reply by someone other than the owner (and at most once per request).
-    let moderator = root.is_some() && exempt(&state, &user.id, &game, &mut admin).await?;
+    let moderator = root.is_some() && exempt(&state, &user.id, &game.owner_id, &mut admin).await?;
     if root_locked && !moderator {
         return Err(AppError::validation(THREAD_LOCKED));
     }
 
     // F020 6c: slow mode applies unless it is off or the poster is exempt.
     let slow_secs = game.comment_slow_mode_secs;
-    let check_slow = slow_secs > 0 && !exempt(&state, &user.id, &game, &mut admin).await?;
+    let check_slow = slow_secs > 0 && !exempt(&state, &user.id, &game.owner_id, &mut admin).await?;
 
     let id = uuid::Uuid::new_v4().to_string();
     let now_dt = chrono::Utc::now();
@@ -827,18 +958,15 @@ pub async fn list_replies(
         .bind(&id)
         .fetch_one(&state.db)
         .await?;
-    let rows = sqlx::query(&format!(
-        "{} WHERE c.parent_id = ?3 ORDER BY c.created_at, c.rowid LIMIT ?4 OFFSET ?5",
-        comment_select()
-    ))
-    .bind(&viewer.id)
-    .bind(viewer.admin_flag())
-    .bind(&id)
-    .bind(per_page)
-    .bind(page_offset(page, per_page))
-    .fetch_all(&state.db)
-    .await?;
-    let mut items = comments_from_rows(&rows)?;
+    let rows = sqlx::query(&replies_page_sql())
+        .bind(&viewer.id)
+        .bind(viewer.admin_flag())
+        .bind(&id)
+        .bind(per_page)
+        .bind(page_offset(page, per_page))
+        .fetch_all(&state.db)
+        .await?;
+    let mut items = comments_from_rows(&rows, &viewer, &cutoff_now())?;
     attach_mentions(&state, items.iter_mut().collect()).await?;
     Ok(Json(Page {
         items,
@@ -884,6 +1012,196 @@ pub async fn delete_comment(
     }
     remove_comment(&state, &id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------------------------------------------------------------------------
+// F057 edits
+// ---------------------------------------------------------------------------
+
+/// F057 `EditCommentRequest`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditCommentBody {
+    pub body: String,
+    /// The `editedAt` the editor was opened with; absent = `null`.
+    #[serde(default)]
+    pub base_edited_at: Option<String>,
+}
+
+/// One [`EDIT_COMMENT_ROW_SQL`] row.
+struct EditCommentRow {
+    user_id: String,
+    game_id: String,
+    parent_id: Option<String>,
+    reply_to_user_id: Option<String>,
+    body: String,
+    created_at: String,
+    edited_at: Option<String>,
+    owner_id: String,
+    published: bool,
+    comment_mode: String,
+    root_author_id: String,
+    thread_locked_at: Option<String>,
+}
+
+async fn edit_comment_row(
+    conn: &mut sqlx::SqliteConnection,
+    id: &str,
+) -> AppResult<Option<EditCommentRow>> {
+    let Some(r) = sqlx::query(EDIT_COMMENT_ROW_SQL)
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(EditCommentRow {
+        user_id: r.try_get("user_id")?,
+        game_id: r.try_get("game_id")?,
+        parent_id: r.try_get("parent_id")?,
+        reply_to_user_id: r.try_get("reply_to_user_id")?,
+        body: r.try_get("body")?,
+        created_at: r.try_get("created_at")?,
+        edited_at: r.try_get("edited_at")?,
+        owner_id: r.try_get("owner_id")?,
+        published: r.try_get("published")?,
+        comment_mode: r.try_get("comment_mode")?,
+        root_author_id: r.try_get("root_author_id")?,
+        thread_locked_at: r.try_get("thread_locked_at")?,
+    }))
+}
+
+/// `PATCH /api/comments/{id}` (🔒 author), in the API § F057 order: auth (401) → JSON (400/422)
+/// → unknown comment or a game the caller can't see (404) → the comment's author, the game's
+/// owner and admins included (403) → `Limit::PostEdit` (429) → window (422) → a block either way
+/// with the game's owner or, for a reply, the thread root's author or the `replyTo` user (403)
+/// → mode `off` unless exempt (422) → thread lock unless exempt (422) → body rules (422) → one
+/// `BEGIN IMMEDIATE` transaction: row re-read (404 / window / lock) → `baseEditedAt` (409) →
+/// no-op (200 as stored, rolled back) → body written, `edited_at` = now, mentions re-resolved →
+/// commit. After the commit: the mention diff (the F046 create skip list). Slow mode
+/// (`comment_post_times`) and `Limit::Comment` are never touched; pins, locks, hearts and
+/// notifications other than mentions are unchanged.
+pub async fn edit_comment(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiPath(id): ApiPath<String>,
+    ApiJson(req): ApiJson<EditCommentBody>,
+) -> AppResult<Json<Comment>> {
+    let row = {
+        let mut conn = state.db.acquire().await?;
+        edit_comment_row(&mut conn, &id).await?
+    };
+    // A hidden game (unpublished and not the caller's) reads as an unknown comment.
+    let row = row
+        .filter(|r| r.published || r.owner_id == user.id)
+        .ok_or_else(|| AppError::not_found("Comment"))?;
+    if row.user_id != user.id {
+        return Err(AppError::forbidden());
+    }
+    limit_user(&state, Limit::PostEdit, &user.id)?;
+    if row.created_at.as_str() <= edit_cutoff(chrono::Utc::now()).as_str() {
+        return Err(AppError::validation(COMMENT_EDIT_WINDOW));
+    }
+    // F042: the create rule (the caller is skipped by the check; a top-level comment's root
+    // author is the caller).
+    let is_reply = row.parent_id.is_some();
+    blocks::ensure_can_interact(
+        &state,
+        &user.id,
+        &[
+            Some(&row.owner_id),
+            is_reply.then_some(row.root_author_id.as_str()),
+            row.reply_to_user_id.as_deref(),
+        ],
+    )
+    .await?;
+    // F020/F017: the game's current owner and admins are exempt. Looked up even when nothing
+    // refuses now: the thread may be locked before the transaction re-reads it, and the pool
+    // can't be used inside it.
+    let mut admin: Option<bool> = None;
+    let exempt = exempt(&state, &user.id, &row.owner_id, &mut admin).await?;
+    if !exempt && row.comment_mode == CommentMode::Off.as_db() {
+        return Err(AppError::validation(COMMENTS_OFF));
+    }
+    if !exempt && row.thread_locked_at.is_some() {
+        return Err(AppError::validation(THREAD_LOCKED));
+    }
+    let text = req.body.trim();
+    let n = text.chars().count();
+    if n == 0 || n > COMMENT_MAX {
+        return Err(AppError::validation(format!(
+            "Comment must be 1-{COMMENT_MAX} characters"
+        )));
+    }
+
+    let now = chrono::Utc::now();
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+    let stored = edit_comment_row(&mut tx, &id)
+        .await?
+        .ok_or_else(|| AppError::not_found("Comment"))?;
+    if stored.created_at <= edit_cutoff(now) {
+        return Err(AppError::validation(COMMENT_EDIT_WINDOW));
+    }
+    if !exempt && stored.thread_locked_at.is_some() {
+        return Err(AppError::validation(THREAD_LOCKED));
+    }
+    if stored.edited_at != req.base_edited_at {
+        return Err(AppError::Conflict(COMMENT_EDIT_CONFLICT.into()));
+    }
+    let diff = if text == stored.body {
+        // No-op: nothing is written (dropping `tx` rolls back) and nothing else happens.
+        drop(tx);
+        None
+    } else {
+        sqlx::query(UPDATE_COMMENT_SQL)
+            .bind(&id)
+            .bind(text)
+            .bind(fmt_time(now))
+            .execute(&mut *tx)
+            .await?;
+        let diff = mentions::restore_for_edit(&mut tx, MentionItem::Comment(&id), text).await?;
+        tx.commit().await?;
+        Some(diff)
+    };
+
+    if let Some(diff) = diff {
+        // F046: the create skip list. A top-level comment never mention-notifies the game's
+        // owner; a reply never the thread root's author or the `replyTo` user. Nothing is
+        // written on an unpublished game (`recipients`).
+        let skip: Vec<&str> = match &stored.parent_id {
+            None => vec![stored.owner_id.as_str()],
+            Some(_) => [
+                Some(stored.root_author_id.as_str()),
+                stored.reply_to_user_id.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+        };
+        mentions::apply_edit(
+            &state,
+            &user.id,
+            NotifyItem::comment(
+                &stored.game_id,
+                stored.parent_id.as_deref().unwrap_or(&id),
+                &id,
+                stored.published,
+            ),
+            diff,
+            &skip,
+        )
+        .await;
+    }
+    // `admin` is loaded unless the caller owns the game, and the owner already gets every
+    // owner-or-admin field (`canDelete`, `canModerate`, `canEdit`), so `false` is exact there.
+    let viewer = Viewer {
+        id: Some(user.id.clone()),
+        admin: admin.unwrap_or(false),
+    };
+    let comment = load_comment(&state, &viewer, &id)
+        .await?
+        .ok_or_else(|| AppError::not_found("Comment"))?;
+    Ok(Json(comment))
 }
 
 /// Checks shared by both heart handlers: comment exists, its game is visible, rate limit.

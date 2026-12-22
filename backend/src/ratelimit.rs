@@ -84,8 +84,10 @@ pub enum Limit {
     MentionNotify,
     /// F046 GET /api/mention-suggestions: 120 per minute, per user
     MentionSuggest,
-    /// F053 post and reply edits (`PATCH /api/posts/{id}` + `PATCH /api/post-replies/{id}`, shared): 30 per 10 min, per user
+    /// F053 post and reply edits (`PATCH /api/posts/{id}` + `PATCH /api/post-replies/{id}` + `PATCH /api/comments/{id}`, shared): 30 per 10 min, per user
     PostEdit,
+    /// F055 post saves (`PUT`/`DELETE /api/posts/{id}/save`, shared): 120 per 10 min, per user
+    PostSave,
 }
 
 impl Limit {
@@ -121,6 +123,7 @@ impl Limit {
             Limit::MentionNotify => (50, Duration::from_secs(3600)),
             Limit::MentionSuggest => (120, Duration::from_secs(60)),
             Limit::PostEdit => (30, Duration::from_secs(600)),
+            Limit::PostSave => (120, Duration::from_secs(600)),
         }
     }
 }

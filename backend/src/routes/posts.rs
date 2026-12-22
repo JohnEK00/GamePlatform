@@ -15,6 +15,9 @@
 //!
 //! F053 (docs/API.md § F053 additions): every `Post` carries `editedAt` and `canEdit`; the
 //! author edits a post for 24 hours with `PATCH /api/posts/{id}` ([`edit_post`]).
+//!
+//! F055 (docs/API.md § F055 additions): every `Post` carries `saved` (the viewer's private save,
+//! [`MY_SAVES_SQL`]); the save handlers live in `saved_posts.rs`.
 
 use std::collections::HashMap;
 
@@ -222,6 +225,8 @@ pub struct Post {
     pub hearts: i64,
     /// F031: the viewer hearted it; false when anonymous.
     pub my_heart: bool,
+    /// F055: the viewer saved this post; false when anonymous
+    pub saved: bool,
     /// F031: replies on the post (0–200).
     pub reply_count: i64,
     /// F031: replies turned off by the author or an admin (only they can still reply).
@@ -327,6 +332,13 @@ pub const COLLECTION_POSTS_COUNT_SQL: &str = "SELECT COUNT(*) FROM posts WHERE c
 pub const MY_HEARTS_SQL: &str = "SELECT j.value FROM json_each(?2) j \
      CROSS JOIN post_hearts h INDEXED BY sqlite_autoindex_post_hearts_1 \
      ON h.post_id = j.value AND h.user_id = ?1";
+
+/// F055 `Post.saved` (`?1` viewer, `?2` JSON array of the response's distinct post ids): the ids
+/// the viewer saved, once per [`posts_for`] call when signed in. Driven from the id list, one
+/// `(user_id, post_id)` primary-key probe each.
+pub const MY_SAVES_SQL: &str = "SELECT j.value FROM json_each(?2) j \
+     CROSS JOIN post_saves s INDEXED BY sqlite_autoindex_post_saves_1 \
+     ON s.user_id = ?1 AND s.post_id = j.value";
 
 /// F045 the author's pinned post (`?1` author id): [`POST_SELECT`] with the partial index
 /// named on `posts`. The `WHERE` repeats `pinned_at IS NOT NULL`, which the partial index needs.
@@ -436,8 +448,9 @@ pub(crate) async fn images_for(
 
 /// Posts for `rows` (selected with [`POST_SELECT`]) as `viewer` sees them, in row order. A
 /// fixed number of queries per call (ARCHITECTURE § F030 "Read assembly"): `is_admin` once,
-/// one game query, one collection query plus [`summaries_for`], (F031) one `myHeart` query
-/// when the viewer is signed in, and (F038) one images query.
+/// one game query, one collection query plus [`summaries_for`], (F031) one `myHeart` query and
+/// (F055) one `saved` query ([`MY_SAVES_SQL`]) when the viewer is signed in, and (F038) one
+/// images query.
 pub(crate) async fn posts_for(
     state: &AppState,
     rows: &[SqliteRow],
@@ -492,8 +505,15 @@ pub(crate) async fn posts_for(
         }
     }
 
-    // F031: which of these posts the viewer hearted.
+    let mut distinct: Vec<String> = Vec::with_capacity(post_ids.len());
+    for id in &post_ids {
+        push_unique(&mut distinct, Some(id.clone()));
+    }
+
+    // F031: which of these posts the viewer hearted. F055: and saved (one probe per distinct
+    // post).
     let mut hearted: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut saved: std::collections::HashSet<String> = std::collections::HashSet::new();
     if let Some(v) = viewer {
         hearted = sqlx::query_scalar::<_, String>(MY_HEARTS_SQL)
             .bind(v)
@@ -502,13 +522,16 @@ pub(crate) async fn posts_for(
             .await?
             .into_iter()
             .collect();
+        saved = sqlx::query_scalar::<_, String>(MY_SAVES_SQL)
+            .bind(v)
+            .bind(json_list(&distinct)?)
+            .fetch_all(&state.db)
+            .await?
+            .into_iter()
+            .collect();
     }
 
     // F038: every post's images, the same for every viewer.
-    let mut distinct: Vec<String> = Vec::with_capacity(post_ids.len());
-    for id in &post_ids {
-        push_unique(&mut distinct, Some(id.clone()));
-    }
     let images = images_for(state, &distinct).await?;
     // F046: every post's mentions, the same for every viewer (one statement).
     let mentions = mentions::for_posts(&state.db, &distinct).await?;
@@ -558,6 +581,7 @@ pub(crate) async fn posts_for(
             can_edit,
             hearts: r.try_get("hearts")?,
             my_heart: hearted.contains(&id),
+            saved: saved.contains(&id),
             reply_count: r.try_get("reply_count")?,
             locked: r.try_get::<Option<String>, _>("locked_at")?.is_some(),
             pinned: r.try_get::<Option<String>, _>("pinned_at")?.is_some(),

@@ -16,6 +16,8 @@ describe("nav.ts (F034)", () => {
       "My games",
       "Favorites",
       "Play history",
+      // F055 section 0.10.
+      "Saved posts",
       "Settings",
     ]);
     expect(labels(visibleItems(ACCOUNT_ITEMS, { signedIn: true, admin: true, collections: true }))).toEqual([
@@ -23,11 +25,12 @@ describe("nav.ts (F034)", () => {
       "My games",
       "Favorites",
       "Play history",
+      "Saved posts",
       "Collections",
       "Settings",
       "Moderation",
     ]);
-    expect(ACCOUNT_ITEMS.map((i) => i.to)).toEqual(["/me", "/dashboard", "/favorites", "/me/history", "/collections", "/settings", "/admin"]);
+    expect(ACCOUNT_ITEMS.map((i) => i.to)).toEqual(["/me", "/dashboard", "/favorites", "/me/history", "/me/saved", "/collections", "/settings", "/admin"]);
   });
 
   it("F043: accountLinkCurrent for history", () => {

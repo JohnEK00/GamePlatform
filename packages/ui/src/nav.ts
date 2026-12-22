@@ -48,6 +48,8 @@ export const ACCOUNT_ITEMS: readonly NavItem[] = [
   { id: "favorites", label: "Favorites", to: "/favorites" },
   // F043: the private play history.
   { id: "history", label: "Play history", to: "/me/history" },
+  // F055: the private saved posts.
+  { id: "saved", label: "Saved posts", to: "/me/saved" },
   { id: "collections", label: "Collections", to: "/collections", when: "collections" },
   { id: "settings", label: "Settings", to: "/settings" },
   { id: "admin", label: "Moderation", to: "/admin", when: "admin" },
@@ -117,6 +119,8 @@ export function accountLinkCurrent(id: string, pathname: string, username: strin
       return p === u + "/collections" || p === "/collections";
     case "history":
       return p === "/me/history";
+    case "saved":
+      return p === "/me/saved";
     case "dashboard":
     case "favorites":
     case "settings":

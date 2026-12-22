@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { commentPermalink } from "../api/comments";
 import type { Comment, UserRef } from "../api/types";
@@ -8,7 +8,10 @@ import { blockActionLabel, blockedItemKey } from "../blocks";
 import { COPY_LINK_TEXT, LINK_COPIED_TOAST, reportItemLabel, reportItemText } from "../itemMenu";
 import { appShareUrl } from "../share";
 import { BlockedItem, useBlockedCollapse, useBlockItemAction } from "./Block";
+import { latestEdit } from "../posts";
 import { Avatar } from "./common";
+import { CommentEditForm } from "./CommentEditForm";
+import { EditedLabel } from "./EditedLabel";
 import { HeartButton, type HeartState } from "./HeartButton";
 import { ItemMenu, type ItemMenuEntry } from "./ItemMenu";
 import { muteToastText, useMuteToggle } from "./muteSupport";
@@ -48,6 +51,8 @@ export type CommentItemProps = {
   lockBusy?: boolean;
   /** F017: the thread is locked and the viewer can't moderate it: no Reply button. */
   repliesLocked?: boolean;
+  /** F057: called with the saved comment after an edit. The item keeps its own saved copy too. */
+  onUpdated?: (comment: Comment) => void;
 };
 
 export function displayName(u: { displayName?: string; username: string }): string {
@@ -96,9 +101,20 @@ export function CommentItem(props: CommentItemProps) {
   return <CommentItemView {...props} rootRef={focusRef} />;
 }
 
+/**
+ * F057 section 0.23: the comment to show: the prop, or the locally saved copy when it is the later edit. Only the
+ * edited fields come from the copy, so hearts, pins and thread fields stay the parent's.
+ */
+function withSavedEdit(prop: Comment, saved: Comment | null): Comment {
+  if (!saved) return prop;
+  const latest = latestEdit(prop, saved);
+  if (latest === prop) return prop;
+  return { ...prop, body: saved.body, mentions: saved.mentions, editedAt: saved.editedAt, canEdit: saved.canEdit };
+}
+
 function CommentItemView({
   rootRef,
-  comment: c,
+  comment: commentProp,
   gameId,
   viewerId,
   isReply = false,
@@ -115,7 +131,46 @@ function CommentItemView({
   pinBusy = false,
   lockBusy = false,
   repliesLocked = false,
+  onUpdated,
 }: CommentItemProps & { rootRef?: (el: HTMLElement | null) => void }) {
+  // F057 sections 0.21 and 0.23: the latest saved copy, the editor, and where focus goes when it closes.
+  const [savedEdit, setSavedEdit] = useState<Comment | null>(null);
+  const [editing, setEditing] = useState(false);
+  const c = withSavedEdit(commentProp, savedEdit);
+  const moreRef = useRef<HTMLButtonElement | null>(null);
+  const articleRef = useRef<HTMLElement | null>(null);
+  const pendingFocus = useRef<"more" | "article" | null>(null);
+  const setRoot = useCallback(
+    (el: HTMLElement | null) => {
+      articleRef.current = el;
+      rootRef?.(el);
+    },
+    [rootRef],
+  );
+
+  // After Save, Cancel or Escape: the More actions button once the actions row is back, else the article.
+  useLayoutEffect(() => {
+    const req = pendingFocus.current;
+    if (!req || editing) return;
+    pendingFocus.current = null;
+    const more = moreRef.current;
+    const target = req === "more" && more && more.isConnected ? more : articleRef.current;
+    target?.focus();
+  });
+
+  const closeEditor = () => {
+    pendingFocus.current = "more";
+    setEditing(false);
+  };
+
+  const onEditSaved = (next: Comment) => {
+    setSavedEdit(next);
+    // Section 0.21: when the response says it can't be edited any more, the article (the menu may be gone).
+    pendingFocus.current = next.canEdit === true ? "more" : "article";
+    setEditing(false);
+    onUpdated?.(next);
+  };
+
   const name = displayName(c.author);
   const profile = `/u/${encodeURIComponent(c.author.username)}`;
   const authorId = `comment-${c.id}-author`;
@@ -148,18 +203,19 @@ function CommentItemView({
       },
     },
   ];
-  const you: ItemMenuEntry[] = canMute
-    ? [
-        {
-          key: "mute",
-          text: muted ? "Unmute thread" : "Mute thread",
-          ariaLabel: `${muted ? "Unmute thread" : "Mute thread"} by ${name}`,
-          className: "pf-comment__mute",
-          id: `mute-btn-${c.id}`,
-          onSelect: () => void toggleMute(!muted),
-        },
-      ]
-    : [];
+  const you: ItemMenuEntry[] = [];
+  // F057 section 0.21: first in the You group, only when the server says so (the client runs no timers).
+  if (!legacy && c.canEdit === true)
+    you.push({ key: "edit", text: "Edit", ariaLabel: "Edit your comment", className: "pf-comment__edit", onSelect: () => setEditing(true) });
+  if (canMute)
+    you.push({
+      key: "mute",
+      text: muted ? "Unmute thread" : "Mute thread",
+      ariaLabel: `${muted ? "Unmute thread" : "Mute thread"} by ${name}`,
+      className: "pf-comment__mute",
+      id: `mute-btn-${c.id}`,
+      onSelect: () => void toggleMute(!muted),
+    });
   const moderate: ItemMenuEntry[] = [];
   if (tools && onPin)
     moderate.push({
@@ -208,7 +264,7 @@ function CommentItemView({
 
   const className =`pf-comment${isReply ? " pf-comment--reply" : ""}${highlighted ? " pf-comment--highlight" : ""}`;
   return (
-    <article ref={rootRef} id={`comment-${c.id}`} className={className} aria-labelledby={authorId} tabIndex={-1}>
+    <article ref={setRoot} id={`comment-${c.id}`} className={className} aria-labelledby={authorId} tabIndex={-1}>
       <Link to={profile} className="pf-comment__avatar" tabIndex={-1} aria-hidden="true">
         <Avatar user={c.author} size={isReply ? 28 : 32} />
       </Link>
@@ -231,13 +287,21 @@ function CommentItemView({
           <Link to={commentPermalink(gameId ?? c.gameId, c.id)} className="pf-comment__time pf-muted pf-small" title={`${formatDate(c.createdAt)} · link to this comment`}>
             <time dateTime={c.createdAt}>{timeAgo(c.createdAt)}</time>
           </Link>
+          {/* F057 section 0.22: after the time, before "Replying to". */}
+          <EditedLabel editedAt={c.editedAt} className="pf-comment__edited pf-small" />
           {isReply && c.replyTo && (
             <span className="pf-comment__replyto pf-muted pf-small">
               Replying to <Link to={`/u/${encodeURIComponent(c.replyTo.username)}`}>@{c.replyTo.username}</Link>
             </span>
           )}
         </div>
-        <CommentBody body={c.body} mentions={c.mentions} />
+        {editing ? (
+          // F057 section 0.21: the editor replaces the body, and the actions row is hidden while it is open.
+          <CommentEditForm comment={c} onSaved={onEditSaved} onCancel={closeEditor} />
+        ) : (
+          <CommentBody body={c.body} mentions={c.mentions} />
+        )}
+        {!editing && (
         <div className="pf-comment__actions">
           {/* F056 section 0.2 (M6): the heart first, then Reply. */}
           {!legacy && (
@@ -270,8 +334,9 @@ function CommentItemView({
               {deleting ? "Deleting…" : "Delete"}
             </button>
           )}
-          <ItemMenu kind="comment" authorName={name} groups={[share, you, moderate, safety]} buttonId={`more-btn-${c.id}`} />
+          <ItemMenu kind="comment" authorName={name} groups={[share, you, moderate, safety]} buttonId={`more-btn-${c.id}`} buttonRef={moreRef} />
         </div>
+        )}
         {copyLink.fallback ? <div className="pf-itemmenu__fallback">{copyLink.fallback}</div> : null}
       </div>
       <ReportDialog open={reportOpen} targetType="comment" targetId={c.id} targetAuthor={name} onClose={() => setReportOpen(false)} />

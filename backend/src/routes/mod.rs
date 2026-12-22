@@ -21,6 +21,7 @@ pub mod post_replies;
 pub mod posts;
 pub mod related;
 pub mod reports;
+pub mod saved_posts;
 pub mod saves;
 pub mod scores;
 pub mod screenshots;
@@ -101,6 +102,8 @@ pub fn api_router() -> Router<AppState> {
             "/users/me/history/{gameId}",
             delete(history::remove_history_item),
         )
+        // F055: the caller's saved posts (static, so it wins over `/users/{username}/…`).
+        .route("/users/me/saved-posts", get(saved_posts::list_saved_posts))
         // F042: the caller's own blocks (static, so they win over `/users/{username}/…`).
         .route("/users/me/blocks", get(blocks::list_blocks))
         .route("/users/me/blocks/ids", get(blocks::list_block_ids))
@@ -159,6 +162,11 @@ pub fn api_router() -> Router<AppState> {
         .route(
             "/posts/{id}/pin",
             put(posts::pin_post).delete(posts::unpin_post),
+        )
+        // F055: private saves (`Limit::PostSave`).
+        .route(
+            "/posts/{id}/save",
+            put(saved_posts::save_post).delete(saved_posts::unsave_post),
         )
         // F002 follows + feed
         .route(
@@ -245,7 +253,9 @@ pub fn api_router() -> Router<AppState> {
         )
         .route(
             "/comments/{id}",
-            get(comments::get_comment).delete(comments::delete_comment),
+            get(comments::get_comment)
+                .delete(comments::delete_comment)
+                .patch(comments::edit_comment),
         )
         .route(
             "/games/{id}/comment-settings",

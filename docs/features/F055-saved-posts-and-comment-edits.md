@@ -642,3 +642,20 @@ As listed in § 4 desktop-dev: `menu.rs` unit tests, `f055.desktop.test.tsx` and
 9. As Sam, report Mia's comment. As Mia, edit it. As an admin, the row quotes the reported text and shows the "Edited after it was reported" note with `View in context`.
 10. Open the comment editor in two tabs and save in both: the second shows the 409 message.
 11. On desktop: View → Saved posts opens the page against the LAN server; steps 1 and 6 work in the shell.
+
+## Implementation notes (as shipped, 2026-12-22)
+
+- **Backend:** `0038_f055_f057.sql` (verbatim), `routes/saved_posts.rs`, `Post.saved` via `MY_SAVES_SQL`, `Limit::PostSave` (120 / 10 min), `PATCH /api/comments/{id}` with `canEdit`/`editedAt`, the comment arm of `mentions::restore_for_edit`, comment `target_text` and the `tc` join. `tests/f055.rs` (9) and `tests/f057.rs` (17, incl. the report page order test), plan tests and ignored `f055_cost` / `f057_cost`.
+- **Extra: admin reports page** (migration `0039_reports_page_order.sql`): two statement forms on new ascending indexes; no temp B-tree in the page subquery. 14.1 -> 1.35 ms (f057 scale), 9.6 -> 1.24 ms (f053 scale). See ARCHITECTURE "Reports page indexes".
+- **Frontend:** `savedPosts.ts`, `useSaveToggle`, `SavedPostsPage` (`/me/saved`, behind `RequireAuth`), `CommentEditForm` on `CommentForm` (`shortcutAction` prop), menu entries in PostCard and CommentItem, AdminPage comment report text, Help, nav `ACCOUNT_ITEMS`. 12 new test files (UI 2683).
+- **Desktop:** View -> `Sa&ved posts` (`menu.rs`, `nativeMenu.ts`), `f055.desktop.test.tsx`, `f057.desktop.test.tsx` (232 desktop, 55 Rust tests).
+
+**Departures**
+1. `edit_comment` decides the owner/admin exemption before the transaction (at most one `is_admin` lookup; keeps the single-connection test pool out of the transaction).
+2. `PUT /save` is charged after the 404 lookup (like hearts); `DELETE /save` before (it never 404s).
+3. A comment edit that removes a mention withdraws it if unread, including one that is unread only because the thread was muted (the F053 rule).
+4. Saved posts page: Load more is hidden while a Load more error shows (Retry replaces it); a card restored by Undo gets `savedAt` = now on the client; the page waits for auth before its first request.
+5. `CommentEditForm` wraps `CommentForm` in `div.pf-comment-edit-wrap` to reach the textarea (CommentForm has no ref prop).
+6. The `Comments.f057` list-patch tests remount items through a pin so only the patched list can show the new text (mutation-checked: both fail with the patch removed).
+
+**Measured** (release, medians, ms): save 0.60, re-save 0.16, unsave 0.25, saved page 0.62 (1,000 saves, also 980 deep), limit 50 1.04; PATCH comment 1.72, no-op 0.52, owner reply in a locked 200-reply thread 0.82; game comments 2.07; admin reports 1.35. Feed 45.8 against 60 is the one row over half its budget (pre-existing).

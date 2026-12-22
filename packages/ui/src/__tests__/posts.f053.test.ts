@@ -93,10 +93,11 @@ describe("texts", () => {
     expect(EDIT_IMAGES_NOTE).toBe("To change images or the attachment, delete the post and post it again.");
     expect(POST_UPDATED_TOAST).toBe("Post updated");
     expect(REPLY_UPDATED_TOAST).toBe("Reply updated");
-    expect(EDIT_HELP_QUESTION).toBe("Can I edit a post or reply?");
+    // F057 section 0.24: the entry now covers comments.
+    expect(EDIT_HELP_QUESTION).toBe("Can I edit a post, reply or comment?");
     expect(EDIT_HELP_ANSWER).toBe(
       // F056 section 0.10: Edit is in the More actions menu.
-      `Yes, for 24 hours after posting. Open the More actions menu (${String.fromCodePoint(0x22ef)}) on your post or reply and choose Edit to change its text, or the descriptions of its images. Edited posts and replies show Edited. To change images or what's attached, delete the post and post it again. If you mention someone new, they get a notification; if you remove a mention they haven't seen yet, it disappears from their notifications.`,
+      `Yes, for 24 hours after posting. Open the More actions menu (${String.fromCodePoint(0x22ef)}) on your post, reply or comment and choose Edit. You can change the text, and the descriptions of a post's images. Edited items show Edited. To change a post's images or what's attached, delete it and post it again. A comment can't be edited while comments are turned off for the game or its thread is locked. If you mention someone new, they get a notification; if you remove a mention they haven't seen yet, it disappears from their notifications.`,
     );
   });
 });

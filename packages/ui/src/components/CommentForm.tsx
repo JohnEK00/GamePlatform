@@ -44,6 +44,8 @@ export type CommentFormProps = {
    * focus stays) and submitting by click or Ctrl/Cmd+Enter does nothing. The draft is kept. The reason is in `notice`.
    */
   blocked?: boolean;
+  /** F057: the verb of the shortcut hint (`. Ctrl+Enter to {shortcutAction}`, after a middle dot). Default `"post"`; the editor says `save`. */
+  shortcutAction?: string;
 };
 
 /**
@@ -71,6 +73,7 @@ export function CommentForm({
   notice = null,
   noticeIcon = "🔒",
   blocked = false,
+  shortcutAction = "post",
 }: CommentFormProps) {
   const ref = useRef<HTMLTextAreaElement>(null);
 
@@ -180,7 +183,7 @@ export function CommentForm({
             <span>
               {value.length}/{COMMENT_MAX_LENGTH}
             </span>
-            <span className="pf-comment-form__kbd"> · {SUBMIT_SHORTCUT} to post</span>
+            <span className="pf-comment-form__kbd"> · {SUBMIT_SHORTCUT} to {shortcutAction}</span>
           </span>
           <span className="pf-comment-form__buttons">
             {onCancel && (

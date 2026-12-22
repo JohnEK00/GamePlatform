@@ -1378,10 +1378,13 @@ async fn reports_keep_the_reported_text() {
     )
     .await;
     let cr = created(&t, &sam, "/api/reports", report("comment", &s(&c["id"]))).await;
-    for v in [&gr, &ur, &cr] {
+    for v in [&gr, &ur] {
         assert_eq!(v["targetText"], Value::Null, "{v}");
         assert_eq!(v["targetEditedAt"], Value::Null, "{v}");
     }
+    // F057: comment reports keep the whole comment too (never edited yet: no edit time).
+    assert_eq!(cr["targetText"], "a comment", "{cr}");
+    assert_eq!(cr["targetEditedAt"], Value::Null, "{cr}");
 
     // The author edits: the report keeps the text, `targetEditedAt` shows the edit.
     let v = edit_post_ok(&t, &mia, &pid, json!({ "body": "benign now" })).await;
@@ -1783,23 +1786,46 @@ async fn f053_query_plans_with_statistics() {
         // Reports: the F038 plan plus the two primary-key probes.
         let tp = format!("SEARCH tp USING INDEX {posts_pk} LEFT-JOIN");
         let tr = format!("SEARCH tr USING INDEX {replies_pk} LEFT-JOIN");
+        // F057: and the reported comment's.
+        let tc = "SEARCH tc USING INDEX sqlite_autoindex_comments_1 (id=?) LEFT-JOIN";
         for rid in ["rep0", "rep1500", "rep2500", "nothing"] {
             let label = format!("report {rid}, opened {when}");
             let plan = plan_of(conn, &report_by_id_sql(), &[B::S(rid)]).await;
             assert!(has(&plan, |d| d == tp), "{label}: {plan:?}");
             assert!(has(&plan, |d| d == tr), "{label}: {plan:?}");
+            assert!(has(&plan, |d| d == tc), "{label}: {plan:?}");
             no_scan(&plan, &["tp", "tr", "pi"], &label);
         }
         for status in [B::Null, B::S("open")] {
             let label = format!("admin reports {status:?}, opened {when}");
+            let by_status = matches!(status, B::S(_));
             let plan = plan_of(
                 conn,
-                &admin_reports_page_sql(),
+                &admin_reports_page_sql(by_status),
                 &[status, B::I(24), B::I(0)],
             )
             .await;
+            // Migration 0039: the page is read in order from an index, with no sort.
+            let page_scan = if by_status {
+                "SEARCH reports USING COVERING INDEX idx_reports_status_created_at (status=?)"
+            } else {
+                "SCAN reports USING COVERING INDEX idx_reports_created_at"
+            };
+            let outer = plan
+                .iter()
+                .position(|d| d == "SCAN page")
+                .unwrap_or_else(|| panic!("{label}: {plan:?}"));
+            assert!(
+                plan[..outer].iter().any(|d| d == page_scan),
+                "{label}: {plan:?}"
+            );
+            assert!(
+                !plan[..outer].iter().any(|d| d.contains("TEMP B-TREE")),
+                "{label}: {plan:?}"
+            );
             assert!(has(&plan, |d| d == tp), "{label}: {plan:?}");
             assert!(has(&plan, |d| d == tr), "{label}: {plan:?}");
+            assert!(has(&plan, |d| d == tc), "{label}: {plan:?}");
             // The page's rows only: `r` (and so every join) by rowid from the picked page.
             contains(
                 &plan,

@@ -4,7 +4,8 @@
  * `"collections"` (View → Collections, F008) navigates to `/collections`, which the UI redirects to the user's
  * collections page (or to login when signed out). `"profile"` (View → My profile, F028) navigates to `/me`, which
  * the UI redirects to the user's profile (or to login when signed out). `"history"` (View → Play history, F043)
- * navigates to the private play history `/me/history` (login when signed out). `"creators"` (View → Creators, F035)
+ * navigates to the private play history `/me/history` (login when signed out). `"saved"` (View → Saved posts, F055)
+ * navigates to the private Saved posts page `/me/saved` (login when signed out). `"creators"` (View → Creators, F035)
  * navigates to the public `/creators` page. `"home"` (View → Home, F032) navigates to the sectioned home page `/`
  * and `"browse"` (View → Browse games, F032) to the full game grid `/browse`. `"search"` (View → Search, F033)
  * navigates to `/search`, whose field is focused on a wide layout when the query is empty. `"help"` (Help → Help and FAQ, F034)
@@ -30,6 +31,7 @@ const ROUTES: Record<string, string> = {
   search: "/search",
   profile: "/me",
   history: "/me/history",
+  saved: "/me/saved",
   feed: "/feed",
   notifications: "/notifications",
   collections: "/collections",
