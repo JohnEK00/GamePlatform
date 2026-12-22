@@ -3215,3 +3215,113 @@ A post deleted between step 3 and the write → 404. Any signed-in user can mute
 - Reply heart counts are public, like post hearts. No endpoint lists who hearted a reply.
 - `isFollowing` describes only the caller's own follows.
 - The collection filters use only the viewer's own blocks (one direction), as people search does, and never reveal who blocked whom.
+
+## F053 additions
+Editing posts and post replies. Spec: `docs/features/F053-edit-posts-and-replies.md`, whose § 0 settles every ambiguity. All earlier rules apply, including F030/F038 (body and alt rules), F031 (locks), F042 (blocks) and F046 (mentions). There are two new endpoints, new fields on `Post`, `PostReply` and `Report`, and one new rate-limit bucket. Game comments (F006) can't be edited.
+
+### Types
+```ts
+type Post = {
+  ...F040,
+  editedAt: string | null;      // last edit that changed something (RFC3339 millis Z); null = never edited
+  canEdit: boolean;             // the viewer is the author and createdAt is less than 24 hours ago; false when anonymous
+}
+
+type PostReply = {
+  ...F040,
+  editedAt: string | null;      // as Post.editedAt
+  canEdit: boolean;             // the viewer is the reply's author, createdAt is less than 24 hours ago, and the post
+                                // isn't locked (or the viewer is the post's author or an admin); false when anonymous
+}
+
+type EditPostImageRef = {
+  id: string;                   // one of the post's images
+  alt?: string | null;          // the new description; null and absent mean "" (F038 alt rules)
+}
+
+type EditPostRequest = {
+  body: string;                 // the whole new body (F030 body rules; may be "" when the post has images, F038)
+  images?: EditPostImageRef[] | null;  // only the images whose alt changes; null, absent and [] mean none. At most 4.
+  baseEditedAt?: string | null; // the editedAt the editor was opened with; absent = null
+}
+
+type EditPostReplyRequest = {
+  body: string;                 // the whole new body (F030 body rules; never empty)
+  baseEditedAt?: string | null;
+}
+
+type Report = {
+  ...F038,
+  targetText: string | null;      // post and postReply reports created since F053: the whole body at report time
+                                  // ("" for an image-only post); null for other types and older reports
+  targetEditedAt: string | null;  // post and postReply reports: the target's current editedAt while it exists; else null
+}
+```
+- `editedAt` and `canEdit` are returned by **every** response that returns a `Post` or `PostReply` (lists, the feed, pinned posts, the permalink, threads, create, lock, pin and edit responses).
+- Clients must treat a missing `canEdit` as `false` (no Edit) and a missing `editedAt` as `null` (no label), and missing report fields as `null`.
+
+### Endpoints
+| Method | Path | Body | Response |
+|---|---|---|---|
+| PATCH 🔒 author | /api/posts/{id} | `EditPostRequest` | 200 `Post` (as the author sees it; without `notificationsMuted`) |
+| PATCH 🔒 author | /api/post-replies/{id} | `EditPostReplyRequest` | 200 `PostReply` |
+
+**`PATCH /api/posts/{id}`**, checked in this order:
+1. Auth → 401.
+2. JSON → 400 `bad_request` (malformed, or `body` missing or not a string).
+3. Unknown post → 404 `not_found` `Post not found`.
+4. The caller isn't the author → 403 `forbidden` (admins included).
+5. `Limit::PostEdit` → 429 `rate_limited` with `Retry-After`.
+6. `createdAt` is 24 hours ago or more → 422 `validation` `Posts can be edited for 24 hours after posting`.
+7. Body rules (F030; empty allowed only when the post has at least one image) → 422 with the create messages (`body must be 1–500 characters`, `body must be at most 12 lines`, `body must be plain text`).
+8. Image list, first failure wins: more than 4 entries → 422 `A post can have at most 4 images`; a repeated `id` → 422 `Each image can be listed only once`; each `alt` → 422 with the F038 messages (`alt must be at most 400 characters`, `alt must be plain text`).
+9. In one transaction:
+   1. the post is gone → 404 `Post not found`; the window closed meanwhile → 422 (step 6 message);
+   2. the stored `editedAt` differs from `baseEditedAt` → 409 `conflict` `This post was changed somewhere else. Close the editor and try again.`;
+   3. an entry's `id` isn't one of this post's images → 422 `Image {k} isn't part of this post` (k = its 1-based index in `images`);
+   4. **no change** (the normalised body equals the stored body, and every listed alt equals the stored alt) → 200 with the post as stored; `editedAt` is unchanged and nothing else happens;
+   5. otherwise the body and the listed alts are written, `editedAt` = now, and (when the body changed) mentions are re-resolved (below).
+10. 200 `Post`.
+
+Images can't be added, removed or reordered, and the attachment can't change. A post's lock, pin, hearts, replies, mutes and `createdAt` are unchanged.
+
+**`PATCH /api/post-replies/{id}`**, checked in this order:
+1. Auth → 401.
+2. JSON → 400.
+3. Unknown reply → 404 `not_found` `Reply not found`.
+4. The caller isn't the reply's author → 403 `forbidden` (admins and the post's author included).
+5. `Limit::PostEdit` → 429.
+6. `createdAt` is 24 hours ago or more → 422 `Replies can be edited for 24 hours after posting`.
+7. A block in either direction between the caller and the post's author or the `replyTo` user → 403 `forbidden` `You can't interact with this user` (F042).
+8. The post is locked and the caller is neither the post's author nor an admin → 422 `Replies are turned off for this post`.
+9. Body rules (F030, never empty) → 422.
+10. In one transaction: gone → 404; window → 422 (step 6); lock → 422 (step 8); `baseEditedAt` mismatch → 409 `conflict` `This reply was changed somewhere else. Close the editor and try again.`; no change → 200 as stored; otherwise the body is written, `editedAt` = now, and mentions are re-resolved.
+11. 200 `PostReply` (`myHeart: false`).
+
+### Mentions on edit (F046, changed)
+When an edit changes the body, its mentions are resolved again from the new body with the F046 grammar, cap and today's users, replacing the old ones (`mentions` in responses follows). Comparing the users before and after:
+- **Added users** get a `mention` notification under the F046 rules (the same group, `mentionIn`, skip list, `Limit::MentionNotify`, blocks, the `mentions` setting and post mutes), with one difference: **at most one `mention` notification per user and item ever exists**. If the user already has one for this item, read or unread, nothing new is written; if it was withdrawn (below), it comes back unread in its original place.
+- **Removed users** lose their **unread** `mention` notification for this item (it is withdrawn: no longer listed or counted). A read one is kept and shows the item's current text.
+- Users mentioned before and after are untouched. An edit never re-notifies anyone.
+
+### Other effects of an edit
+- No notification is written about the edit itself, and the feed gets no new item; every list keeps its order.
+- Notification excerpts, mute-list excerpts and link previews (F041) show the new text at once.
+- Reports keep `targetText` from report time; `targetEditedAt` shows a later edit. Editing is allowed while a report is open.
+
+### Changed endpoints
+- Every endpoint that returns `Post` or `PostReply`: gains `editedAt` and `canEdit`.
+- `POST /api/reports` (target types `post` and `postReply`): stores `targetText`. `GET /api/admin/reports` and `POST /api/admin/reports/{id}/resolve`: every `Report` gains `targetText` and `targetEditedAt`.
+
+### Rate limits
+- **`Limit::PostEdit`: 30 per 10 minutes, per user**, shared by `PATCH /api/posts/{id}` and `PATCH /api/post-replies/{id}`. A no-op save spends a token. Separate from `Limit::Post` and `Limit::PostReply`.
+
+### Web clients
+- Your own posts and replies show **`Edit`** for 24 hours (`Edit your post`, `Edit your reply`). It opens an inline editor with the text (and, for posts, the image descriptions); `Save` and `Cancel`. Toasts: `Post updated`, `Reply updated`.
+- Edited items show **`Edited`** after the time, with the edit time as a tooltip and for screen readers.
+- The admin report queue quotes the reported text and notes when the item was edited after it was reported.
+- **Desktop:** the same UI. No desktop-specific behaviour.
+
+### Privacy
+- Earlier versions of a post or reply aren't stored, except the reported text in a report, which only admins see.
+- `editedAt` is public, like `createdAt`. `canEdit` describes only the caller.

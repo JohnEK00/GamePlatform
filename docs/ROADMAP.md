@@ -5,7 +5,23 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 
 **Direction (2026-11-17, set by the user):** new work should improve the **platform itself**: more pages, UI improvements, public profile pages, and letting people post. Platform items (profiles, posts, home and discovery, navigation and search, new pages) come first. Engine-only and notification-plumbing items (F025, F026) move to the bottom. Creation tools (F011, F014) and the desktop library (F010) sit in between.
 
-**Cycle plan (2026-12-21):** the F049 quality round shipped. This round goes back to the platform: **F042b** (block users, part 2) with **F040** (post threads 2) as one M round ([spec](features/F040-post-mutes-reply-hearts-and-blocks-2.md)).
+**Cycle plan (2026-12-22):** F040 + F042b shipped. This round is **F053** (edit posts and replies) as one S round ([spec](features/F053-edit-posts-and-replies.md)).
+- **Why now:** it is the most common request on any posting platform, and the last missing basic of posts and replies. F040 + F042b were waiting on the same components (`PostCard`, `PostReplyItem`) and have shipped.
+- **Decisions:**
+  - **Who and when:** the author only (admins delete, as today), for 24 hours after `createdAt`. `Post.canEdit`/`PostReply.canEdit` tell the client.
+  - **What:** post text and image descriptions (alt); reply text. Images and attachments can't change (delete and repost).
+  - **`editedAt` and `Edited`:** set by every change (alt-only too), no grace period, no history.
+  - **Concurrency:** `baseEditedAt` in the request; a mismatch is 409 (no `If-Match`).
+  - **Mentions:** re-resolved on save. Added users are notified with group dedupe (at most one mention notification per user and item, ever); removed users lose an unread one (F018 withdraw).
+  - **Replies mirror create:** the block check (post author, `replyTo` user) and the lock rule apply to edits.
+  - **Moderation:** reports store the whole reported body (`targetText`), and admins see when the item was edited after it was reported.
+  - **Rate limit:** a new `Limit::PostEdit` (30 per 10 minutes), so edits don't use up posting.
+  - **Comments not folded in:** comment modes, slow mode, owner tools and a separate component make it more than "trivially analogous". Proposed as F057.
+- **Query plans:** every new statement names its index; a plan test with `analyze_full`, and an ignored `f053_cost` test with budgets (edit ≤ 10 ms, no-op ≤ 3 ms, alt-only ≤ 5 ms, thread and feed within the F040/F049 budgets, admin reports ≤ 10 ms).
+- **Migration:** `0037_f053.sql`. The next free number becomes `0038`.
+- **Next after this cycle:** F054 (#tags in posts), then F055 (saved posts) and F056 (item actions menu). F057 (edit comments) is proposed.
+
+**Earlier cycle (2026-12-21):** the F049 quality round shipped. This round goes back to the platform: **F042b** (block users, part 2) with **F040** (post threads 2) as one M round ([spec](features/F040-post-mutes-reply-hearts-and-blocks-2.md)).
 - **Why now:**
   - F046 made threads busier (mentions pull people in), and there is still no way to step out of one post's notifications. F018 mutes only cover games and comment threads.
   - Replies are the only content without a heart, so the quickest "+1" in a thread is missing.
@@ -280,10 +296,11 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F052 | Feed and comments cost: an (actor, kind, id) index for the feed, comment counts from existing indexes (folded into F049) | S | shipped |
 | F042b | Block users, part 2: block from posts, replies and comments; hide blocked curators' collections; `Blocked` on follower lists (F042 follow-up; one round with F040) | S | shipped |
 | F040 | Post threads 2: mute a post's notifications and hearts on replies (with F042b) | S | shipped |
-| F053 | Edit posts and replies: a 24-hour edit window with an `Edited` label, mentions re-resolved | S | proposed |
+| F053 | Edit posts and replies: a 24-hour edit window with an `Edited` label, mentions re-resolved | S | specced |
 | F054 | #tags in posts: link `#tag` to tag pages, and a Posts section on tag pages | M | proposed |
 | F055 | Saved posts: bookmark posts privately and read them on a `/me/saved` page | S | proposed |
 | F056 | Item actions menu: one `⋯` menu for Report, Block, Mute and Pin on posts, replies and comments | S | proposed |
+| F057 | Edit comments: the F053 edit window, label and mention diff for game comments and comment replies | S | proposed |
 | F051 | Share a screenshot as a post: pick one of your F015 screenshots in the composer (F038 follow-up) | S | proposed |
 | F047 | Curated home picks: admin-chosen Featured games on the home page | S | proposed |
 | F027 | Featured screenshots: owners pin up to 3 shots on the game page | S | proposed |
@@ -886,7 +903,14 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: the feed of a player who follows many people, and the comments of a busy game, load in a fraction of the time.
 - **Areas**: backend only (`routes/feed.rs`, `routes/comments.rs`, the index in `0035_f049.sql`, four plan-test index names).
 
-### F053: Edit posts and replies (S, proposed; added 2026-12-18)
+### F053: Edit posts and replies (S, specced 2026-12-22 → [spec](features/F053-edit-posts-and-replies.md); added 2026-12-18)
+- **Specced 2026-12-22.** Changes from the pitch:
+  - **Own bucket:** `Limit::PostEdit` (30 per 10 min, shared by post and reply edits) instead of `Limit::Post`/`Limit::PostReply` tokens, so editing never uses up posting.
+  - **Concurrency:** `baseEditedAt` in the request, 409 on a mismatch.
+  - **Mentions:** added users are notified with group dedupe, so an edit can never notify someone twice about one item; removed users' unread notifications are withdrawn (tombstoned), and restored if the name comes back.
+  - **Replies:** edits follow the create block check and lock rule. `canEdit` on `Post` and `PostReply`.
+  - **Moderation:** `reports.target_text` keeps the whole reported body; `Report.targetEditedAt` flags edits after the report.
+  - **Comments:** left out (F057).
 - **Pitch**:
   - Authors can edit a post's body (and alt texts) or a reply's body for **24 hours** after posting, through `PATCH /api/posts/{id}` and `PATCH /api/post-replies/{id}`. The same validation as create applies, with `Limit::Post`/`Limit::PostReply` tokens.
   - Edited items show `Edited` with the edit time as a tooltip, and `Post.editedAt`/`PostReply.editedAt` are returned. There is no edit history.
@@ -923,3 +947,12 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: cards stop growing a button for every feature, so the heart and replies stand out (DESIGN § 1.3), and phones get room in the actions row. One consistent place for safety actions.
 - **Areas**: frontend (a shared `ItemMenu` component, three item components, styles, DESIGN.md pattern), desktop (verification). No backend or engine changes.
 - **Depends on**: F040/F042b.
+
+### F057: Edit comments (S, proposed; added 2026-12-22 as an F053 follow-up)
+- **Pitch**:
+  - Authors edit a game comment or comment reply for **24 hours** through `PATCH /api/comments/{id}` (`body`, `baseEditedAt`), with the comment body rules (2,000 code points), `Limit::PostEdit`, `Comment.editedAt`/`canEdit`, and the `Edited` label (F053's `EditedLabel`).
+  - Mentions are re-resolved with the F053 diff (`comment_mentions`; group dedupe; unread withdrawals). Reports keep `targetText`.
+  - Decides what F053 didn't need to: edits under comment mode `off` or `repliesOnly` (F020), slow mode (edits don't count), a pinned comment (stays pinned) and a thread lock (F017; refused, like replies on locked posts).
+- **User value**: comments are where most players talk about games; fixing a typo shouldn't mean losing hearts, replies or a pin.
+- **Areas**: backend (one endpoint, `comments.edited_at`, the mention diff for comments, plan test), frontend (`CommentItem` Edit and an inline editor on the F053 pattern), desktop (verification). No engine changes.
+- **Depends on**: F006, F017, F020, F046, F053.

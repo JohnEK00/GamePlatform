@@ -3421,3 +3421,113 @@ There is one migration, `0036_f040.sql`, after which the next free number become
   - backend-dev: `migrations/0036_f040.sql` (new), `src/notifications.rs`, `src/collections_snapshot.rs`, `src/routes/notifications.rs`, `src/routes/post_replies.rs`, `src/routes/posts.rs`, `src/routes/collections.rs`, `src/routes/search.rs`, `src/routes/follows.rs`, `src/routes/mod.rs`, `tests/f040.rs` (new), whole-object comparisons and the cap message in existing suites, `tests/f049.rs` (collection plans), `backend/README.md`.
   - frontend-dev: `api/types.ts`, `api/client.ts`, `notifications.ts`, `blocks.ts`, `components/muteSupport.ts`, `components/MutePostButton.tsx` (new), `components/MutedList.tsx`, `components/HeartButton.tsx`, `components/PostCard.tsx`, `components/PostThread.tsx`, `components/CommentItem.tsx`, `components/Block.tsx`, `components/CollectionCard.tsx`, `components/NotificationItem.tsx`, `components/NotificationSettings.tsx`, `pages/NotificationsPage.tsx`, `pages/PostPage.tsx`, `pages/FollowListPage.tsx`, `pages/HelpPage.tsx`, `WebGameApp.tsx`, `styles.css`, `index.ts`, `packages/ui/README.md` and tests.
   - desktop-dev: `src/__tests__/f040.desktop.test.tsx` (new).
+
+## F053 additions
+Editing posts and post replies for 24 hours, with mentions re-resolved and the reported text kept in reports. Spec: `docs/features/F053-edit-posts-and-replies.md`, whose § 0 settles every ambiguity. Contract: API § F053 additions.
+
+There is one migration, `0037_f053.sql`, after which the next free number becomes `0038`. One new rate-limit bucket (`Limit::PostEdit`), no new notification kind, no new crates, no engine changes and no Tauri capability changes.
+
+- **Migration `0037_f053.sql`** (verbatim):
+  ```sql
+  -- F053: edit posts and replies (docs/ARCHITECTURE.md § F053 additions).
+
+  -- 1. The last edit that changed something (RFC3339 millis Z); NULL = never edited. Read with the row, never
+  --    filtered or sorted on, so no index.
+  ALTER TABLE posts        ADD COLUMN edited_at TEXT;
+  ALTER TABLE post_replies ADD COLUMN edited_at TEXT;
+
+  -- 2. The whole reported body at report time, for 'post' and 'postReply' reports; NULL for other types and for
+  --    reports created before F053. target_preview (140 code points) is unchanged.
+  ALTER TABLE reports ADD COLUMN target_text TEXT;
+  ```
+  - No backfill: existing items have `edited_at` NULL; existing reports have `target_text` NULL (clients fall back to `target_preview`).
+  - No triggers: nothing denormalises post or reply bodies (posts aren't in the F049 FTS tables).
+- **Read paths:**
+  - `POST_SELECT` gains `p.edited_at` after `p.pinned_at`. `REPLY_SELECT` gains `r.edited_at` after `r.hearts` and `p.locked_at AS post_locked_at` after `post_author_id`. Joins, `INDEXED BY` and `CROSS JOIN` forms are unchanged, so every derived statement (profile, game, collection, pinned, permalink, feed batch, thread page, reply by id) keeps its plan.
+  - `canEdit` is computed in Rust from the row (`viewer == author_id && created_at > cutoff`, where `cutoff` = now − 24 h in the stored format; for replies also `post_locked_at IS NULL || viewer == post_author_id || admin`). No new query per response.
+- **Edit statements** (verbatim; `routes/posts.rs` and `routes/post_replies.rs`):
+  ```sql
+  -- EDIT_POST_ROW_SQL (?1 post): first statement of the edit transaction (BEGIN IMMEDIATE)
+  SELECT author_id, body, created_at, edited_at FROM posts INDEXED BY sqlite_autoindex_posts_1 WHERE id = ?1;
+
+  -- POST_IMAGE_ALTS_SQL (?1 post): the post's images, to validate listed ids and detect alt changes
+  SELECT id, alt FROM post_images INDEXED BY idx_post_images_post_pos WHERE post_id = ?1 ORDER BY position;
+
+  -- UPDATE_POST_SQL (?1 post, ?2 body, ?3 now): once per changing edit (alt-only edits rewrite the same body)
+  UPDATE posts SET body = ?2, edited_at = ?3 WHERE id = ?1;
+
+  -- UPDATE_POST_IMAGE_ALT_SQL (?1 image, ?2 post, ?3 alt): once per changed alt; scoped by post_id
+  UPDATE post_images INDEXED BY sqlite_autoindex_post_images_1 SET alt = ?3 WHERE id = ?1 AND post_id = ?2;
+
+  -- EDIT_REPLY_ROW_SQL (?1 reply): first statement of the reply edit transaction
+  SELECT r.author_id, r.body, r.created_at, r.edited_at, r.reply_to_user_id,
+         p.author_id AS post_author_id, p.locked_at AS post_locked_at
+  FROM post_replies r INDEXED BY sqlite_autoindex_post_replies_1
+  CROSS JOIN posts p INDEXED BY sqlite_autoindex_posts_1 ON p.id = r.post_id
+  WHERE r.id = ?1;
+
+  -- UPDATE_REPLY_SQL (?1 reply, ?2 body, ?3 now)
+  UPDATE post_replies SET body = ?2, edited_at = ?3 WHERE id = ?1;
+  ```
+  - **Edit transaction** (`BEGIN IMMEDIATE`, so the row read and the write see the same state and a concurrent edit waits under `busy_timeout`): row read → 404 / window 422 / (replies) lock 422 / `edited_at IS NOT ?base` → 409 → (posts) `POST_IMAGE_ALTS_SQL` and the `Image {k}` check → no-op check in Rust (the body is compared after `validate_post_text`; alts after `validate_alt`) → updates → `mentions::restore_for_edit` when the body changed → commit. A no-op commits nothing (the transaction is rolled back).
+  - The pre-transaction checks (404, 403, `Limit::PostEdit`, window, blocks, lock, body and image-list rules) use the existing `post_meta`, `REPLY_META_SQL`, `REPLY_OWNERS_SQL`-style lookups and `POST_IMAGE_IDS_SQL` (to know whether an empty body is allowed). They are repeated inside the transaction where state can change (existence, window, lock).
+  - After the commit: `mentions::apply_edit` (below), then `state.previews.clear()` (F041), then the response through `load_post` / the reply-by-id path.
+- **Mention diff** (`src/mentions.rs`; verbatim):
+  ```sql
+  -- POST_MENTION_IDS_SQL (?1 post): the old set, inside the edit transaction
+  SELECT user_id FROM post_mentions INDEXED BY sqlite_autoindex_post_mentions_1 WHERE post_id = ?1 ORDER BY position;
+  -- POST_MENTIONS_CLEAR_SQL (?1 post)
+  DELETE FROM post_mentions WHERE post_id = ?1;
+  -- REPLY_MENTION_IDS_SQL (?1 reply)
+  SELECT user_id FROM post_reply_mentions INDEXED BY sqlite_autoindex_post_reply_mentions_1 WHERE reply_id = ?1 ORDER BY position;
+  -- REPLY_MENTIONS_CLEAR_SQL (?1 reply)
+  DELETE FROM post_reply_mentions WHERE reply_id = ?1;
+  ```
+  - `restore_for_edit(tx, item, body) -> MentionDiff`: old ids → clear → the existing `store` (F046 insert with `RETURNING`) → `added` (new − old, in new `position` order) and `removed` (old − new, in old `position` order).
+  - `notify` gains a `dedupe` parameter. Create paths pass `Dedupe::None` (unchanged). `apply_edit` passes **`Dedupe::Group`** for `added`: `try_notify`'s restore statement brings back a withdrawn group (every retracted event, keeping `updated_at`), and the insert's `?8 = 2` guard writes nothing while any row of the (recipient, `mention`, group) exists, read or unread. The F046 skip list, `Limit::MentionNotify` and `try_notify`'s block, setting and mute checks apply unchanged.
+  - `removed` users (minus the actor and the skip list) go through the existing F018 `withdraw_pool(user, Kind::Mention, group_key)`: it tombstones the live events of the **unread** notification of that group, so it is neither listed nor counted; a read one is untouched.
+  - Group keys are the F046 ones (`mention:post:{id}`, `mention:reply:{id}`), so nothing about stored notifications changes.
+- **Reports** (`routes/reports.rs`):
+  - `create_report` binds `target_text` (the stored body read for the preview) for `post` and `postReply`, else `NULL`.
+  - `REPORT_SELECT` (verbatim, the F038 statement plus the two marked joins and columns):
+    ```sql
+    SELECT r.id, r.target_type, r.target_id, r.target_preview, r.target_game_id, r.reason, r.details, r.status,
+           r.resolution, r.created_at, r.resolved_at, r.target_post_id, r.target_text,
+           COALESCE(tp.edited_at, tr.edited_at) AS target_edited_at,
+           u.id AS u_id, u.username AS u_username, u.display_name AS u_display_name,
+           u.avatar_ext AS u_avatar_ext, u.avatar_version AS u_avatar_version,
+           s.id AS s_id, s.ext AS s_ext, pi.id AS pi_id, pi.ext AS pi_ext
+    FROM reports r JOIN users u ON u.id = r.reporter_id
+    LEFT JOIN screenshots s ON r.target_type = 'screenshot' AND s.id = r.target_id
+    LEFT JOIN post_images pi INDEXED BY idx_post_images_post_pos
+      ON r.target_type = 'post' AND pi.post_id = r.target_id AND pi.position = 0
+    LEFT JOIN posts tp INDEXED BY sqlite_autoindex_posts_1
+      ON r.target_type = 'post' AND tp.id = r.target_id
+    LEFT JOIN post_replies tr INDEXED BY sqlite_autoindex_post_replies_1
+      ON r.target_type = 'postReply' AND tr.id = r.target_id
+    ```
+    The `tp`/`tr` joins and the two new columns are the F053 change. Don't put `--` comments in this string: the Rust constant is one line.
+    `report_by_id_sql()` and `admin_reports_page_sql()` append their existing `WHERE`/`ORDER BY` unchanged.
+- **Rate limit:** `Limit::PostEdit` = `(30, 600 s)`, per user (`user:{id}`), charged after the 403 author check.
+- **Routes** (`routes/mod.rs`): `/posts/{id}` gains `.patch(posts::edit_post)`; `/post-replies/{id}` gains `.patch(post_replies::edit_post_reply)`.
+- **Cost.** A list response adds no query (two columns and a string compare per row). An edit is one transaction of at most 4 + 4 primary-key statements plus the F046 insert, and after commit at most 5 notification writes and 5 withdraws. The admin report statement adds two primary-key probes per row.
+- **Plan test** `tests/f053.rs` `f053_query_plans_with_statistics`, following `f040` (populate, `analyze_full`, connections opened before and after `ANALYZE`, real binds):
+  - `EDIT_POST_ROW_SQL`, `UPDATE_POST_SQL`: `sqlite_autoindex_posts_1 (id=?)`. `POST_IMAGE_ALTS_SQL`: `idx_post_images_post_pos (post_id=?)`. `UPDATE_POST_IMAGE_ALT_SQL`: `sqlite_autoindex_post_images_1 (id=?)`.
+  - `EDIT_REPLY_ROW_SQL`: `r` by `sqlite_autoindex_post_replies_1 (id=?)`, then `p` by `sqlite_autoindex_posts_1 (id=?)`. `UPDATE_REPLY_SQL`: `sqlite_autoindex_post_replies_1 (id=?)`.
+  - The four mention statements: `sqlite_autoindex_post_mentions_1 (post_id=?)` and `sqlite_autoindex_post_reply_mentions_1 (reply_id=?)`.
+  - The `withdraw_pool` statement: `notifications` by `idx_notifications_open_group` or `idx_notifications_group` (either accepted), events by `notification_id`.
+  - `report_by_id_sql()` and `admin_reports_page_sql()`: the F038 plans plus `SEARCH tp USING INDEX sqlite_autoindex_posts_1 (id=?)` and `SEARCH tr USING INDEX sqlite_autoindex_post_replies_1 (id=?)`. **`tests/f038.rs`'s exact report plan is updated with these two lines** (its other assertions are unchanged).
+  - `user_posts_page_sql()`, `post_replies_page_sql()` and the feed's post batch keep their plans.
+  - No `SCAN` of `posts`, `post_replies`, `post_images`, `post_mentions`, `post_reply_mentions` or `notifications`.
+- **Cost test** `f053_cost` (`#[ignore]`, `tests/f053/cost.rs`): the `f040_cost` scale plus 100,000 edited posts, 100,000 edited replies and 50,000 reports. The F049 method (`F053_BASELINE=1` baseline mode). It asserts the spec § 6 budgets on the median, and every request stays under 1 s.
+- **UI** (`@webgame/ui`):
+  - `api/types.ts`, `api/client.ts`: the new fields, request types and `editPost` / `editPostReply`.
+  - `posts.ts` (`isEdited`, `editedTitle`, `postEditChanged`, texts), `util.ts` (`formatDateTime`).
+  - `components/PostEditForm.tsx` (new): the inline editor for posts and replies, with `useMentionAutocomplete` and (posts) `AltTextDialog`.
+  - `components/EditedLabel.tsx` (new).
+  - `components/PostCard.tsx` (Edit, editor swap, `onUpdated`, label), `components/PostThread.tsx` (the same for `PostReplyItem`; the thread replaces updated replies), `pages/PostPage.tsx` (keeps `notificationsMuted`), `pages/AdminPage.tsx` (reported text and the edited note), `pages/HelpPage.tsx` (one entry).
+- **Desktop.** No source changes.
+- **Ownership:**
+  - backend-dev: `migrations/0037_f053.sql` (new), `src/ratelimit.rs`, `src/mentions.rs`, `src/routes/posts.rs`, `src/routes/post_replies.rs`, `src/routes/reports.rs`, `src/routes/mod.rs`, `tests/f053.rs` and `tests/f053/cost.rs` (new), whole-object comparisons in existing suites, `tests/f038.rs` (report plan), `backend/README.md`.
+  - frontend-dev: `api/types.ts`, `api/client.ts`, `posts.ts`, `util.ts`, `components/PostEditForm.tsx` (new), `components/EditedLabel.tsx` (new), `components/PostCard.tsx`, `components/PostThread.tsx`, `pages/PostPage.tsx`, `pages/AdminPage.tsx`, `pages/HelpPage.tsx`, `styles.css`, `index.ts`, `packages/ui/README.md` and tests.
+  - desktop-dev: `src/__tests__/f053.desktop.test.tsx` (new).
