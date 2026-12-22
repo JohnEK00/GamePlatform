@@ -1334,7 +1334,9 @@ impl Default for NotificationSettings {
     }
 }
 
-/// A position in the `updatedAt desc, id desc` order.
+/// A position in the recipient's `updatedAt desc, id desc` order: the per-user keyset of the
+/// page's last row. Both parts are that row's own `updatedAt` and `Notification.id`, which the
+/// caller already received, so a cursor holds nothing about anyone else's notifications.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cursor {
     pub updated_at: String,
@@ -1342,22 +1344,43 @@ pub struct Cursor {
 }
 
 impl Cursor {
-    /// Opaque form: base64url (no padding) of `"{updatedAt}|{id}"`.
+    /// Opaque form: the shared keyset encoding ([`crate::cursor::encode`]) of
+    /// `(updatedAt, Notification.id)`.
     pub fn encode(&self) -> String {
-        b64url_encode(format!("{}|{}", self.updated_at, self.id).as_bytes())
+        crate::cursor::encode(&self.updated_at, &self.id.to_string())
     }
 
-    /// `None` when malformed.
+    /// `None` unless `s` is exactly what [`Cursor::encode`] produces: a canonical stored stamp
+    /// and a positive decimal id without leading zeros ([`crate::cursor::decode`]).
     pub fn decode(s: &str) -> Option<Cursor> {
-        let raw = String::from_utf8(b64url_decode(s)?).ok()?;
-        let (ts, id) = raw.rsplit_once('|')?;
-        let ts = DateTime::parse_from_rfc3339(ts).ok()?.with_timezone(&Utc);
-        let id: i64 = parse_positive_id(id)?;
-        Some(Cursor {
-            updated_at: stamp(ts),
-            id,
-        })
+        let (updated_at, key) = crate::cursor::decode(s)?;
+        let id = parse_positive_id(&key).filter(|id| id.to_string() == key)?;
+        Some(Cursor { updated_at, id })
     }
+}
+
+/// The first page's keyset bound: after every stored `updated_at` (they start with a digit) and
+/// every id.
+pub const FIRST_PAGE: (&str, i64) = ("~", i64::MAX);
+
+/// One list page (`?1` recipient, `?2` 1 = unread only, `?3`/`?4` the cursor's
+/// `(updated_at, id)` or [`FIRST_PAGE`], `?5` limit + 1): a seek into the recipient's range of
+/// `idx_notifications_recipient_updated` strictly after the cursor, newest first, so a deep
+/// page reads only its own rows (plus rows the visibility filter skips).
+pub fn notifications_page_sql() -> String {
+    format!(
+        "SELECT n.id, n.kind, n.game_id, n.comment_id, n.read_at, n.created_at, n.updated_at, \
+           g.title, g.owner_id, g.thumbnail_ext, g.thumbnail_version, \
+           EXISTS (SELECT 1 FROM notification_events e WHERE e.notification_id = n.id \
+             AND e.actor_id = g.owner_id AND e.retracted_at IS NULL) AS creator_heart, \
+           n.collection_id, col.title AS col_title, n.post_id, n.group_key \
+         FROM notifications n INDEXED BY idx_notifications_recipient_updated \
+         LEFT JOIN games g ON g.id = n.game_id \
+         LEFT JOIN collections col ON col.id = n.collection_id \
+         WHERE n.recipient_id = ?1 AND (n.updated_at, n.id) < (?3, ?4) AND {VISIBLE} \
+           AND (?2 = 0 OR n.read_at IS NULL) \
+         ORDER BY n.updated_at DESC, n.id DESC LIMIT ?5"
+    )
 }
 
 /// A positive decimal integer (ASCII digits only), as used for notification ids.
@@ -1567,26 +1590,15 @@ pub async fn list_page(
     cursor: Option<&Cursor>,
     limit: i64,
 ) -> sqlx::Result<(Vec<Notification>, Option<String>)> {
-    let rows = sqlx::query(&format!(
-        "SELECT n.id, n.kind, n.game_id, n.comment_id, n.read_at, n.created_at, n.updated_at, \
-           g.title, g.owner_id, g.thumbnail_ext, g.thumbnail_version, \
-           EXISTS (SELECT 1 FROM notification_events e WHERE e.notification_id = n.id \
-             AND e.actor_id = g.owner_id AND e.retracted_at IS NULL) AS creator_heart, \
-           n.collection_id, col.title AS col_title, n.post_id, n.group_key \
-         FROM notifications n LEFT JOIN games g ON g.id = n.game_id \
-         LEFT JOIN collections col ON col.id = n.collection_id \
-         WHERE n.recipient_id = ?1 AND {VISIBLE} \
-           AND (?2 = 0 OR n.read_at IS NULL) \
-           AND (?3 IS NULL OR n.updated_at < ?3 OR (n.updated_at = ?3 AND n.id < ?4)) \
-         ORDER BY n.updated_at DESC, n.id DESC LIMIT ?5"
-    ))
-    .bind(recipient)
-    .bind(i64::from(unread_only))
-    .bind(cursor.map(|c| c.updated_at.as_str()))
-    .bind(cursor.map(|c| c.id))
-    .bind(limit + 1)
-    .fetch_all(db)
-    .await?;
+    let (after_at, after_id) = cursor.map_or(FIRST_PAGE, |c| (c.updated_at.as_str(), c.id));
+    let rows = sqlx::query(&notifications_page_sql())
+        .bind(recipient)
+        .bind(i64::from(unread_only))
+        .bind(after_at)
+        .bind(after_id)
+        .bind(limit + 1)
+        .fetch_all(db)
+        .await?;
 
     struct Base {
         id: i64,
@@ -2092,13 +2104,25 @@ mod tests {
             updated_at: "2026-01-01T00:00:00.000Z".into(),
             id: 7,
         };
-        assert_eq!(Cursor::decode(&c.encode()), Some(c));
+        assert_eq!(Cursor::decode(&c.encode()), Some(c.clone()));
+        // The shared keyset encoding of the row's own (updatedAt, Notification.id).
+        assert_eq!(
+            c.encode(),
+            crate::cursor::encode("2026-01-01T00:00:00.000Z", "7")
+        );
         for bad in [
             "",
             "!!!",
             "abc",
             &b64url_encode(b"nope|1"),
             &b64url_encode(b"2026-01-01T00:00:00.000Z|0"),
+            &b64url_encode(b"2026-01-01T00:00:00.000Z|07"),
+            &b64url_encode(b"2026-01-01T00:00:00.000Z|-7"),
+            &b64url_encode(b"2026-01-01T00:00:00.000Z|p7"),
+            &b64url_encode(b"2026-01-01T00:00:00Z|7"),
+            &b64url_encode(b"2026-01-01T00:00:00.000+00:00|7"),
+            &b64url_encode(b"2026-01-01T00:00:00.000Z|7|8"),
+            &b64url_encode(b"2026-01-01T00:00:00.000Z|99999999999999999999"),
         ] {
             assert!(Cursor::decode(bad).is_none(), "{bad}");
         }

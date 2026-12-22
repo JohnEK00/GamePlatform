@@ -364,8 +364,8 @@ export function PostReplyForm({ postId, replyTo = null, onClearReplyTo, notice =
     if (error) setError(null);
   };
 
-  // F046 section 0.10: username suggestions after `@`.
-  const mention = useMentionAutocomplete({ textareaRef: inputRef, value: text, onChange: changeText });
+  // F046 section 0.10: username suggestions after `@`; F054 section 0.10: game tags after `#`.
+  const mention = useMentionAutocomplete({ textareaRef: inputRef, value: text, onChange: changeText, tags: true });
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (mention.handleKeyDown(e)) return;

@@ -10,6 +10,7 @@ import { GameGrid } from "../components/GameCard";
 import { PageHeader } from "../components/PageHeader";
 import { ToggleGroup, type TabItem } from "../components/Tabs";
 import { TagCollections } from "../components/TagCollections";
+import { TagPosts } from "../components/TagPosts";
 import { useApi, useConfig } from "../context/config";
 import { TAGS_INDEX_PATH } from "../search";
 import { appShareUrl } from "../share";
@@ -27,7 +28,7 @@ function parseSort(v: string | null): GameSort {
 
 /**
  * F036 `/tags/{tag}?sort=&page=`: the tag's header (breadcrumbs, `#tag`, the game count and Copy link), its sortable
- * game grid, and the public collections featuring its games. A tag in another case or with surrounding spaces is
+ * game grid, the posts that use `#tag` (F054) and the public collections featuring its games. A tag in another case or with surrounding spaces is
  * replaced by the canonical path (keeping `sort` and `page`); a blank tag goes to the tags index.
  */
 export function TagPage() {
@@ -173,6 +174,8 @@ function TagPageView({ tag }: { tag: string }) {
           }}
         />
       )}
+      {/* F054: posts change daily and collections rarely, so the posts come first. */}
+      <TagPosts key={`posts:${tag}`} tag={tag} />
       <TagCollections key={tag} tag={tag} />
     </div>
   );

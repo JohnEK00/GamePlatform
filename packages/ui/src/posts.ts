@@ -4,6 +4,7 @@
 
 import type { Post, PostAttachmentType, PostImage, PostReply, UserRef } from "./api/types";
 import { MORE_ACTIONS_GLYPH } from "./itemMenu";
+import { findHashtagTokens, hashtagCandidates } from "./hashtags";
 import { resolvedMentions } from "./mentions";
 import { isForbiddenLabelCodePoint, isSafeProfileUrl } from "./profile";
 import { formatDateTime } from "./util";
@@ -57,7 +58,9 @@ export type PostSegment =
   | { type: "text"; text: string }
   | { type: "link"; text: string; href: string }
   /** F046: a server-resolved @mention (`text` as typed, with the `@`; `username` as stored). */
-  | { type: "mention"; text: string; username: string };
+  | { type: "mention"; text: string; username: string }
+  /** F054: a #tag (`text` as typed, with the `#`; `tag` lowercase, the tag page's name). */
+  | { type: "tag"; text: string; tag: string };
 
 const URL_CANDIDATE = /https?:\/\/\S+/gi;
 const OPENERS = "([{<\"'";
@@ -94,11 +97,14 @@ function isBoundary(body: string, index: number): boolean {
  * Splits a post body into text and link segments (spec section 0.4). A link is a `https?://` run of non-whitespace at
  * the start of the body or after whitespace or one of `( [ { < " '`, with trailing `. , : ; ! ? ' " ] } >` and an
  * unbalanced final `)` removed, that passes {@link isSafeProfileUrl}. Removed characters go back into the following
- * text. Everything else (bare domains, #tags, unsafe URLs) stays text. Adjacent text is merged.
+ * text. Everything else (bare domains, unsafe URLs) stays text. Adjacent text is merged.
  *
  * F046 section 0.4: with `mentions` (the item's server-resolved users), a mention token whose lowercased name matches
  * an entry becomes a `mention` segment (`text` as typed, `username` as stored). Tokens never overlap links (a word
- * containing `://` has no tokens). Without `mentions` (or with []) the output is the F030 one.
+ * containing `://` has no tokens). Without `mentions` (or with []) no mention links.
+ *
+ * F054 section 0.2 (always on): a #tag token whose lowercased name is one of the body's candidates (the first 5
+ * distinct tags) becomes a `tag` segment (`text` as typed, `tag` lowercase). Other `#` text stays text.
  */
 export function linkifyPost(body: string, mentions?: readonly UserRef[] | null): PostSegment[] {
   const s = typeof body === "string" ? body : "";
@@ -117,6 +123,16 @@ export function linkifyPost(body: string, mentions?: readonly UserRef[] | null):
   for (const r of resolvedMentions(s, mentions)) {
     if (links.some((l) => r.start < l.end && l.start < r.end)) continue;
     pieces.push({ start: r.start, end: r.end, seg: { type: "mention", text: r.text, username: r.username } });
+  }
+  const candidates = hashtagCandidates(s);
+  if (candidates.length > 0) {
+    for (const h of findHashtagTokens(s)) {
+      const tag = h.name.toLowerCase();
+      if (!candidates.includes(tag)) continue;
+      // Defensive: rule 5 already keeps tokens out of URL words, and `#` and `@` tokens can't share characters.
+      if (pieces.some((p) => h.start < p.end && p.start < h.end)) continue;
+      pieces.push({ start: h.start, end: h.end, seg: { type: "tag", text: s.slice(h.start, h.end), tag } });
+    }
   }
   pieces.sort((a, b) => a.start - b.start);
 
@@ -322,7 +338,10 @@ export function validateAltText(raw: string): string | null {
 export const EDIT_IMAGES_NOTE = "To change images or the attachment, delete the post and post it again.";
 export const POST_UPDATED_TOAST = "Post updated";
 export const REPLY_UPDATED_TOAST = "Reply updated";
-/** Help (topic `posts`, section 0.16), after the mentions entry. F057 section 0.24: it covers comments too. */
+/**
+ * Help (topic `posts`, section 0.16), after the mentions entry (and, since F054, after the #tags entry that follows
+ * it). F057 section 0.24: it covers comments too.
+ */
 export const EDIT_HELP_QUESTION = "Can I edit a post, reply or comment?";
 export const EDIT_HELP_ANSWER =
   `Yes, for 24 hours after posting. Open the More actions menu (${MORE_ACTIONS_GLYPH}) on your post, reply or comment and choose Edit. You can change the text, and the descriptions of a post's images. Edited items show Edited. To change a post's images or what's attached, delete it and post it again. A comment can't be edited while comments are turned off for the game or its thread is locked. If you mention someone new, they get a notification; if you remove a mention they haven't seen yet, it disappears from their notifications.`;

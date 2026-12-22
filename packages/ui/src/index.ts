@@ -806,6 +806,33 @@ export { useSaveToggle } from "./components/useSaveToggle";
 export type { SaveToggle, SaveToggleOptions } from "./components/useSaveToggle";
 export { SavedPostsPage } from "./pages/SavedPostsPage";
 
+// F054: #tags in posts (TagPostsPage, TagSuggestions come from "./api/types"; PostSegment gains `tag`)
+export {
+  HASHTAGS_MAX,
+  HASHTAG_MIN,
+  HASHTAG_MAX,
+  TAG_SUGGEST_LIMIT,
+  TAG_CAP_HINT,
+  TAG_LIST_LABEL,
+  tagsFoundText,
+  tagSuggestionCountText,
+  HASHTAG_HELP_QUESTION,
+  HASHTAG_HELP_ANSWER,
+  isHashtagNameChar,
+  findHashtagTokens,
+  hashtagCandidates,
+  distinctHashtagCount,
+  isHashtag,
+  hashtagQueryAt,
+  applyHashtag,
+  isValidTagSuggestion,
+} from "./hashtags";
+export type { HashtagToken, HashtagQuery } from "./hashtags";
+export { TAG_POSTS_PER_PAGE, tagPostsTitle, tagPostsEmptyText } from "./tags";
+export { TagPosts, TAG_POSTS_STALLED } from "./components/TagPosts";
+export type { TagPostsProps } from "./components/TagPosts";
+export type { TagPostsPage, TagSuggestions } from "./api/types";
+
 // F057: editing comments (EditCommentRequest comes from "./api/types")
 export { COMMENT_UPDATED_TOAST } from "./api/comments";
 export { CommentEditForm } from "./components/CommentEditForm";

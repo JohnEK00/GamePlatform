@@ -35,6 +35,7 @@ use crate::auth::{AuthUser, MaybeAuthUser};
 use crate::blocks;
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiJson, ApiPath, ApiQuery};
+use crate::hashtags;
 use crate::mentions::{self, MentionItem, NotifyItem};
 use crate::models::{
     CollectionSummary, GAME_SELECT, GameSummary, Page, UserRef, game_row_from_row, now_rfc3339,
@@ -293,6 +294,13 @@ pub fn post_permalink_sql() -> String {
          FROM posts p ",
         1,
     ) + " WHERE p.id = ?1"
+}
+
+/// The posts of a keyset page (`?1` JSON array of post ids): the feed's post batch form, one
+/// primary-key probe per id. Rows come back in any order; callers map them to page order and
+/// skip missing posts. Used by the F055 saved posts and the F054 tag posts lists.
+pub fn posts_by_ids_sql() -> String {
+    format!("{POST_SELECT} WHERE p.id IN (SELECT value FROM json_each(?1))")
 }
 
 /// F030 profile list page (`?1` author id, `?2` limit, `?3` offset). A test asserts the plan
@@ -734,6 +742,8 @@ pub async fn create_post(
     }
     // F046: the mentions, resolved once, in the post's transaction (a failure rolls it back).
     let mentioned = mentions::store(&mut tx, MentionItem::Post(&id), &body).await?;
+    // F054: the post's #tags, in the same transaction (a failure rolls the post back).
+    hashtags::store(&mut tx, &id, &body).await?;
     activity::record_post_created(&mut tx, &user.id, &id, &now).await;
     tx.commit().await?;
     // F046: best effort, after the commit (posts have no other notifications).
@@ -972,7 +982,8 @@ type EditPostRow = (String, String, String, Option<String>);
 /// (422; empty allowed when the post has images) → image list rules (422) → one
 /// `BEGIN IMMEDIATE` transaction: row re-read (404 / window 422) → `baseEditedAt` (409) → listed
 /// ids among the post's images (422) → no-op (200 as stored, rolled back) → body and changed
-/// alts written, `edited_at` = max(now, stored + 1 ms), mentions re-resolved when the body changed → commit. After
+/// alts written, `edited_at` = max(now, stored + 1 ms), mentions re-resolved and (F054) #tags
+/// replaced when the body changed → commit. After
 /// the commit: the mention diff's notifications and withdrawals, the preview cache cleared.
 pub async fn edit_post(
     State(state): State<AppState>,
@@ -1073,7 +1084,10 @@ pub async fn edit_post(
             .await?;
     }
     let diff = if body_changed {
-        Some(mentions::restore_for_edit(&mut tx, MentionItem::Post(&id), &body).await?)
+        let diff = mentions::restore_for_edit(&mut tx, MentionItem::Post(&id), &body).await?;
+        // F054: the new body's #tags replace the old ones (rows keep the post's createdAt).
+        hashtags::restore_for_edit(&mut tx, &id, &body).await?;
+        Some(diff)
     } else {
         None
     };

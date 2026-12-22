@@ -184,6 +184,8 @@ pub fn api_router() -> Router<AppState> {
         .route("/feed/suggestions", get(feed::get_suggestions))
         // F046 username suggestions for the composers
         .route("/mention-suggestions", get(mentions::suggest))
+        // F054 game tag suggestions after `#` (`Limit::TagSuggest`; the tags snapshot)
+        .route("/tag-suggestions", get(tags::tag_suggestions))
         // F007 notifications (literal paths, so a later `/notifications/{id}` can't clash)
         .route("/notifications", get(notifications::list))
         .route(
@@ -350,6 +352,8 @@ pub fn api_router() -> Router<AppState> {
         // F036 tag pages: public collections featuring a tag's games (public; the shared
         // `Limit::Search` bucket and the search gate, like search).
         .route("/tags/{tag}/collections", get(tags::list_tag_collections))
+        // F054 posts using a #tag (public; no rate limit and no search gate, like game posts)
+        .route("/tags/{tag}/posts", get(tags::list_tag_posts))
         // F033 search (public; `Limit::Search`, shared by the four)
         .route("/search", get(search::search_counts))
         .route("/search/people", get(search::search_people))

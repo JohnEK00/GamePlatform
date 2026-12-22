@@ -339,7 +339,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F056 | Item actions menu: one `⋯` menu for Report, Block, Mute and Pin on posts, replies and comments | S | shipped |
 | F055 | Saved posts: bookmark posts privately and read them on a `/me/saved` page (one round with F057) | S | shipped |
 | F057 | Edit comments: the F053 edit window, label and mention diff for game comments and comment replies (one round with F055) | S | shipped |
-| F054 | #tags in posts: link `#tag` to tag pages, and a Posts section on tag pages | M | specced |
+| F054 | #tags in posts: link `#tag` to tag pages, and a Posts section on tag pages | M | shipped |
 | F051 | Share a screenshot as a post: pick one of your F015 screenshots in the composer (F038 follow-up) | S | proposed |
 | F047 | Curated home picks: admin-chosen Featured games on the home page | S | proposed |
 | F059 | Follow tags: follow `#puzzle` and get its new posts and games in your feed (F054 follow-up) | M | proposed |
@@ -962,7 +962,10 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **Areas**: backend (two endpoints, `edited_at` columns, mention diff), frontend (an `Edit` action on `PostCard` and the reply item, an inline editor reusing `PostComposer`'s field and autocomplete), desktop (verification). No engine changes.
 - **Depends on**: F030, F031, F038, F046.
 
-### F054: #tags in posts (M, specced → [spec](features/F054-hashtags-in-posts.md); added 2026-12-18)
+### Follow-up: opaque notification ids (proposed 2026-12-22, from review 18 / F054)
+- `Notification.id` is the AUTOINCREMENT rowid, so a user can infer site-wide notification volume from their own ids. Make it an opaque per-row id (API change for `Notification.id` and the cursor key), keeping order and paging. Small backend + client round.
+
+### F054: #tags in posts (M, shipped 2026-12-22 → [spec](features/F054-hashtags-in-posts.md); added 2026-12-18)
 - **Specced 2026-12-22.** Changes from the pitch:
   - **Grammar pinned:** `[A-Za-z0-9_-]`, 2–24 characters, at least one ASCII letter (`#1`, `#2048` stay text), trailing `-`/`_` dropped, and a run followed by an accented Latin letter isn't a tag (`#café` never links `#caf`). ASCII-only, so every hashtag is a valid game tag and look-alikes can't exist.
   - **Linking is client-side** from the body (no `Post.tags` field). Replies link but aren't listed; comments are out.

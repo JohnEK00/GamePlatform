@@ -33,7 +33,8 @@ describe("linkifyPost(body, mentions) (F046 section 0.4)", () => {
       expect(linkifyPost(body, null)).toEqual(before);
       expect(before.some((s) => s.type === "mention")).toBe(false);
     }
-    expect(linkifyPost("@mia #cozy")).toEqual([t("@mia #cozy")]);
+    // F054 section 0.2: `#cozy` is a `tag` segment now; `@mia` without `mentions` stays text.
+    expect(linkifyPost("@mia #cozy")).toEqual([t("@mia "), { type: "tag", text: "#cozy", tag: "cozy" }]);
   });
 
   it("a URL plus mentions gives text / link / mention segments in body order", () => {

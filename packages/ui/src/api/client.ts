@@ -74,6 +74,8 @@ import type {
   LeaderboardPeriod,
   LeaderboardQuery,
   TagCount,
+  TagPostsPage,
+  TagSuggestions,
   UpdateGameRequest,
   UpdateMeRequest,
   UploadProgress,
@@ -1020,6 +1022,19 @@ export class ApiClient {
       query: { page: query.page, perPage: query.perPage },
       signal,
     });
+  }
+
+  // ---------- F054: #tags in posts ----------
+  /**
+   * Public. Posts whose body uses `#{tag}`, newest post first. `limit` 1-50 (default 20); `cursor` is the opaque
+   * `nextCursor` of the previous page (omitted when null or empty). A tag that can't be a #tag gives an empty page.
+   */
+  listTagPosts(tag: string, query: { cursor?: string | null; limit?: number } = {}, signal?: AbortSignal): Promise<TagPostsPage> {
+    return this.request(`/api/tags/${encodeURIComponent(tag)}/posts`, { query: { cursor: query.cursor || undefined, limit: query.limit }, signal });
+  }
+  /** Signed in. Up to 8 game tags starting with `q` (an optional leading `#`, then 1-24 of `[A-Za-z0-9_-]`). */
+  tagSuggestions(q: string, signal?: AbortSignal): Promise<TagSuggestions> {
+    return this.request(`/api/tag-suggestions?q=${encodeURIComponent(q)}`, { signal });
   }
 }
 

@@ -117,7 +117,7 @@ export function PostEditForm(props: PostEditFormProps) {
     if (error) setError(null);
   };
 
-  const mention = useMentionAutocomplete({ textareaRef: inputRef, value: text, onChange: changeText });
+  const mention = useMentionAutocomplete({ textareaRef: inputRef, value: text, onChange: changeText, tags: true });
 
   const cancel = () => {
     if (busyRef.current) return;

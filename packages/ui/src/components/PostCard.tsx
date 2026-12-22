@@ -11,6 +11,7 @@ import { errorMessage, formatDate, timeAgo } from "../util";
 import { blockActionLabel, blockedItemKey } from "../blocks";
 import { COPY_LINK_TEXT, LINK_COPIED_TOAST, reportItemLabel, reportItemText } from "../itemMenu";
 import { appShareUrl } from "../share";
+import { tagPath } from "../tags";
 import { SAVE_POST_TEXT, savePostLabel, UNSAVE_POST_TEXT } from "../savedPosts";
 import { BlockedItem, useBlockedCollapse, useBlockItemAction } from "./Block";
 import { EditedLabel } from "./EditedLabel";
@@ -28,7 +29,8 @@ import { useSaveToggle } from "./useSaveToggle";
 
 /**
  * F030 § 0.4: a post body as plain text, with safe URLs as external links (never HTML). F046 section 0.4: with `mentions`
- * (the item's server-resolved users), matching @names are in-app links to the profile.
+ * (the item's server-resolved users), matching @names are in-app links to the profile. F054 section 0.11: #tags (the
+ * body's first 5 distinct ones) are in-app links to the tag page (`.pf-hashtag`, styled like mentions).
  */
 export function PostBody({ body, mentions }: { body: string; mentions?: readonly UserRef[] | null }) {
   const segments = useMemo(() => linkifyPost(body, mentions), [body, mentions]);
@@ -42,6 +44,10 @@ export function PostBody({ body, mentions }: { body: string; mentions?: readonly
           </a>
         ) : s.type === "mention" ? (
           <Link key={i} to={mentionPath(s.username)} className="pf-mention">
+            {s.text}
+          </Link>
+        ) : s.type === "tag" ? (
+          <Link key={i} to={tagPath(s.tag)} className="pf-hashtag">
             {s.text}
           </Link>
         ) : (

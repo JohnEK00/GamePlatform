@@ -1365,3 +1365,16 @@ export type MentionSuggestion = {
 
 /** F046: `GET /api/mention-suggestions?q=` (at most 8 items). */
 export type MentionSuggestions = { items: MentionSuggestion[] };
+
+// ---------- F054: #tags in posts ----------
+
+/** F054: `GET /api/tags/{tag}/posts` (cursor paging; posts that use the tag). */
+export type TagPostsPage = {
+  /** As the caller sees them; newest post first. */
+  items: Post[];
+  /** Opaque; null when there are no more items. */
+  nextCursor: string | null;
+};
+
+/** F054: `GET /api/tag-suggestions?q=` (at most 8 items; `count` = published games carrying the tag). */
+export type TagSuggestions = { items: TagCount[] };

@@ -98,7 +98,7 @@ Tags are parsed from the **stored** body of a **post** or a **post reply**. Comm
 - **Order:** the post's `createdAt` desc, then post id desc.
 - **Keyset cursor**, so a post deleted or edited while someone reads never shifts the next page:
   - `limit`: 1–50, clamped, default 20; a non-integer → 400 `bad_request` `limit must be an integer` (the feed's parser);
-  - `cursor`: absent or blank → the first page. Otherwise `{createdAt}_{postId}`: exactly 24 characters of RFC3339 millis `Z` (`YYYY-MM-DDTHH:MM:SS.mmmZ`, digits checked), `_`, then 1–64 characters of `[0-9A-Za-z-]`. Anything else → 400 `bad_request` `cursor is invalid`. Clients treat it as opaque;
+  - `cursor`: absent or blank → the first page. Otherwise (as shipped) an opaque base64url keyset cursor from the shared saved-posts encoder; bad → 400 `cursor is invalid`. Originally specced as `{createdAt}_{postId}`: exactly 24 characters of RFC3339 millis `Z` (`YYYY-MM-DDTHH:MM:SS.mmmZ`, digits checked), `_`, then 1–64 characters of `[0-9A-Za-z-]`. Anything else → 400 `bad_request` `cursor is invalid`. Clients treat it as opaque;
   - `nextCursor`: built from the page's last **row** when more rows exist (fetch `limit + 1`), else `null`. A post deleted between the page read and the post read is skipped, and `nextCursor` doesn't change (the F055 rule). Such a page can be short;
   - check order: `cursor` → `limit` → tag validity → the list.
 - **Items** are `Post`s as the viewer sees them (`posts_for`: attachments resolved per viewer, `myHeart`, `saved`, `canEdit`, `canDelete`).
@@ -146,7 +146,7 @@ Tags are parsed from the **stored** body of a **post** or a **post reply**. Comm
 - **404** (an older server without the endpoint): hidden, `console.warn`.
 - **Other first-load errors:** the TagCollections pattern: the heading, then `p.pf-load-error.pf-muted.pf-small[role=status]` with **`Couldn't load posts: {message}`** and a `Retry` link button (`Loading posts` while retrying).
 - **Show more failure:** `LoadMoreStatus` with `Couldn't load more: {message}` and `Retry`.
-- **Unreadable items:** items failing `isValidPost` are dropped. A later page that adds nothing new ends the list (the button goes, and the status reads `No more posts.`).
+- **Unreadable items:** items failing `isValidPost` are dropped. (As shipped:) a page that adds nothing new but has a `nextCursor` fetches on automatically; a repeated cursor stops with the Show more failure and Retry (`TAG_POSTS_STALLED`); the empty text and `No more posts.` show only when `nextCursor` is null.
 
 **Dedupe:** `Show more posts` appends only posts whose id isn't listed yet.
 
@@ -219,7 +219,7 @@ A new entry directly **after `How do @mentions work?`**, from constants in `hash
    - `pub fn posts_by_ids_sql()` = the current `saved_posts_batch_sql()` string. `saved_posts.rs` calls it (pure refactor; keep `saved_posts_batch_sql` as a thin alias or update its plan-test reference).
 4. **`src/routes/tags.rs`:**
    - `TagPostsQuery { cursor: Option<String>, limit: Option<String> }`, `parse_tag_cursor(v) -> AppResult<Option<(String, String)>>` (§ 0.5; message `cursor is invalid`), and `TagPostsPage { items: Vec<Post>, next_cursor: Option<String> }` (camelCase);
-   - `list_tag_posts` (`GET /api/tags/{tag}/posts`): § 0.5 order. `TAG_POSTS_PAGE_SQL` with `limit + 1` (first page: `?2 = "9999-12-31T23:59:59.999Z"`, `?3 = ""`) → `posts_by_ids_sql()` → `posts_for(viewer)` → items in page order, skipping missing posts → `nextCursor` = `{created_at}_{post_id}` of the `limit`th row when a `limit + 1`th row exists;
+   - `list_tag_posts` (`GET /api/tags/{tag}/posts`): § 0.5 order. `TAG_POSTS_PAGE_SQL` with `limit + 1` (first page: `?2 = "9999-12-31T23:59:59.999Z"`, `?3 = ""`) → `posts_by_ids_sql()` → `posts_for(viewer)` → items in page order, skipping missing posts → `nextCursor` = `cursor::encode(created_at, post_id)` (as shipped, the shared opaque encoding in `src/cursor.rs`) of the `limit`th row when a `limit + 1`th row exists;
    - `tag_suggestions` (`GET /api/tag-suggestions`): § 0.6 order, `TagSuggestions { items: Vec<TagCount> }`.
 5. **`src/tags_snapshot.rs`:** `pub fn suggest(&self, prefix: &str, limit: usize) -> Vec<TagCount>`: the `by_name` range starting with `prefix` (`partition_point`), filtered by `hashtags::is_tag`, sorted exact first, then count desc, tag asc, first `limit`. Unit test with ties, the exact match, a non-hashtag tag in the range, and an empty prefix range.
 6. **`src/ratelimit.rs`:** `Limit::TagSuggest` with the doc `/// F054 tag suggestions (`GET /api/tag-suggestions`): 120 per min, per user` and the quota `(120, Duration::from_secs(60))`.
@@ -253,9 +253,9 @@ Put the baseline and after tables of the cost test in the hand-off. No new crate
 6. **`components/MentionAutocomplete.tsx`:** the `tags` option, the `#` trigger, requests, list variant, insert, the second hint and `hintId` (§ 0.10). The `@` behaviour must not change (every F046 test passes untouched).
 7. **`PostComposer.tsx`, `PostEditForm.tsx`, `PostThread.tsx`:** pass `tags: true`.
 8. **`tags.ts`:** `TAG_POSTS_PER_PAGE = 5`, `tagPostsTitle(tag)`, `tagPostsEmptyText(tag)`.
-9. **`components/TagPosts.tsx`** (new, exported): § 0.9. **`pages/TagPage.tsx`:** `<TagPosts key={tag} tag={tag} />` before `TagCollections`.
+9. **`components/TagPosts.tsx`** (new, exported): § 0.9. **`pages/TagPage.tsx`:** `<TagPosts key={`posts:${tag}`} tag={tag} />` (a distinct key, since the sibling `TagCollections` already uses `key={tag}`)` before `TagCollections`.
 10. **`pages/HelpPage.tsx`:** the § 0.12 entry.
-11. **Styles** (`styles.css`): add `.pf-hashtag` to the `.pf-mention` selector lists (including `:hover`, `:focus-visible` and forced-colours rules); `.pf-tag-posts` gets the shelf spacing of `.pf-tag-collections`; `.pf-mention-list__option--tag` (no avatar gap). Existing tokens only.
+11. **Styles** (`styles.css`): add `.pf-hashtag` to the `.pf-mention` selector lists (`:hover` and `:focus-visible`; there are no forced-colours rules for mentions); `.pf-tag-posts` gets the shelf spacing of `.pf-tag-collections`; `.pf-mention-list__option--tag` (no avatar gap). Existing tokens only.
 12. **Exports** (`index.ts`): `TagPosts`, everything in `hashtags.ts`, the new types. The desktop test gates on `"TagPosts" in ui`.
 13. **README** (`packages/ui/README.md`): a "Tags in posts" note.
 14. **Tests** (§ 6). Don't weaken any F030/F036/F046/F053 assertion. The F030 linkify vector that kept `#tags` as text changes to the new segment: say so in the hand-off.
@@ -386,3 +386,19 @@ As listed in § 4 desktop-dev: `f054.desktop.test.tsx`.
 9. Open `/tags/tower%20defense`: no Posts section, no request.
 10. Restart a server that has posts from before the upgrade: once the backfill has run, their tags are listed.
 11. On desktop: click a tag in a post; the tag page opens against the LAN server with its Posts section.
+
+## Implementation notes (as shipped, 2026-12-22)
+
+- **Backend:** `0041_f054.sql` (verbatim), `src/hashtags.rs` (grammar, `store` / `restore_for_edit`, startup backfill), `src/cursor.rs` (shared opaque keyset cursor, also used by saved posts and notifications), `list_tag_posts`, `tag_suggestions` (`Limit::TagSuggest` 120/min), `TagsSnapshot::suggest`, `posts_by_ids_sql()`. `tests/f054.rs` (14 tests incl. the plan test) and the ignored `f054_cost`.
+- **Frontend:** `hashtags.ts` (the shared vectors verbatim), `tag` segments in `linkifyPost` rendered as `.pf-hashtag`, the `#` trigger in `useMentionAutocomplete` (`tags` option, on in the post composer, PostEditForm and the reply form), `TagPosts` on `TagPage`, Help entry. 7 new test files (UI 2780).
+- **Desktop:** `f054.desktop.test.tsx` (3 tests).
+
+**Departures**
+1. **Cursor:** the tag-posts cursor is the shared opaque base64url keyset (`cursor::encode(created_at, post_id)`), not the plain `{createdAt}_{postId}`; anything else is 400 `cursor is invalid`.
+2. **Plan test:** strict (covering index, no temp B-tree) for tags with rows; a tag with no rows may be planned with an empty sort (STAT4), 0.13 ms.
+3. **`is_tag`** is a non-allocating check proven equivalent to the parser by an exhaustive unit test.
+4. **TagPosts** follows empty pages that still have a cursor (loop guard with `TAG_POSTS_STALLED` + Retry), like the review-18 Saved posts fix; `<TagPosts key={`posts:${tag}`}>`; focus moves to a new card only when it was on Show more or nowhere.
+5. **`.pf-posts__more`** buttons are full width at 640 px and below (every post list).
+6. **Notifications cursor** (follow-up from review 18) moved to the shared encoder with a row-value keyset; see ARCHITECTURE "Review 18 fix notes".
+
+**Measured** (release, medians, ms): tag page 0.37, 29,000 deep 0.34, limit 50 0.81, unknown tag 0.13, non-hashtag 0.05; create with 5 tags 2.30; edit 0.86; suggestions `p` 0.26, `puz` 0.05; backfill of 120,022 posts 20.3 s (batch median 7.8, max 69). Feed 47.5 of 60 (pre-existing, above half its budget).

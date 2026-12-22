@@ -3,6 +3,7 @@ import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { PageHeader } from "../components/PageHeader";
 import { useRouteFocusOptOut } from "../components/RouteFocus";
 import { HELP_BLOCK_HOW, HELP_BLOCK_WHAT } from "../blocks";
+import { HASHTAG_HELP_ANSWER, HASHTAG_HELP_QUESTION } from "../hashtags";
 import { MORE_ACTIONS_GLYPH } from "../itemMenu";
 import { MENTION_HELP_ANSWER, MENTION_HELP_QUESTION } from "../mentions";
 import { helpPath, isHelpTopicId, type HelpTopicId } from "../nav";
@@ -176,6 +177,8 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
       },
       // F046 section 0.13.
       { q: MENTION_HELP_QUESTION, a: MENTION_HELP_ANSWER },
+      // F054 section 0.12.
+      { q: HASHTAG_HELP_QUESTION, a: HASHTAG_HELP_ANSWER },
       // F053 section 0.16.
       { q: EDIT_HELP_QUESTION, a: EDIT_HELP_ANSWER },
       // F040 section 0.14.

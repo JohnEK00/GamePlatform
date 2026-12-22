@@ -64,6 +64,37 @@ impl TagsSnapshot {
             .map(|pos| self.by_count[self.by_name[pos]].count)
     }
 
+    /// F054 `GET /api/tag-suggestions`: the tags starting with `prefix` that are valid hashtag
+    /// names ([`crate::hashtags::is_tag`]), the exact match first, then `count` desc, then `tag`
+    /// asc, at most `limit`. The prefix range of `by_name` is found by binary search
+    /// (`partition_point`); no SQL.
+    pub fn suggest(&self, prefix: &str, limit: usize) -> Vec<TagCount> {
+        let tag_of = |i: usize| self.by_count[i].tag.as_str();
+        let from = self.by_name.partition_point(|&i| tag_of(i) < prefix);
+        let mut out: Vec<&TagCount> = self.by_name[from..]
+            .iter()
+            .map(|&i| &self.by_count[i])
+            .take_while(|t| t.tag.starts_with(prefix))
+            .filter(|t| crate::hashtags::is_tag(&t.tag))
+            .collect();
+        let order = |a: &&TagCount, b: &&TagCount| {
+            (b.tag == prefix)
+                .cmp(&(a.tag == prefix))
+                .then_with(|| b.count.cmp(&a.count))
+                .then_with(|| a.tag.cmp(&b.tag))
+        };
+        // A short prefix can match most of the snapshot: select the first `limit` before sorting.
+        if limit == 0 {
+            return Vec::new();
+        }
+        if out.len() > limit {
+            out.select_nth_unstable_by(limit - 1, order);
+            out.truncate(limit);
+        }
+        out.sort_by(order);
+        out.into_iter().cloned().collect()
+    }
+
     /// The `GET /api/tags` list.
     pub fn top(&self) -> Vec<TagCount> {
         self.by_count.iter().take(TOP_TAGS).cloned().collect()
@@ -167,6 +198,51 @@ mod tests {
         for i in 0..500 {
             assert_eq!(many.count_of(&format!("t{i}")), Some(i));
         }
+    }
+
+    #[test]
+    fn suggest_orders_exact_first_then_count_then_tag() {
+        let s = TagsSnapshot::from_rows(vec![
+            ("puzzle-rpg".into(), 9),
+            ("puzzle".into(), 3),
+            ("puzzles".into(), 9),
+            ("puz".into(), 1),
+            ("puz-".into(), 50),
+            ("puz quest".into(), 40),
+            ("Puzzler".into(), 30),
+            ("pu".into(), 7),
+            ("arcade".into(), 100),
+            ("pv".into(), 100),
+        ]);
+        // Ties on count by tag asc; tags that aren't hashtag names (`puz-`, `puz quest`,
+        // `Puzzler`) never appear; `pu` and `pv` are outside the range.
+        assert_eq!(
+            tc(&s.suggest("puz", 8)),
+            [("puz", 1), ("puzzle-rpg", 9), ("puzzles", 9), ("puzzle", 3)]
+        );
+        assert_eq!(
+            tc(&s.suggest("puzzle", 8)),
+            [("puzzle", 3), ("puzzle-rpg", 9), ("puzzles", 9)]
+        );
+        assert_eq!(
+            tc(&s.suggest("puzzle", 2)),
+            [("puzzle", 3), ("puzzle-rpg", 9)]
+        );
+        assert_eq!(
+            tc(&s.suggest("p", 3)),
+            [("pv", 100), ("puzzle-rpg", 9), ("puzzles", 9)]
+        );
+        assert!(s.suggest("zz", 8).is_empty());
+        assert!(s.suggest("puzzlex", 8).is_empty());
+        assert!(s.suggest("puz", 0).is_empty());
+        assert!(TagsSnapshot::default().suggest("p", 8).is_empty());
+        // At most `limit` of a large range, in order.
+        let many =
+            TagsSnapshot::from_rows((0..2000).map(|i| (format!("p{i:04}"), i % 37)).collect());
+        let got = many.suggest("p", 8);
+        assert_eq!(got.len(), 8);
+        assert!(got.iter().all(|t| t.count == 36));
+        assert!(got.windows(2).all(|w| w[0].tag < w[1].tag));
     }
 
     #[test]

@@ -41,6 +41,19 @@ export function tagCollectionsTitle(tag: string): string {
   return `Collections with #${tag} games`;
 }
 
+/** F054: posts per "page" of the tag page's Posts section (`GET /api/tags/{tag}/posts?limit=5`). */
+export const TAG_POSTS_PER_PAGE = 5;
+
+/** F054: the Posts section heading (no count): `Posts with #puzzle`. */
+export function tagPostsTitle(tag: string): string {
+  return `Posts with #${tag}`;
+}
+
+/** F054: the Posts section's empty text. */
+export function tagPostsEmptyText(tag: string): string {
+  return `No posts with #${tag} yet. Add #${tag} to a post to show it here.`;
+}
+
 /** One `GET /api/tags/{tag}/collections` item: a string `id` and `title`, and an `owner` with a string `username`. */
 export function isValidTagCollection(x: unknown): x is CollectionSummary {
   if (!x || typeof x !== "object") return false;

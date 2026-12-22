@@ -34,7 +34,9 @@ describe("linkifyPost (F030 section 0.4)", () => {
     ["empty body", "", []],
     ["plain text only", "hello world", [t("hello world")]],
     ["bare domain stays text", "visit example.com now", [t("visit example.com now")]],
-    ["mentions and tags stay text", "@mia #cozy", [t("@mia #cozy")]],
+    // F054 section 0.2: #tags became `tag` segments (this vector used to keep `#cozy` as text); mentions without the
+    // server's `mentions` stay text.
+    ["mentions stay text, #tags link (F054)", "@mia #cozy", [t("@mia "), { type: "tag", text: "#cozy", tag: "cozy" }]],
     ["URL alone", "https://a.com", [l("https://a.com")]],
     ["http scheme", "http://a.com/x", [l("http://a.com/x")]],
     ["after a newline", "line one\nhttps://a.com/two", [t("line one\n"), l("https://a.com/two")]],

@@ -3522,7 +3522,7 @@ type TagSuggestions = {
 | GET 🔒 | /api/tag-suggestions | `q` | 200 `TagSuggestions` |
 
 **`GET /api/tags/{tag}/posts`** (posts that use a tag), checked in this order:
-1. `cursor`: absent or blank → the first page. Otherwise it must be exactly `{createdAt}_{postId}`: 24 characters of RFC3339 millis `Z` (`YYYY-MM-DDTHH:MM:SS.mmmZ`), `_`, then 1–64 characters of `[0-9A-Za-z-]`; else 400 `bad_request` `cursor is invalid`. Cursors are opaque; clients must not build or parse them.
+1. `cursor`: absent or blank → the first page. Otherwise (as shipped) an opaque cursor from an earlier `nextCursor`, built with the shared base64url keyset encoder of saved posts (see ARCHITECTURE "Review 18 fix notes"); anything else → 400 `bad_request` `cursor is invalid`. The originally specced plain form was `{createdAt}_{postId}`: 24 characters of RFC3339 millis `Z` (`YYYY-MM-DDTHH:MM:SS.mmmZ`), `_`, then 1–64 characters of `[0-9A-Za-z-]`; else 400 `bad_request` `cursor is invalid`. Cursors are opaque; clients must not build or parse them.
 2. `limit`: 1–50, clamped, default 20; a non-integer → 400 `bad_request` `limit must be an integer`.
 3. `{tag}` is the percent-decoded path segment, trimmed and lowercased (the F036 rule). If it isn't a valid tag name (above), → 200 `{ "items": [], "nextCursor": null }`.
 4. 200 `TagPostsPage`: the posts whose stored tags include `{tag}`, ordered by the post's `createdAt` desc, then post id desc, strictly after `cursor`. `nextCursor` is set from the page's last row when more rows exist, else `null`.

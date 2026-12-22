@@ -103,19 +103,34 @@ describe("HelpPage (F037)", () => {
     const answer =
       "Type @ and the start of a username in a post, reply or comment, then choose a person from the list. They get a notification unless they've turned off Mentions of me in Settings, and the name links to their profile. Only the first 5 people you mention in each post, reply or comment are linked and notified. People who blocked you, or whom you blocked, aren't notified and aren't suggested.";
     const qs = Array.from(section.querySelectorAll("h3")).map((h) => h.textContent);
-    // F055 section 0.12 appends one more entry, so these are now -6..-3.
-    expect(qs.slice(-6, -3)).toEqual(["How do I control notifications?", "How do @mentions work?", "Can I edit a post, reply or comment?"]);
+    // F055 section 0.12 appends one more entry, and F054 section 0.12 inserts one right after it, so these are now -7..-4.
+    expect(qs.slice(-7, -4)).toEqual(["How do I control notifications?", "How do @mentions work?", "How do #tags work in posts?"]);
     expect(within(section).getByText(answer)).toBeTruthy();
   });
 
-  it("F053/F057: the edit entry follows the mentions entry, verbatim", async () => {
+  it("F054: the #tags entry follows the mentions entry directly, verbatim", async () => {
+    await setup();
+    const section = document.querySelector<HTMLElement>('section[aria-labelledby="help-posts"]')!;
+    const hs = Array.from(section.querySelectorAll("h3"));
+    const q = "How do #tags work in posts?";
+    const at = hs.findIndex((h) => h.textContent === q);
+    expect(at).toBeGreaterThan(0);
+    expect(hs[at - 1].textContent).toBe("How do @mentions work?");
+    expect(hs[at + 1].textContent).toBe("Can I edit a post, reply or comment?");
+    expect(hs[at].nextElementSibling!.textContent).toBe(
+      "Type # and a word in a post or reply, like #puzzle, and it links to that tag's page. Posts with #tags are listed under Posts on the tag's page, newest first; replies aren't listed. A tag has 2 to 24 letters, digits, hyphens or underscores, with at least one letter. Only the first 5 different #tags in each post or reply are linked. While you type, game tags that match are suggested.",
+    );
+  });
+
+  it("F053/F057: the edit entry follows the mentions entry (and F054's #tags entry), verbatim", async () => {
     await setup();
     const section = document.querySelector<HTMLElement>('section[aria-labelledby="help-posts"]')!;
     const hs = Array.from(section.querySelectorAll("h3"));
     const q = "Can I edit a post, reply or comment?";
     const at = hs.findIndex((h) => h.textContent === q);
-    expect(at).toBeGreaterThan(0);
-    expect(hs[at - 1].textContent).toBe("How do @mentions work?");
+    expect(at).toBeGreaterThan(1);
+    expect(hs[at - 2].textContent).toBe("How do @mentions work?");
+    expect(hs[at - 1].textContent).toBe("How do #tags work in posts?");
     expect(hs[at + 1].textContent).toBe("How do I stop notifications from one post?");
     expect(hs[at].nextElementSibling!.textContent).toBe(
       `Yes, for 24 hours after posting. Open the More actions menu (${MORE}) on your post, reply or comment and choose Edit. You can change the text, and the descriptions of a post's images. Edited items show Edited. To change a post's images or what's attached, delete it and post it again. A comment can't be edited while comments are turned off for the game or its thread is locked. If you mention someone new, they get a notification; if you remove a mention they haven't seen yet, it disappears from their notifications.`,
@@ -174,6 +189,8 @@ describe("HelpPage (F037)", () => {
       "How do I control notifications?",
       // F046 section 0.13.
       "How do @mentions work?",
+      // F054 section 0.12.
+      "How do #tags work in posts?",
       // F053 section 0.16 (F057 section 0.24 wording).
       "Can I edit a post, reply or comment?",
       // F040 section 0.14.

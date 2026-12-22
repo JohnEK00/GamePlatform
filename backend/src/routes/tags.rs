@@ -1,23 +1,28 @@
-//! GET /api/tags, and (F036) GET /api/tags/{tag}/collections.
+//! GET /api/tags, (F036) GET /api/tags/{tag}/collections, and (F054) GET /api/tags/{tag}/posts
+//! and GET /api/tag-suggestions.
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
 use axum::Json;
 use axum::extract::State;
+use serde::{Deserialize, Serialize};
 use sqlx::Row;
 
 use crate::AppState;
-use crate::auth::MaybeAuthUser;
+use crate::auth::{AuthUser, MaybeAuthUser};
+use crate::cursor;
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiPath, ApiQuery};
+use crate::hashtags::{self, FIRST_PAGE_AT, TAG_MAX, TAG_POSTS_PAGE_SQL};
 use crate::models::{CollectionSummary, Page, TagCount};
-use crate::ratelimit::ClientIp;
+use crate::ratelimit::{ClientIp, Limit};
 use crate::routes::collections::{
     COLLECTION_SELECT, CollectionRow, collections_from_rows, summaries_for,
 };
-use crate::routes::games::{TAG_LEN_MAX, page_offset, parse_paging};
-use crate::routes::posts::PostsQuery;
+use crate::routes::feed::parse_feed_limit;
+use crate::routes::games::{TAG_LEN_MAX, limit_user, page_offset, parse_paging};
+use crate::routes::posts::{Post, PostsQuery, posts_by_ids_sql, posts_for};
 use crate::routes::search;
 use crate::tag_collections_snapshot::TagCollectionsSnapshot;
 
@@ -205,6 +210,153 @@ async fn snapshot_page(
     Ok(respond(items))
 }
 
+// ---------------------------------------------------------------------------
+// F054 tag posts and tag suggestions
+// ---------------------------------------------------------------------------
+
+/// Suggestions per response (spec § 0.6).
+pub const TAG_SUGGEST_LIMIT: usize = 8;
+
+const BAD_TAG_Q: &str = "q must be 1-24 letters, digits, hyphens or underscores";
+
+#[derive(Debug, Deserialize, Default)]
+pub struct TagPostsQuery {
+    pub cursor: Option<String>,
+    pub limit: Option<String>,
+}
+
+/// `TagPostsPage`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagPostsPage {
+    /// As the caller sees them; newest post first.
+    pub items: Vec<Post>,
+    /// Opaque; `None` (null) when there are no more items.
+    pub next_cursor: Option<String>,
+}
+
+/// `TagSuggestions` (at most [`TAG_SUGGEST_LIMIT`] items).
+#[derive(Debug, Serialize)]
+pub struct TagSuggestions {
+    pub items: Vec<TagCount>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct TagSuggestQuery {
+    pub q: Option<String>,
+}
+
+/// The tag posts `cursor`: absent or blank → `None` (the first page); otherwise the opaque
+/// keyset of an earlier `nextCursor` ([`cursor::encode`] of the last row's `(createdAt,
+/// postId)`, the saved-posts encoding), with a post id of `[0-9A-Za-z-]`; anything else → 400
+/// `bad_request` `cursor is invalid`.
+pub fn parse_tag_cursor(v: Option<&str>) -> AppResult<Option<(String, String)>> {
+    let parsed = cursor::parse(v)?;
+    if let Some((_, post_id)) = &parsed
+        && post_id.contains('_')
+    {
+        return Err(AppError::BadRequest(cursor::BAD_CURSOR.into()));
+    }
+    Ok(parsed)
+}
+
+/// `q` of the tag suggestions without one optional leading `#`, lowercased: 1-24 of
+/// `[A-Za-z0-9_-]`, else `None`.
+pub fn parse_tag_q(raw: Option<&str>) -> Option<String> {
+    let raw = raw?;
+    let q = raw.strip_prefix('#').unwrap_or(raw);
+    let n = q.chars().count();
+    if n == 0 || n > TAG_MAX || !q.chars().all(hashtags::is_run_char) {
+        return None;
+    }
+    Some(q.to_ascii_lowercase())
+}
+
+/// One [`TAG_POSTS_PAGE_SQL`] row: `(post id, created at)`.
+type TagPostRow = (String, String);
+
+/// `GET /api/tags/{tag}/posts?cursor=&limit=` (🔓, no rate limit, no search gate), in the API
+/// § F054 order: `cursor` (400) → `limit` (400) → the tag (trimmed, lowercased; not a valid tag
+/// name → the empty page with no query) → [`TAG_POSTS_PAGE_SQL`] with `limit + 1` →
+/// [`posts_by_ids_sql`] → [`posts_for`] → page order. A post deleted between the two reads is
+/// skipped without changing `nextCursor`. Blocks don't filter the list (clients collapse).
+pub async fn list_tag_posts(
+    State(state): State<AppState>,
+    viewer: MaybeAuthUser,
+    ApiPath(tag): ApiPath<String>,
+    ApiQuery(query): ApiQuery<TagPostsQuery>,
+) -> AppResult<Json<TagPostsPage>> {
+    let cursor = parse_tag_cursor(query.cursor.as_deref())?;
+    let limit = parse_feed_limit(query.limit.as_deref())?;
+    let tag = tag.trim().to_lowercase();
+    if !hashtags::is_tag(&tag) {
+        return Ok(Json(TagPostsPage {
+            items: Vec::new(),
+            next_cursor: None,
+        }));
+    }
+    let (after_at, after_post) = match &cursor {
+        Some((at, pid)) => (at.as_str(), pid.as_str()),
+        None => (FIRST_PAGE_AT, ""),
+    };
+    let mut rows: Vec<TagPostRow> = sqlx::query_as(TAG_POSTS_PAGE_SQL)
+        .bind(&tag)
+        .bind(after_at)
+        .bind(after_post)
+        .bind(limit + 1)
+        .fetch_all(&state.db)
+        .await?;
+    let keep = usize::try_from(limit.max(0)).unwrap_or(usize::MAX);
+    let next_cursor = if rows.len() > keep {
+        rows.truncate(keep);
+        rows.last().map(|(pid, at)| cursor::encode(at, pid))
+    } else {
+        None
+    };
+    if rows.is_empty() {
+        return Ok(Json(TagPostsPage {
+            items: Vec::new(),
+            next_cursor,
+        }));
+    }
+    let ids: Vec<&str> = rows.iter().map(|(pid, _)| pid.as_str()).collect();
+    let json = serde_json::to_string(&ids).map_err(|e| AppError::Internal(format!("json: {e}")))?;
+    let post_rows = sqlx::query(&posts_by_ids_sql())
+        .bind(json)
+        .fetch_all(&state.db)
+        .await?;
+    let mut posts: HashMap<String, Post> = posts_for(&state, &post_rows, viewer.id())
+        .await?
+        .into_iter()
+        .map(|p| (p.id.clone(), p))
+        .collect();
+    let items = rows
+        .into_iter()
+        .filter_map(|(pid, _)| posts.remove(&pid))
+        .collect();
+    Ok(Json(TagPostsPage { items, next_cursor }))
+}
+
+/// `GET /api/tag-suggestions?q=` (🔒), in the API § F054 order: auth (401) →
+/// `Limit::TagSuggest` (429) → `q` (400) → the tags snapshot (503 when never built) →
+/// [`crate::tags_snapshot::TagsSnapshot::suggest`]. No SQL per request.
+pub async fn tag_suggestions(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiQuery(query): ApiQuery<TagSuggestQuery>,
+) -> AppResult<Json<TagSuggestions>> {
+    limit_user(&state, Limit::TagSuggest, &user.id)?;
+    let prefix =
+        parse_tag_q(query.q.as_deref()).ok_or_else(|| AppError::BadRequest(BAD_TAG_Q.into()))?;
+    let snap = state
+        .tags
+        .read(&state.db, state.config.creators_ttl)
+        .await?;
+    Ok(Json(TagSuggestions {
+        items: snap.suggest(&prefix, TAG_SUGGEST_LIMIT),
+    }))
+}
+
 /// The statements of one tag collections page (run under a search permit).
 async fn tag_collections_page(
     state: AppState,
@@ -255,4 +407,73 @@ async fn tag_collections_page(
     let ordered: Vec<CollectionRow> = ids.iter().filter_map(|id| by_id.remove(id)).collect();
     let items = summaries_for(&state, &ordered, viewer.as_deref()).await?;
     Ok(respond(total, items))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::notifications::b64url_encode;
+
+    fn bad_request(r: AppResult<impl std::fmt::Debug>) -> String {
+        match r {
+            Err(AppError::BadRequest(m)) => m,
+            other => panic!("expected a 400, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn tag_cursor_rules() {
+        assert_eq!(parse_tag_cursor(None).unwrap(), None);
+        assert_eq!(parse_tag_cursor(Some("")).unwrap(), None);
+        assert_eq!(parse_tag_cursor(Some(" ")).unwrap(), None);
+        let at = "2026-12-22T10:00:00.000Z";
+        for pid in [
+            "abc-1",
+            "0b7e2c1a-5f43-4c56-9d1e-2a3b4c5d6e7f",
+            &"x".repeat(64),
+        ] {
+            assert_eq!(
+                parse_tag_cursor(Some(&cursor::encode(at, pid))).unwrap(),
+                Some((at.to_string(), pid.to_string()))
+            );
+        }
+        let enc = |s: &str| b64url_encode(s.as_bytes());
+        for bad in [
+            // The plain `{createdAt}_{postId}` form of the spec text is not accepted (the
+            // cursor is the opaque saved-posts encoding).
+            format!("{at}_abc-1"),
+            enc(&format!("{at}abc-1")),
+            enc("2026-12-22T10:00:00.00Z|abc-1"),
+            enc("2026-13-22T10:00:00.000Z|abc-1"),
+            enc("2026-12-2xT10:00:00.000Z|abc-1"),
+            enc(&format!("{at}|")),
+            enc(&format!("{at}|{}", "x".repeat(65))),
+            enc(&format!("{at}|abc_1")),
+            enc(&format!("{at}|abc%1")),
+            "%%%".to_string(),
+        ] {
+            assert_eq!(
+                bad_request(parse_tag_cursor(Some(&bad))),
+                "cursor is invalid",
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn tag_q_rules() {
+        assert_eq!(parse_tag_q(Some("Puz")).as_deref(), Some("puz"));
+        assert_eq!(parse_tag_q(Some("#puz")).as_deref(), Some("puz"));
+        assert_eq!(parse_tag_q(Some("pixel-ar")).as_deref(), Some("pixel-ar"));
+        assert_eq!(parse_tag_q(Some("a_1")).as_deref(), Some("a_1"));
+        assert_eq!(parse_tag_q(Some("1")).as_deref(), Some("1"));
+        assert_eq!(
+            parse_tag_q(Some(&format!("#{}", "a".repeat(24)))).map(|s| s.len()),
+            Some(24)
+        );
+        for bad in ["", "#", "##puz", "a b", "é", "puz!", &"a".repeat(25)] {
+            assert_eq!(parse_tag_q(Some(bad)), None, "{bad:?}");
+        }
+        assert_eq!(parse_tag_q(None), None);
+    }
 }

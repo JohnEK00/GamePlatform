@@ -15,13 +15,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::AppState;
 use crate::auth::AuthUser;
+use crate::cursor;
 use crate::error::{AppError, AppResult};
 use crate::extract::{ApiPath, ApiQuery};
 use crate::notifications as notif;
 use crate::ratelimit::Limit;
 use crate::routes::feed::parse_feed_limit;
 use crate::routes::games::limit_user;
-use crate::routes::posts::{POST_SELECT, Post, post_meta, posts_for};
+use crate::routes::posts::{Post, post_meta, posts_by_ids_sql, posts_for};
 
 /// Saves per user (spec § 0.3).
 pub const SAVES_MAX: i64 = 1000;
@@ -54,12 +55,13 @@ pub const SAVED_PAGE_SQL: &str = "SELECT s.created_at, s.post_id \
 pub const FIRST_PAGE: (&str, &str) = ("~", "");
 
 /// The 400 for a cursor that isn't one of ours (including the pre-review-18 integer cursors).
-pub const BAD_CURSOR: &str = "cursor is invalid";
+pub const BAD_CURSOR: &str = cursor::BAD_CURSOR;
 
-/// The posts of a page (`?1` JSON array of post ids): the feed's post batch form. Rows come back
-/// in any order; [`list_saved_posts`] maps them to page order and skips missing posts.
+/// The posts of a page (`?1` JSON array of post ids): [`posts_by_ids_sql`] (F054 moved the
+/// string there; this name stays for the F055 plan test). Rows come back in any order;
+/// [`list_saved_posts`] maps them to page order and skips missing posts.
 pub fn saved_posts_batch_sql() -> String {
-    format!("{POST_SELECT} WHERE p.id IN (SELECT value FROM json_each(?1))")
+    posts_by_ids_sql()
 }
 
 /// `PostSaveResponse`: the caller's save of that post after the request.
@@ -98,37 +100,17 @@ pub struct SavedPostsQuery {
 /// One [`SAVED_PAGE_SQL`] row: `(saved at, post id)`.
 pub type SavedRow = (String, String);
 
-/// The opaque cursor of a page's last row: base64url (no padding) of `"{savedAt}|{postId}"`.
-/// Both parts are the caller's own data (post ids are public).
+/// The opaque cursor of a page's last row: base64url (no padding) of `"{savedAt}|{postId}"`
+/// ([`cursor::encode`]). Both parts are the caller's own data (post ids are public).
 pub fn encode_cursor(saved_at: &str, post_id: &str) -> String {
-    notif::b64url_encode(format!("{saved_at}|{post_id}").as_bytes())
+    cursor::encode(saved_at, post_id)
 }
 
 /// `cursor`: absent or blank → `None` (the first page); one of [`encode_cursor`]'s →
-/// `(savedAt, postId)`; anything else (an old integer cursor too) → 400 [`BAD_CURSOR`].
+/// `(savedAt, postId)`; anything else (an old integer cursor too) → 400 [`BAD_CURSOR`]
+/// ([`cursor::parse`]).
 pub fn parse_saved_cursor(v: Option<&str>) -> AppResult<Option<(String, String)>> {
-    let v = v.map(str::trim).unwrap_or("");
-    if v.is_empty() {
-        return Ok(None);
-    }
-    decode_cursor(v)
-        .map(Some)
-        .ok_or_else(|| AppError::BadRequest(BAD_CURSOR.into()))
-}
-
-fn decode_cursor(v: &str) -> Option<(String, String)> {
-    let raw = String::from_utf8(notif::b64url_decode(v)?).ok()?;
-    let (at, post_id) = raw.split_once('|')?;
-    // Exactly a stored stamp (RFC3339 millis `Z`), and a post id of 1–64 id characters.
-    let parsed = chrono::DateTime::parse_from_rfc3339(at).ok()?;
-    if notif::stamp(parsed.with_timezone(&chrono::Utc)) != at {
-        return None;
-    }
-    let id_ok = (1..=64).contains(&post_id.len())
-        && post_id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-    id_ok.then(|| (at.to_string(), post_id.to_string()))
+    cursor::parse(v)
 }
 
 /// The page of `rows` (fetched with `limit + 1`): the first `limit` rows, and `nextCursor` = the

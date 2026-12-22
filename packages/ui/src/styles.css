@@ -6506,6 +6506,14 @@ a.pf-tab {
   justify-content: center;
   margin-top: 12px;
 }
+/* F054 section 0.13: "Show more posts" (every post list) is a full-width, touch-size button on phones. */
+@media (max-width: 640px) {
+  .pf-posts__more .pf-btn {
+    flex: 1 1 auto;
+    justify-content: center;
+    min-height: var(--pf-hit);
+  }
+}
 
 .pf-post {
   display: block;
@@ -7893,6 +7901,21 @@ a.pf-tag-tile:focus-visible {
   opacity: 0.7;
   cursor: progress;
 }
+/* F054: "Posts with #tag", a shelf between the game grid and the collections (the .pf-tag-collections spacing). */
+.pf-tag-posts {
+  margin-top: var(--pf-space-8);
+}
+.pf-tag-posts .pf-section-title {
+  overflow-wrap: anywhere;
+}
+.pf-tag-posts .pf-section-title:focus:not(:focus-visible) {
+  outline: none;
+}
+.pf-tag-posts .pf-posts__more .pf-btn[aria-disabled="true"],
+.pf-tag-posts .pf-load-error .pf-linkbtn[aria-disabled="true"] {
+  opacity: 0.7;
+  cursor: progress;
+}
 /* Muted text with a pin, above the author line: it never competes with the Creator / Curator badges. */
 .pf-post--pinned {
   border-color: var(--pf-border-strong);
@@ -8662,9 +8685,11 @@ a.pf-tag-tile:focus-visible {
   }
 }
 
-/* ---------- F046: @mentions ---------- */
+/* ---------- F046: @mentions; F054: #tags in posts (.pf-hashtag looks exactly like a mention) ---------- */
 .pf-mention,
+.pf-hashtag,
 .pf-post__body .pf-mention,
+.pf-post__body .pf-hashtag,
 .pf-comment__body .pf-mention {
   color: var(--pf-accent);
   font-weight: 600;
@@ -8672,8 +8697,12 @@ a.pf-tag-tile:focus-visible {
 }
 .pf-mention:hover,
 .pf-mention:focus-visible,
+.pf-hashtag:hover,
+.pf-hashtag:focus-visible,
 .pf-post__body .pf-mention:hover,
-.pf-post__body .pf-mention:focus-visible {
+.pf-post__body .pf-mention:focus-visible,
+.pf-post__body .pf-hashtag:hover,
+.pf-post__body .pf-hashtag:focus-visible {
   color: var(--pf-accent-hover);
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -8730,6 +8759,11 @@ a.pf-tag-tile:focus-visible {
 }
 .pf-mention-list__option .pf-avatar {
   box-shadow: none;
+}
+/* F054: tag options have no avatar; the game count sits at the row's end. */
+.pf-mention-list__option--tag {
+  justify-content: space-between;
+  gap: var(--pf-space-3);
 }
 .pf-mention-list__name {
   min-width: 0;
