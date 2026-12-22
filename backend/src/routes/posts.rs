@@ -12,6 +12,9 @@
 //!
 //! F045 (docs/API.md § F036 additions): every `Post` carries `pinned`; the author-only pin
 //! handlers (`PUT`/`DELETE /api/posts/{id}/pin`) and [`load_pinned_post`] live here.
+//!
+//! F053 (docs/API.md § F053 additions): every `Post` carries `editedAt` and `canEdit`; the
+//! author edits a post for 24 hours with `PATCH /api/posts/{id}` ([`edit_post`]).
 
 use std::collections::HashMap;
 
@@ -53,8 +56,48 @@ pub const POSTS_PER_PAGE_MAX: i64 = 50;
 pub const POST_IMAGES_MAX: usize = 4;
 /// F038: alt text code points.
 pub const ALT_MAX: usize = 400;
+/// F053: posts and replies can be edited while `created_at > now − 24 h`.
+pub const EDIT_WINDOW_HOURS: i64 = 24;
 
 const NOT_FOUND: &str = "Post";
+const POST_EDIT_WINDOW: &str = "Posts can be edited for 24 hours after posting";
+const POST_EDIT_CONFLICT: &str =
+    "This post was changed somewhere else. Close the editor and try again.";
+
+/// F053: `now − 24 h` in the stored format (RFC3339 millis `Z`). An item is editable while its
+/// `created_at` is greater (string compare: every stored time has this one format).
+pub fn edit_cutoff(now: chrono::DateTime<Utc>) -> String {
+    (now - Duration::hours(EDIT_WINDOW_HOURS)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+/// F053 `Post.canEdit`: the viewer is the author and the post was created after `cutoff`
+/// ([`edit_cutoff`]); false when anonymous.
+pub fn can_edit_post(
+    viewer: Option<&str>,
+    author_id: &str,
+    created_at: &str,
+    cutoff: &str,
+) -> bool {
+    viewer == Some(author_id) && created_at > cutoff
+}
+
+// ---------------------------------------------------------------------------
+// F053 edit statements (ARCHITECTURE § F053 "Edit statements")
+// ---------------------------------------------------------------------------
+
+/// F053 (`?1` post): the first statement of the edit transaction (`BEGIN IMMEDIATE`); also the
+/// pre-transaction lookup.
+pub const EDIT_POST_ROW_SQL: &str = "SELECT author_id, body, created_at, edited_at FROM posts INDEXED BY sqlite_autoindex_posts_1 WHERE id = ?1";
+
+/// F053 (`?1` post): the post's images, to validate listed ids and detect alt changes.
+pub const POST_IMAGE_ALTS_SQL: &str = "SELECT id, alt FROM post_images INDEXED BY idx_post_images_post_pos WHERE post_id = ?1 ORDER BY position";
+
+/// F053 (`?1` post, `?2` body, `?3` now): once per changing edit (alt-only edits rewrite the
+/// same body).
+pub const UPDATE_POST_SQL: &str = "UPDATE posts SET body = ?2, edited_at = ?3 WHERE id = ?1";
+
+/// F053 (`?1` image, `?2` post, `?3` alt): once per changed alt; scoped by `post_id`.
+pub const UPDATE_POST_IMAGE_ALT_SQL: &str = "UPDATE post_images INDEXED BY sqlite_autoindex_post_images_1 SET alt = ?3 WHERE id = ?1 AND post_id = ?2";
 
 // ---------------------------------------------------------------------------
 // Body rules
@@ -140,6 +183,28 @@ pub struct PostAttachment {
     pub collection: Option<CollectionSummary>,
 }
 
+/// F053 `EditPostImageRef`: one of the post's images and its new description (`null` and
+/// absent mean `""`).
+#[derive(Debug, Deserialize)]
+pub struct EditPostImageRef {
+    pub id: String,
+    #[serde(default)]
+    pub alt: Option<String>,
+}
+
+/// F053 `EditPostRequest`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditPostBody {
+    pub body: String,
+    /// Only the images whose alt changes; `null`, absent and `[]` mean none.
+    #[serde(default)]
+    pub images: Option<Vec<EditPostImageRef>>,
+    /// The `editedAt` the editor was opened with; absent = `null`.
+    #[serde(default)]
+    pub base_edited_at: Option<String>,
+}
+
 /// `Post` (API § F030 "Types").
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -167,6 +232,11 @@ pub struct Post {
     pub images: Vec<PostImage>,
     /// F046: the users resolved when the post was written, in first-appearance order (0–5).
     pub mentions: Vec<UserRef>,
+    /// F053: the last edit that changed something; `None` (null) when never edited.
+    pub edited_at: Option<String>,
+    /// F053: the viewer is the author and `createdAt` is less than 24 hours ago; false when
+    /// anonymous.
+    pub can_edit: bool,
     /// F040: `GET /api/posts/{id}` only (the viewer muted this post; false when not or when
     /// anonymous). `None`, so absent, on every other response: lists pay no per-item probe.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -202,7 +272,7 @@ pub struct CreatePostBody {
 /// B-tree instead of walking `idx_posts_author_created`.
 pub const POST_SELECT: &str = "SELECT p.id, p.author_id, p.body, p.attachment_type, p.game_id, \
      p.collection_id, p.created_at, p.hearts, p.reply_count, p.locked_at, p.pinned_at, \
-     u.id AS a_id, u.username AS a_username, u.display_name AS a_display_name, \
+     p.edited_at, u.id AS a_id, u.username AS a_username, u.display_name AS a_display_name, \
      u.avatar_ext AS a_avatar_ext, u.avatar_version AS a_avatar_version \
      FROM posts p CROSS JOIN users u ON u.id = p.author_id";
 
@@ -442,6 +512,8 @@ pub(crate) async fn posts_for(
     let images = images_for(state, &distinct).await?;
     // F046: every post's mentions, the same for every viewer (one statement).
     let mentions = mentions::for_posts(&state.db, &distinct).await?;
+    // F053: `canEdit` from the row (no query).
+    let cutoff = edit_cutoff(Utc::now());
 
     let mut out = Vec::with_capacity(rows.len());
     for r in rows {
@@ -473,13 +545,17 @@ pub(crate) async fn posts_for(
             None => false,
             Some(v) => admin || v == author_id,
         };
+        let created_at: String = r.try_get("created_at")?;
+        let can_edit = can_edit_post(viewer, &author_id, &created_at, &cutoff);
         out.push(Post {
             path: format!("/p/{id}"),
             author: user_ref_from_row(r, "a_")?,
             body: r.try_get("body")?,
             attachment,
-            created_at: r.try_get("created_at")?,
+            created_at,
             can_delete,
+            edited_at: r.try_get("edited_at")?,
+            can_edit,
             hearts: r.try_get("hearts")?,
             my_heart: hearted.contains(&id),
             reply_count: r.try_get("reply_count")?,
@@ -637,7 +713,15 @@ pub async fn create_post(
     activity::record_post_created(&mut tx, &user.id, &id, &now).await;
     tx.commit().await?;
     // F046: best effort, after the commit (posts have no other notifications).
-    mentions::notify(&state, &user.id, NotifyItem::post(&id), mentioned, &[]).await;
+    mentions::notify(
+        &state,
+        &user.id,
+        NotifyItem::post(&id),
+        mentioned,
+        &[],
+        Dedupe::None,
+    )
+    .await;
 
     let post = load_post(&state, &id, Some(&user.id)).await?;
     Ok((StatusCode::CREATED, Json(post)))
@@ -850,6 +934,131 @@ pub async fn delete_post(
     }
     remove_post(&state, &id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------------------------------------------------------------------------
+// F053 edits
+// ---------------------------------------------------------------------------
+
+/// [`EDIT_POST_ROW_SQL`]: `(author_id, body, created_at, edited_at)`.
+type EditPostRow = (String, String, String, Option<String>);
+
+/// `PATCH /api/posts/{id}` (🔒 author), in the API § F053 order: auth (401) → JSON (400/422) →
+/// 404 → author, admins included (403) → `Limit::PostEdit` (429) → window (422) → body rules
+/// (422; empty allowed when the post has images) → image list rules (422) → one
+/// `BEGIN IMMEDIATE` transaction: row re-read (404 / window 422) → `baseEditedAt` (409) → listed
+/// ids among the post's images (422) → no-op (200 as stored, rolled back) → body and changed
+/// alts written, `edited_at` = now, mentions re-resolved when the body changed → commit. After
+/// the commit: the mention diff's notifications and withdrawals, the preview cache cleared.
+pub async fn edit_post(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiPath(id): ApiPath<String>,
+    ApiJson(req): ApiJson<EditPostBody>,
+) -> AppResult<Json<Post>> {
+    let row: Option<EditPostRow> = sqlx::query_as(EDIT_POST_ROW_SQL)
+        .bind(&id)
+        .fetch_optional(&state.db)
+        .await?;
+    let (author_id, _, created_at, _) = row.ok_or_else(|| AppError::not_found(NOT_FOUND))?;
+    if author_id != user.id {
+        return Err(AppError::forbidden());
+    }
+    limit_user(&state, Limit::PostEdit, &user.id)?;
+    if created_at.as_str() <= edit_cutoff(Utc::now()).as_str() {
+        return Err(AppError::validation(POST_EDIT_WINDOW));
+    }
+    // Images can't be added or removed, so whether the post has any can't change.
+    let has_images = !sqlx::query_scalar::<_, String>(POST_IMAGE_IDS_SQL)
+        .bind(&id)
+        .fetch_all(&state.db)
+        .await?
+        .is_empty();
+    let body = validate_post_text(&req.body, has_images)?;
+
+    let refs = req.images.unwrap_or_default();
+    if refs.len() > POST_IMAGES_MAX {
+        return Err(AppError::validation(format!(
+            "A post can have at most {POST_IMAGES_MAX} images"
+        )));
+    }
+    for (i, r) in refs.iter().enumerate() {
+        if refs[..i].iter().any(|o| o.id == r.id) {
+            return Err(AppError::validation("Each image can be listed only once"));
+        }
+    }
+    let alts = refs
+        .iter()
+        .map(|r| validate_alt(r.alt.as_deref()))
+        .collect::<AppResult<Vec<String>>>()?;
+
+    let now = Utc::now();
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+    let row: Option<EditPostRow> = sqlx::query_as(EDIT_POST_ROW_SQL)
+        .bind(&id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let (_, stored_body, created_at, edited_at) =
+        row.ok_or_else(|| AppError::not_found(NOT_FOUND))?;
+    if created_at <= edit_cutoff(now) {
+        return Err(AppError::validation(POST_EDIT_WINDOW));
+    }
+    if edited_at != req.base_edited_at {
+        return Err(AppError::Conflict(POST_EDIT_CONFLICT.into()));
+    }
+    let stored_alts: Vec<(String, String)> = sqlx::query_as(POST_IMAGE_ALTS_SQL)
+        .bind(&id)
+        .fetch_all(&mut *tx)
+        .await?;
+    if body.is_empty() && stored_alts.is_empty() {
+        // Defensive: the pre-check saw images, and images can't be removed from a post.
+        return Err(AppError::validation("body must be 1–500 characters"));
+    }
+    let mut changed_alts: Vec<(&str, &str)> = Vec::new();
+    for (k, (r, alt)) in refs.iter().zip(&alts).enumerate() {
+        let stored = stored_alts
+            .iter()
+            .find(|(image_id, _)| *image_id == r.id)
+            .ok_or_else(|| {
+                AppError::validation(format!("Image {} isn't part of this post", k + 1))
+            })?;
+        if stored.1 != *alt {
+            changed_alts.push((r.id.as_str(), alt.as_str()));
+        }
+    }
+    let body_changed = body != stored_body;
+    if !body_changed && changed_alts.is_empty() {
+        // No-op: nothing is written (dropping `tx` rolls back) and nothing else happens.
+        drop(tx);
+        return Ok(Json(load_post(&state, &id, Some(&user.id)).await?));
+    }
+    sqlx::query(UPDATE_POST_SQL)
+        .bind(&id)
+        .bind(&body)
+        .bind(notif::stamp(now))
+        .execute(&mut *tx)
+        .await?;
+    for (image_id, alt) in &changed_alts {
+        sqlx::query(UPDATE_POST_IMAGE_ALT_SQL)
+            .bind(image_id)
+            .bind(&id)
+            .bind(alt)
+            .execute(&mut *tx)
+            .await?;
+    }
+    let diff = if body_changed {
+        Some(mentions::restore_for_edit(&mut tx, MentionItem::Post(&id), &body).await?)
+    } else {
+        None
+    };
+    tx.commit().await?;
+
+    if let Some(diff) = diff {
+        mentions::apply_edit(&state, &user.id, NotifyItem::post(&id), diff, &[]).await;
+    }
+    // F041: a shared link previews the new text at once.
+    state.previews.clear();
+    Ok(Json(load_post(&state, &id, Some(&user.id)).await?))
 }
 
 // ---------------------------------------------------------------------------
@@ -1226,6 +1435,25 @@ mod tests {
             alt_msg(&format!("a\t{}", "x".repeat(400))),
             "alt must be at most 400 characters"
         );
+    }
+
+    #[test]
+    fn f053_edit_cutoff_and_can_edit() {
+        use chrono::TimeZone;
+        let now =
+            Utc.with_ymd_and_hms(2026, 12, 18, 15, 4, 5).unwrap() + Duration::milliseconds(678);
+        let cutoff = edit_cutoff(now);
+        assert_eq!(cutoff, "2026-12-17T15:04:05.678Z");
+        let stamp = |d: Duration| (now - d).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let fresh = stamp(Duration::hours(23) + Duration::minutes(59));
+        let old = stamp(Duration::hours(24) + Duration::seconds(1));
+        let exact = stamp(Duration::hours(24));
+        assert!(can_edit_post(Some("a"), "a", &fresh, &cutoff));
+        assert!(!can_edit_post(Some("a"), "a", &old, &cutoff));
+        // Exactly 24 hours ago is closed (`created_at > cutoff`).
+        assert!(!can_edit_post(Some("a"), "a", &exact, &cutoff));
+        assert!(!can_edit_post(Some("b"), "a", &fresh, &cutoff));
+        assert!(!can_edit_post(None, "a", &fresh, &cutoff));
     }
 
     #[test]

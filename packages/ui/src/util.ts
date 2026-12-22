@@ -13,6 +13,13 @@ export function formatDate(iso: string): string {
   return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }
 
+/** F053: date and time, e.g. "Dec 18, 2026, 3:04 PM" in en-US; "" for an invalid date. */
+export function formatDateTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
 /** F028: "March 2024" (locale month name + year); "" for an invalid date. */
 export function formatMonthYear(iso: string): string {
   const d = new Date(iso);

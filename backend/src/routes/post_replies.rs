@@ -7,6 +7,9 @@
 //! notifies the post's author and the `replyTo` user (`postReply`, best effort, after commit).
 //! The post heart and lock handlers live in `posts.rs`; F040 reply hearts live here
 //! (`PUT`/`DELETE /api/post-replies/{id}/heart`).
+//!
+//! F053: every `PostReply` carries `editedAt` and `canEdit`; the reply's author edits it for 24
+//! hours with `PATCH /api/post-replies/{id}` ([`edit_post_reply`]).
 
 use std::collections::{HashMap, HashSet};
 
@@ -30,7 +33,7 @@ use crate::notifications::{
 };
 use crate::ratelimit::Limit;
 use crate::routes::games::{limit_user, page_offset, parse_paging};
-use crate::routes::posts::{post_meta, validate_post_body};
+use crate::routes::posts::{edit_cutoff, post_meta, validate_post_body};
 use crate::routes::screenshots::is_admin;
 
 /// Replies per post.
@@ -66,6 +69,21 @@ pub struct PostReply {
     pub hearts: i64,
     /// F040: the viewer hearted it; false when anonymous.
     pub my_heart: bool,
+    /// F053: the last edit that changed something; `None` (null) when never edited.
+    pub edited_at: Option<String>,
+    /// F053: the viewer is the reply's author, `createdAt` is less than 24 hours ago, and the
+    /// post isn't locked (or the viewer is the post's author or an admin); false when anonymous.
+    pub can_edit: bool,
+}
+
+/// F053 `EditPostReplyRequest`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditPostReplyBody {
+    pub body: String,
+    /// The `editedAt` the editor was opened with; absent = `null`.
+    #[serde(default)]
+    pub base_edited_at: Option<String>,
 }
 
 /// F040 `PostReplyHeartResponse`: the state and count after the request.
@@ -97,9 +115,10 @@ pub struct CreatePostReplyBody {
 /// planner preferred scanning it for every reply). The inner joins match exactly one row each
 /// (foreign keys), so results are unchanged.
 ///
-/// F040: `r.hearts` (the reply heart count) follows `r.created_at`.
+/// F040: `r.hearts` (the reply heart count) follows `r.created_at`. F053: `r.edited_at` follows
+/// it, and `p.locked_at AS post_locked_at` follows `post_author_id` (for `canEdit`).
 pub const REPLY_SELECT: &str = "SELECT r.id, r.post_id, r.author_id, r.body, r.created_at, \
-     r.hearts, p.author_id AS post_author_id, \
+     r.hearts, r.edited_at, p.author_id AS post_author_id, p.locked_at AS post_locked_at, \
      u.id AS a_id, u.username AS a_username, u.display_name AS a_display_name, \
      u.avatar_ext AS a_avatar_ext, u.avatar_version AS a_avatar_version, \
      t.id AS t_id, t.username AS t_username, t.display_name AS t_display_name, \
@@ -194,6 +213,35 @@ async fn my_reply_hearts(
         .collect())
 }
 
+/// F053 (`?1` reply): the first statement of the reply edit transaction; also the
+/// pre-transaction lookup.
+pub const EDIT_REPLY_ROW_SQL: &str = "SELECT r.author_id, r.body, r.created_at, r.edited_at, r.reply_to_user_id, \
+     p.author_id AS post_author_id, p.locked_at AS post_locked_at \
+     FROM post_replies r INDEXED BY sqlite_autoindex_post_replies_1 \
+     CROSS JOIN posts p INDEXED BY sqlite_autoindex_posts_1 ON p.id = r.post_id \
+     WHERE r.id = ?1";
+
+/// F053 (`?1` reply, `?2` body, `?3` now).
+pub const UPDATE_REPLY_SQL: &str =
+    "UPDATE post_replies SET body = ?2, edited_at = ?3 WHERE id = ?1";
+
+const REPLY_EDIT_WINDOW: &str = "Replies can be edited for 24 hours after posting";
+const REPLY_EDIT_CONFLICT: &str =
+    "This reply was changed somewhere else. Close the editor and try again.";
+
+/// F053 `PostReply.canEdit`: the viewer wrote the reply, it was created after `cutoff`
+/// ([`edit_cutoff`]), and `locked_out` (the post is locked and the viewer is neither its author
+/// nor an admin) is false. False when anonymous.
+pub fn can_edit_reply(
+    viewer: Option<&str>,
+    author_id: &str,
+    created_at: &str,
+    cutoff: &str,
+    locked_out: bool,
+) -> bool {
+    viewer == Some(author_id) && created_at > cutoff && !locked_out
+}
+
 /// The ids of `rows` (selected with [`REPLY_SELECT`]), for [`mentions::for_replies`].
 fn reply_ids(rows: &[SqliteRow]) -> AppResult<Vec<String>> {
     Ok(rows
@@ -204,13 +252,15 @@ fn reply_ids(rows: &[SqliteRow]) -> AppResult<Vec<String>> {
 
 /// Replies for `rows` (selected with [`REPLY_SELECT`]) as `viewer` sees them, in row order.
 /// `mentions` is the F046 batch for these rows ([`mentions::for_replies`]); `hearted` is the
-/// F040 set of reply ids the viewer hearted ([`MY_REPLY_HEARTS_SQL`]).
+/// F040 set of reply ids the viewer hearted ([`MY_REPLY_HEARTS_SQL`]). F053: `cutoff` is
+/// [`edit_cutoff`] for `canEdit`.
 pub(crate) fn replies_from_rows(
     rows: &[SqliteRow],
     viewer: Option<&str>,
     admin: bool,
     mentions: &HashMap<String, Vec<UserRef>>,
     hearted: &HashSet<String>,
+    cutoff: &str,
 ) -> AppResult<Vec<PostReply>> {
     let mut out = Vec::with_capacity(rows.len());
     for r in rows {
@@ -218,6 +268,15 @@ pub(crate) fn replies_from_rows(
         let post_id: String = r.try_get("post_id")?;
         let author_id: String = r.try_get("author_id")?;
         let post_author_id: String = r.try_get("post_author_id")?;
+        let post_locked = r.try_get::<Option<String>, _>("post_locked_at")?.is_some();
+        let created_at: String = r.try_get("created_at")?;
+        let can_edit = can_edit_reply(
+            viewer,
+            &author_id,
+            &created_at,
+            cutoff,
+            post_locked && viewer != Some(post_author_id.as_str()) && !admin,
+        );
         let reply_to = match r.try_get::<Option<String>, _>("t_id")? {
             Some(_) => Some(user_ref_from_row(r, "t_")?),
             None => None,
@@ -231,12 +290,14 @@ pub(crate) fn replies_from_rows(
             author: user_ref_from_row(r, "a_")?,
             reply_to,
             body: r.try_get("body")?,
-            created_at: r.try_get("created_at")?,
+            created_at,
             by_post_author: author_id == post_author_id,
             can_delete,
             mentions: mentions.get(&id).cloned().unwrap_or_default(),
             hearts: r.try_get("hearts")?,
             my_heart: hearted.contains(&id),
+            edited_at: r.try_get("edited_at")?,
+            can_edit,
             post_id,
             id,
         });
@@ -290,7 +351,8 @@ pub async fn list_post_replies(
     let ids = reply_ids(&rows)?;
     let mentioned = mentions::for_replies(&state.db, &ids).await?;
     let hearted = my_reply_hearts(&state, viewer.id(), &ids).await?;
-    let items = replies_from_rows(&rows, viewer.id(), admin, &mentioned, &hearted)?;
+    let cutoff = edit_cutoff(Utc::now());
+    let items = replies_from_rows(&rows, viewer.id(), admin, &mentioned, &hearted, &cutoff)?;
     Ok(Json(Page {
         items,
         total,
@@ -421,6 +483,7 @@ pub async fn create_post_reply(
         NotifyItem::reply(&post_id, &id),
         mentioned,
         &skip,
+        Dedupe::None,
     )
     .await;
 
@@ -431,13 +494,15 @@ pub async fn create_post_reply(
         .ok_or_else(|| AppError::not_found(REPLY))?;
     let mentioned = mentions::for_replies(&state.db, std::slice::from_ref(&id)).await?;
     // The caller wrote it, so `canDelete` is true without the admin lookup, and (F040) it has
-    // no heart of theirs (you can't heart your own reply).
+    // no heart of theirs (you can't heart your own reply). F053: `moderator` stands in for the
+    // admin flag, for `canEdit` on a locked post only (`canDelete` is true either way).
     let reply = replies_from_rows(
         std::slice::from_ref(&row),
         Some(&user.id),
-        false,
+        moderator,
         &mentioned,
         &HashSet::new(),
+        &edit_cutoff(now),
     )?
     .pop()
     .ok_or_else(|| AppError::not_found(REPLY))?;
@@ -486,6 +551,136 @@ pub async fn delete_post_reply(
     }
     remove_post_reply(&state, &id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------------------------------------------------------------------------
+// F053 edits
+// ---------------------------------------------------------------------------
+
+/// [`EDIT_REPLY_ROW_SQL`]: author, body, created_at, edited_at, reply_to_user_id,
+/// post_author_id, post_locked_at.
+type EditReplyRow = (
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    String,
+    Option<String>,
+);
+
+/// `PATCH /api/post-replies/{id}` (🔒 reply author), in the API § F053 order: auth (401) → JSON
+/// (400/422) → 404 → the reply's author, admins and the post's author included (403) →
+/// `Limit::PostEdit` (429) → window (422) → a block either way with the post's author or the
+/// `replyTo` user (403) → lock unless the caller is the post's author or an admin (422) → body
+/// rules (422) → one `BEGIN IMMEDIATE` transaction: row re-read (404 / window / lock) →
+/// `baseEditedAt` (409) → no-op (200 as stored) → body written, `edited_at` = now, mentions
+/// re-resolved → commit. After the commit: the mention diff (never the post's author or the
+/// `replyTo` user), the preview cache cleared.
+pub async fn edit_post_reply(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiPath(id): ApiPath<String>,
+    ApiJson(req): ApiJson<EditPostReplyBody>,
+) -> AppResult<Json<PostReply>> {
+    let row: Option<EditReplyRow> = sqlx::query_as(EDIT_REPLY_ROW_SQL)
+        .bind(&id)
+        .fetch_optional(&state.db)
+        .await?;
+    let (author_id, _, created_at, _, reply_to_user, post_author_id, post_locked_at) =
+        row.ok_or_else(|| AppError::not_found(REPLY))?;
+    if author_id != user.id {
+        return Err(AppError::forbidden());
+    }
+    limit_user(&state, Limit::PostEdit, &user.id)?;
+    if created_at.as_str() <= edit_cutoff(Utc::now()).as_str() {
+        return Err(AppError::validation(REPLY_EDIT_WINDOW));
+    }
+    // F042: the create rule (the caller is skipped by the check).
+    blocks::ensure_can_interact(
+        &state,
+        &user.id,
+        &[Some(&post_author_id), reply_to_user.as_deref()],
+    )
+    .await?;
+    // Looked up even when the post is unlocked now: it may be locked before the transaction
+    // re-reads it, and the post's author or an admin may still edit then.
+    let moderator = post_author_id == user.id || is_admin(&state, Some(&user.id)).await?;
+    if post_locked_at.is_some() && !moderator {
+        return Err(AppError::validation(REPLIES_OFF));
+    }
+    let body = validate_post_body(&req.body)?;
+
+    let now = Utc::now();
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+    let row: Option<EditReplyRow> = sqlx::query_as(EDIT_REPLY_ROW_SQL)
+        .bind(&id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let (_, stored_body, created_at, edited_at, reply_to_user, post_author_id, post_locked_at) =
+        row.ok_or_else(|| AppError::not_found(REPLY))?;
+    if created_at <= edit_cutoff(now) {
+        return Err(AppError::validation(REPLY_EDIT_WINDOW));
+    }
+    if post_locked_at.is_some() && !moderator {
+        return Err(AppError::validation(REPLIES_OFF));
+    }
+    if edited_at != req.base_edited_at {
+        return Err(AppError::Conflict(REPLY_EDIT_CONFLICT.into()));
+    }
+    let diff = if body == stored_body {
+        // No-op: nothing is written (dropping `tx` rolls back) and nothing else happens.
+        drop(tx);
+        None
+    } else {
+        sqlx::query(UPDATE_REPLY_SQL)
+            .bind(&id)
+            .bind(&body)
+            .bind(notif::stamp(now))
+            .execute(&mut *tx)
+            .await?;
+        let diff = mentions::restore_for_edit(&mut tx, MentionItem::Reply(&id), &body).await?;
+        tx.commit().await?;
+        Some(diff)
+    };
+
+    let row = sqlx::query(&reply_by_id_sql())
+        .bind(&id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::not_found(REPLY))?;
+    let post_id: String = row.try_get("post_id")?;
+    if let Some(diff) = diff {
+        // F046: the post's author and the `replyTo` user are never mention-notified for a reply.
+        let mut skip: Vec<&str> = vec![post_author_id.as_str()];
+        if let Some(t) = reply_to_user.as_deref() {
+            skip.push(t);
+        }
+        mentions::apply_edit(
+            &state,
+            &user.id,
+            NotifyItem::reply(&post_id, &id),
+            diff,
+            &skip,
+        )
+        .await;
+        // F041: a shared link previews the new text at once.
+        state.previews.clear();
+    }
+    let mentioned = mentions::for_replies(&state.db, std::slice::from_ref(&id)).await?;
+    // The caller wrote it (no heart of theirs, F040); `moderator` stands in for the admin flag
+    // for `canEdit` on a locked post (`canDelete` is true either way).
+    let reply = replies_from_rows(
+        std::slice::from_ref(&row),
+        Some(&user.id),
+        moderator,
+        &mentioned,
+        &HashSet::new(),
+        &edit_cutoff(Utc::now()),
+    )?
+    .pop()
+    .ok_or_else(|| AppError::not_found(REPLY))?;
+    Ok(Json(reply))
 }
 
 // ---------------------------------------------------------------------------

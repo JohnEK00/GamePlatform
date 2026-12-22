@@ -740,10 +740,29 @@ export { useMentionAutocomplete } from "./components/MentionAutocomplete";
 export type { UseMentionAutocompleteOptions, MentionAutocomplete, MentionTextareaProps } from "./components/MentionAutocomplete";
 export type { MentionSuggestion, MentionSuggestions } from "./api/types";
 
+// F053: editing posts and replies (EditPostRequest, EditPostImageRef, EditPostReplyRequest come from "./api/types")
+export {
+  EDIT_IMAGES_NOTE,
+  POST_UPDATED_TOAST,
+  REPLY_UPDATED_TOAST,
+  EDIT_HELP_QUESTION,
+  EDIT_HELP_ANSWER,
+  isEdited,
+  editedTitle,
+  postEditChanged,
+  changedAlts,
+  latestEdit,
+} from "./posts";
+export { PostEditForm } from "./components/PostEditForm";
+export type { PostEditFormProps } from "./components/PostEditForm";
+export { EditedLabel } from "./components/EditedLabel";
+export type { EditedLabelProps } from "./components/EditedLabel";
+
 // Utils
 export {
   formatCount,
   formatDate,
+  formatDateTime,
   formatMonthYear,
   timeAgo,
   errorMessage,

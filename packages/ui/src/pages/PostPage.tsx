@@ -71,6 +71,9 @@ export function PostPage() {
     const state: PostsLocationState = { focusPostsHeading: true };
     navigate(postsPath, { replace: true, state });
   };
+  // F053 section 0.14 (and the thread's lock / replyCount changes): responses other than `GET /api/posts/{id}` have no
+  // `notificationsMuted`, so the permalink's value is kept.
+  const updatePost = (next: Post) => setLocal((l) => (l && l.post.id === next.id ? { ...l, post: keepMuted(l.post, next) } : l));
 
   if (collapsed)
     return (
@@ -94,7 +97,7 @@ export function PostPage() {
       <h1 className="pf-sr-only">Post by {name}</h1>
       {/* After `Show post` the author's post and their replies in the thread stay revealed here. */}
       <BlockRevealProvider userId={post.author.id}>
-        <PostCard post={post} onDeleted={onDeleted} inThread />
+        <PostCard post={post} onDeleted={onDeleted} onUpdated={updatePost} inThread />
         <div className="pf-post-page__actions">
           <CopyLinkButton url={postShareUrl(config, post.id)} />
           <Link to={postsPath} className="pf-small">
@@ -102,7 +105,7 @@ export function PostPage() {
           </Link>
         </div>
         {typeof post.replyCount === "number" && (
-          <PostThread post={post} replyId={replyId} onPostChange={(next) => setLocal((l) => (l && l.post.id === next.id ? { ...l, post: keepMuted(l.post, next) } : l))} />
+          <PostThread post={post} replyId={replyId} onPostChange={updatePost} />
         )}
       </BlockRevealProvider>
     </div>

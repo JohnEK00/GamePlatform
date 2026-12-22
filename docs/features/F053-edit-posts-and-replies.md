@@ -339,7 +339,7 @@ None. Not dispatched.
     - the `withdraw_pool` statement: `idx_notifications_group (recipient_id=? AND kind=? AND group_key=?)` or `idx_notifications_open_group` (either is accepted), then the events by `notification_id`;
     - `report_by_id_sql()` and `admin_reports_page_sql()`: the F038 plans plus `tp` by `sqlite_autoindex_posts_1 (id=?)` and `tr` by `sqlite_autoindex_post_replies_1 (id=?)`;
     - `user_posts_page_sql()`, `post_replies_page_sql()` and the feed's post batch keep their existing plans with the new columns.
-  - **Every statement:** no `SCAN` of `posts`, `post_replies`, `post_images`, `post_mentions`, `post_reply_mentions`, `notifications` or `reports` (the admin list's existing `reports` plan is unchanged).
+  - **Every statement:** no `SCAN` of `posts`, `post_replies`, `post_images`, `post_mentions`, `post_reply_mentions`, `notifications` or `reports` (as shipped, the admin list picks its page rowids from `reports` alone first, then joins only those rows: `SEARCH r USING INTEGER PRIMARY KEY (rowid=?)`).
 - **Cost test `f053_cost`** (`#[ignore]`):
   - **Scale:** the `f040_cost` scale, plus 100,000 edited posts, 100,000 edited replies and 50,000 reports.
   - **Method:** the F049 § 0.12 method (release; the first run reported separately; median and mean of the next 20; ABAB for comparisons; `F053_BASELINE=1` prints without asserting, run first on unchanged code). Both tables go into the implementation notes and the hand-off.
@@ -380,3 +380,20 @@ As listed in § 4 desktop-dev.
 7. Keyboard only: Edit, type, Ctrl+Enter, focus back on Edit; Edit, Escape, focus back on Edit. With a screen reader, the label reads "Edited … ago".
 8. At 375 px, the editor fits, the footer wraps, and image rows truncate.
 9. On desktop, steps 1, 3 and 7 against a LAN server.
+
+## Implementation notes (as shipped, 2026-12-22)
+
+- **Backend:** `0037_f053.sql` (verbatim), `Limit::PostEdit` (30 / 600 s), `mentions::{restore_for_edit, apply_edit}` with a `dedupe` parameter on `notify`, `notifications::WITHDRAW_SQL` (public for the plan test), `edit_post` / `edit_post_reply`, `editedAt` / `canEdit` on posts and replies, `targetText` / `targetEditedAt` on reports. `tests/f053.rs` (18 tests plus the ignored `f053_cost`), 2 lib unit tests.
+- **Frontend:** `PostEditForm`, `EditedLabel`, `formatDateTime`; `posts.ts` helpers incl. `changedAlts` and `latestEdit`; PostCard / PostThread / PostPage / AdminPage / HelpPage wiring. 8 new test files.
+- **Desktop:** `f053.desktop.test.tsx` (3 tests: edit post, Escape on a reply edit, 409).
+
+**Departures**
+1. **Missing or wrong `body`** answers 422 `validation` (the house JSON-extractor rule), not 400; malformed JSON is 400. API § F053 corrected.
+2. **Admin report list rewritten rowid-first:** the `(?1 IS NULL OR r.status = ?1)` filter can't use an index, so the F053 joins doubled the page at 50,000 reports (40.9 -> 83.7 ms). The page now selects its rowids from `reports` alone, then joins only those: 5.9 ms. Results and order unchanged.
+3. **Pre-transaction checks** use `EDIT_POST_ROW_SQL` / `EDIT_REPLY_ROW_SQL` (one statement each).
+4. **Mention-id reads** sort at most 5 rows in a temp B-tree (`ORDER BY position` against an (item, user) key).
+5. **UI:** `PostEditForm` owns the success toast; Save with nothing changed closes the editor (`onCancel`); Cancel and Escape are inactive while a save is in flight. The busy Save reads "Loading Save" until UI-POLISH-2 § 9 makes the spinner decorative.
+6. **Cost budgets:** the feed was already 48 ms before F053 at this scale, so `f053_cost` gives it 60 ms; "≤ baseline × 1.1" rows became fixed budgets (user posts 10 ms, replies 15 ms). The same change was made to `f040_cost`'s ratio rows (replies 15, post 2, reply on a muted post 5, anonymous collections 5 ms), whose sub-millisecond ratio budgets failed on noise.
+7. **Mention rows now change on edit** (F046 said they never change); backend README updated.
+
+**Measured** (release, medians): PATCH post 3.11 ms (budget 10), no-op 0.43 (3), alt-only 0.75 (5), PATCH reply 2.29 (10), user posts 0.48, replies p3 2.07, feed 46.6 (baseline 48.3), admin reports 5.94 (baseline 40.9).

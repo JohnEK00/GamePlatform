@@ -8755,3 +8755,129 @@ a.pf-tag-tile:focus-visible {
     outline-offset: -2px;
   }
 }
+
+/* ---------- F053: editing posts and replies (inline editor, Edited label, report note) ---------- */
+
+/* The editor takes the body's place, full card width; the reply form's look (mention field, counter, --sm buttons). */
+.pf-post-edit {
+  display: grid;
+  gap: var(--pf-space-2);
+  margin-top: var(--pf-space-2);
+  min-width: 0;
+}
+.pf-post-edit__input {
+  width: 100%;
+  min-height: 60px;
+  resize: vertical;
+}
+.pf-post-edit__images {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--pf-space-2);
+}
+.pf-post-edit__image {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--pf-space-3);
+  padding: 6px var(--pf-space-2);
+  border: 1px solid var(--pf-border);
+  border-radius: var(--pf-radius-sm);
+  background: var(--pf-bg-2);
+}
+.pf-post-edit__thumb {
+  display: block;
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 6px;
+  background: var(--pf-surface-2);
+}
+.pf-post-edit__image-text {
+  display: grid;
+  min-width: 0;
+  line-height: 1.35;
+}
+.pf-post-edit__image-name {
+  font-weight: 600;
+  color: var(--pf-text);
+}
+.pf-post-edit__alt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pf-post-edit__describe {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--pf-text-2);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.pf-post-edit__describe:hover,
+.pf-post-edit__describe:focus-visible {
+  color: var(--pf-text);
+  text-decoration: underline;
+}
+.pf-post-edit__note {
+  margin: 0;
+}
+.pf-post-edit__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--pf-space-2) var(--pf-space-3);
+}
+.pf-post-edit__buttons {
+  display: flex;
+  gap: var(--pf-space-2);
+  margin-left: auto;
+}
+.pf-post-reply .pf-post-edit {
+  margin-top: var(--pf-space-1);
+}
+
+/* The Edited label: text paired with the time (never colour alone); wraps with the head like the time. */
+.pf-post__edited {
+  font-size: 0.88rem;
+}
+.pf-post__edited time,
+.pf-post-reply__edited time {
+  cursor: help;
+}
+.pf-post-reply__head > span[aria-hidden="true"] {
+  color: var(--pf-muted);
+}
+
+/* Edit: secondary (a ghost button on cards, a link button in replies). */
+.pf-post__edit[aria-expanded="true"],
+.pf-post-reply__edit[aria-expanded="true"] {
+  color: var(--pf-text);
+}
+
+/* The admin note after the quote of a post or reply edited after it was reported. */
+.pf-report-row__edited {
+  margin: 0 0 4px;
+}
+
+@media (max-width: 640px) {
+  .pf-post-edit__foot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .pf-post-edit__buttons {
+    justify-content: flex-end;
+  }
+  .pf-post-edit__image {
+    gap: var(--pf-space-2);
+  }
+  .pf-post-edit__describe {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--pf-hit);
+  }
+  /* .pf-post__edit is a .pf-btn (44 px at this width, UI-POLISH-1); the reply's Edit link keeps the F040 hit area. */
+}

@@ -85,6 +85,29 @@ function gameLink(gameId: string | null | undefined): string | null {
   return gameId ? `/games/${encodeURIComponent(gameId)}` : null;
 }
 
+/** F053 section 0.9: a post or reply report quotes the whole reported text when the server kept it. */
+function reportedText(r: Report): string {
+  return typeof r.targetText === "string" && r.targetText ? r.targetText : r.targetPreview;
+}
+
+/** F053 section 0.9: the target was edited after the report was made. */
+function editedAfterReport(r: Report): boolean {
+  if (typeof r.targetEditedAt !== "string" || !r.targetEditedAt) return false;
+  const edited = Date.parse(r.targetEditedAt);
+  const reported = Date.parse(r.createdAt);
+  return !Number.isNaN(edited) && !Number.isNaN(reported) && edited > reported;
+}
+
+/** The note after the quote of an edited post or reply (`View post` / `View in context` is the link's text). */
+function EditedAfterReport({ report, linkText }: { report: Report; linkText: string }) {
+  if (!editedAfterReport(report)) return null;
+  return (
+    <p className="pf-report-row__edited pf-small pf-muted">
+      Edited after it was reported. The quote is the reported text; {linkText} shows the current one.
+    </p>
+  );
+}
+
 function reasonLabel(r: Report["reason"]): string {
   return REPORT_REASONS.find((x) => x.value === r)?.label ?? r;
 }
@@ -177,7 +200,8 @@ function ReportRow({ report, onResolved }: { report: Report; onResolved: (r: Rep
                 <img src={resolveUrl(report.targetImageUrl) ?? undefined} alt="Reported post image" width={120} />
               </a>
               <div>
-                <blockquote className="pf-report-row__quote">{report.targetPreview}</blockquote>
+                <blockquote className="pf-report-row__quote">{reportedText(report)}</blockquote>
+                <EditedAfterReport report={report} linkText="View post" />
                 <Link to={postPath(report.targetId)} className="pf-small">
                   View post →
                 </Link>
@@ -185,7 +209,8 @@ function ReportRow({ report, onResolved }: { report: Report; onResolved: (r: Rep
             </div>
           ) : (
             <>
-              <blockquote className="pf-report-row__quote">{report.targetPreview}</blockquote>
+              <blockquote className="pf-report-row__quote">{reportedText(report)}</blockquote>
+              <EditedAfterReport report={report} linkText="View post" />
               <Link to={postPath(report.targetId)} className="pf-small">
                 View post →
               </Link>
@@ -193,7 +218,8 @@ function ReportRow({ report, onResolved }: { report: Report; onResolved: (r: Rep
           )
         ) : report.targetType === "postReply" ? (
           <>
-            <blockquote className="pf-report-row__quote">{report.targetPreview}</blockquote>
+            <blockquote className="pf-report-row__quote">{reportedText(report)}</blockquote>
+            <EditedAfterReport report={report} linkText="View in context" />
             {/* F031: the permalink opens the post with the reply highlighted and focused. */}
             {typeof report.targetPostId === "string" && report.targetPostId && (
               <Link to={postReplyPath(report.targetPostId, report.targetId)} className="pf-small">

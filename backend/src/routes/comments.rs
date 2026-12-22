@@ -691,6 +691,7 @@ pub async fn create_comment(
         ),
         mentioned,
         &skip,
+        Dedupe::None,
     )
     .await;
     let viewer = Viewer {

@@ -93,6 +93,14 @@ describe("PostReplyItem F042b: Block", () => {
     expect(b.getAttribute("aria-haspopup")).toBe("dialog");
   });
 
+  it("your own reply (F053): heart, Reply, Edit, Delete; no Block or Report", async () => {
+    await setup([reply("r1", { author: miaRef, hearts: 2, myHeart: false, canDelete: true, canEdit: true })]);
+    const names = Array.from(row("r1").querySelectorAll<HTMLElement>(":scope > button, :scope > span.pf-heart")).map((b) =>
+      b.classList.contains("pf-heart") ? "heart" : b.textContent!.trim(),
+    );
+    expect(names).toEqual(["heart", "Reply", "Edit", "Delete"]);
+  });
+
   it("hidden on your own reply", async () => {
     await setup([reply("r1", { author: miaRef, canDelete: true })]);
     expect(row("r1").textContent).toContain("Delete");

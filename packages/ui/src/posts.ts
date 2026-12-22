@@ -5,6 +5,7 @@
 import type { Post, PostAttachmentType, PostImage, PostReply, UserRef } from "./api/types";
 import { resolvedMentions } from "./mentions";
 import { isForbiddenLabelCodePoint, isSafeProfileUrl } from "./profile";
+import { formatDateTime } from "./util";
 
 /** Code points per post (server: 1-500). */
 export const POST_BODY_MAX = 500;
@@ -312,6 +313,76 @@ export function validateAltText(raw: string): string | null {
     if (isForbiddenLabelCodePoint(ch.codePointAt(0)!)) return POST_CHARS_MESSAGE;
   }
   return null;
+}
+
+// ---------- F053: editing posts and replies ----------
+
+/** The note in the post editor for posts with images or an attachment (spec section 0.11 item 3). */
+export const EDIT_IMAGES_NOTE = "To change images or the attachment, delete the post and post it again.";
+export const POST_UPDATED_TOAST = "Post updated";
+export const REPLY_UPDATED_TOAST = "Reply updated";
+/** Help (topic `posts`, section 0.16), after the mentions entry. */
+export const EDIT_HELP_QUESTION = "Can I edit a post or reply?";
+export const EDIT_HELP_ANSWER =
+  "Yes, for 24 hours after posting. Choose Edit under your post or reply to change its text, or the descriptions of its images. Edited posts and replies show Edited. To change images or what's attached, delete the post and post it again. If you mention someone new, they get a notification; if you remove a mention they haven't seen yet, it disappears from their notifications.";
+
+/** The item was edited: `editedAt` is a non-empty string (older servers omit it: no label). */
+export function isEdited(item: { editedAt?: string | null } | null | undefined): boolean {
+  return !!item && typeof item.editedAt === "string" && item.editedAt.length > 0;
+}
+
+/** The Edited label's tooltip: `Edited {formatDateTime(iso)}`. */
+export function editedTitle(iso: string): string {
+  const when = formatDateTime(iso);
+  return when ? `Edited ${when}` : "Edited";
+}
+
+/**
+ * Spec section 0.4 on the client: does saving the editor change anything? True when the normalised text differs from
+ * the stored body, or a description in `alts` (image id -> new alt, compared trimmed) differs from the stored one.
+ * Ids that aren't among `stored.images` are ignored.
+ */
+export function postEditChanged(
+  stored: { body: string; images?: readonly Pick<PostImage, "id" | "alt">[] | null },
+  text: string,
+  alts?: Readonly<Record<string, string>> | null,
+): boolean {
+  if (normalizePostBody(text) !== (typeof stored.body === "string" ? stored.body : "")) return true;
+  return changedAlts(stored, alts).length > 0;
+}
+
+function editedTime(item: { editedAt?: string | null }): number {
+  if (typeof item.editedAt !== "string" || !item.editedAt) return -Infinity;
+  const t = Date.parse(item.editedAt);
+  return Number.isNaN(t) ? -Infinity : t;
+}
+
+/**
+ * Spec section 0.14: a card shows whichever of its prop and its locally saved copy (same id) has the later `editedAt`;
+ * a tie, a missing copy or another id keep the prop (so a parent refetch with a newer edit wins).
+ */
+export function latestEdit<T extends { id: string; editedAt?: string | null }>(prop: T, saved: T | null | undefined): T {
+  if (!saved || saved.id !== prop.id) return prop;
+  return editedTime(saved) > editedTime(prop) ? saved : prop;
+}
+
+/**
+ * The `EditPostRequest.images` entries: the stored images (in order) whose description in `alts` differs from the
+ * stored one, with the trimmed new description.
+ */
+export function changedAlts(
+  stored: { images?: readonly Pick<PostImage, "id" | "alt">[] | null },
+  alts?: Readonly<Record<string, string>> | null,
+): { id: string; alt: string }[] {
+  if (!alts) return [];
+  const images = Array.isArray(stored.images) ? stored.images : [];
+  const out: { id: string; alt: string }[] = [];
+  for (const img of images) {
+    if (!Object.prototype.hasOwnProperty.call(alts, img.id)) continue;
+    const next = (alts[img.id] ?? "").trim();
+    if (next !== (img.alt ?? "")) out.push({ id: img.id, alt: next });
+  }
+  return out;
 }
 
 /** The composer's Post button state (spec section 0.11). `pending` = queued + uploading tiles. */

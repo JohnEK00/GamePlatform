@@ -89,6 +89,8 @@ import type {
   PostImageUpload,
   PostReply,
   CreatePostReplyRequest,
+  EditPostRequest,
+  EditPostReplyRequest,
   PostHeartResponse,
   PostReplyHeartResponse,
   FollowListUser,
@@ -880,6 +882,17 @@ export class ApiClient {
   /** The reply's author, the post's author or an admin. 204. */
   deletePostReply(id: string): Promise<void> {
     return this.request(`/api/post-replies/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+  /**
+   * F053: the author edits their post (body and image descriptions) for 24 hours after posting. 200 `Post` (without
+   * `notificationsMuted`); 409 `conflict` when `baseEditedAt` is stale.
+   */
+  editPost(id: string, req: EditPostRequest): Promise<Post> {
+    return this.request(`/api/posts/${encodeURIComponent(id)}`, { method: "PATCH", json: req });
+  }
+  /** F053: the author edits their reply for 24 hours after posting. 200 `PostReply`. */
+  editPostReply(id: string, req: EditPostReplyRequest): Promise<PostReply> {
+    return this.request(`/api/post-replies/${encodeURIComponent(id)}`, { method: "PATCH", json: req });
   }
   /** Heart a post (idempotent). 422 on your own post. */
   heartPost(id: string): Promise<PostHeartResponse> {

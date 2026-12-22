@@ -1,15 +1,17 @@
-import { useId, useMemo, useRef, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { Post, UserRef } from "../api/types";
 import { mentionPath } from "../mentions";
 import { useApi } from "../context/config";
 import { useAuth } from "../context/auth";
 import { useToast } from "../context/toast";
-import { hasPostSocial, linkifyPost, postPath, repliesLinkLabel, repliesLinkText } from "../posts";
+import { hasPostSocial, latestEdit, linkifyPost, postPath, repliesLinkLabel, repliesLinkText } from "../posts";
 import { errorMessage, formatDate, timeAgo } from "../util";
 import { blockedItemKey } from "../blocks";
 import { BlockedItem, BlockItemButton, useBlockedCollapse } from "./Block";
+import { EditedLabel } from "./EditedLabel";
 import { MutePostButton } from "./MutePostButton";
+import { PostEditForm } from "./PostEditForm";
 import { Avatar, ConfirmDialog, Skeleton } from "./common";
 import { HeartButton, type HeartState } from "./HeartButton";
 import { PostAttachmentCard } from "./PostAttachmentCard";
@@ -46,6 +48,11 @@ export type PostCardProps = {
   post: Post;
   /** Called after a successful delete (the toast has shown). The caller removes the card and moves focus. */
   onDeleted?: (post: Post) => void;
+  /**
+   * F053: called with the saved post after an edit (the server's response, without `notificationsMuted`). The card
+   * keeps its own saved copy too, so lists don't have to handle it.
+   */
+  onUpdated?: (post: Post) => void;
   /** Feed item id: adds `data-kind="postCreated" data-feed-id` (the feed's focus rule finds items by it). */
   feedId?: string;
   /**
@@ -78,9 +85,19 @@ export function PostCard(props: PostCardProps) {
   return <PostCardView {...props} rootRef={focusRef} />;
 }
 
+/**
+ * F040 section 0.4: `notificationsMuted` comes only from `GET /api/posts/{id}`. A post from another response (lock,
+ * pin, edit) keeps the previous value.
+ */
+function keepMuted(prev: Post, next: Post): Post {
+  if (typeof next.notificationsMuted === "boolean" || typeof prev.notificationsMuted !== "boolean") return next;
+  return { ...next, notificationsMuted: prev.notificationsMuted };
+}
+
 function PostCardView({
-  post,
+  post: postProp,
   onDeleted,
+  onUpdated,
   feedId,
   inThread = false,
   hideAttachment = false,
@@ -93,11 +110,49 @@ function PostCardView({
   const toast = useToast();
   const { user } = useAuth();
   const whoId = useId();
+  const editFormId = useId();
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pinConfirm, setPinConfirm] = useState(false);
   const [pinBusy, setPinBusy] = useState(false);
   const pinBusyRef = useRef(false);
+  // F053 section 0.14: the latest saved copy (so every list works without changes) and the editor.
+  const [saved, setSaved] = useState<Post | null>(null);
+  const [editing, setEditing] = useState(false);
+  const editRef = useRef<HTMLButtonElement | null>(null);
+  const articleRef = useRef<HTMLElement | null>(null);
+  const pendingFocus = useRef<"edit" | "article" | null>(null);
+  const setRoot = useCallback(
+    (el: HTMLElement | null) => {
+      articleRef.current = el;
+      rootRef?.(el);
+    },
+    [rootRef],
+  );
+  const latest = latestEdit(postProp, saved);
+  const post = latest === postProp ? postProp : keepMuted(postProp, latest);
+
+  // F053 section 0.13: after Save, Cancel or Escape, focus goes back to Edit once the actions row is back (or to the
+  // article when the post can no longer be edited).
+  useLayoutEffect(() => {
+    const req = pendingFocus.current;
+    if (!req || editing) return;
+    pendingFocus.current = null;
+    const target = req === "edit" && editRef.current ? editRef.current : articleRef.current;
+    target?.focus();
+  });
+
+  const closeEditor = (next: Post | null) => {
+    const current = next ?? post;
+    pendingFocus.current = current.canEdit === true ? "edit" : "article";
+    setEditing(false);
+  };
+
+  const onEditSaved = (next: Post) => {
+    setSaved(next);
+    closeEditor(next);
+    onUpdated?.(next);
+  };
 
   const author = post.author;
   const name = author.displayName || author.username;
@@ -130,6 +185,8 @@ function PostCardView({
   const showPin = !!pinControl && isAuthor;
   // F040 section 0.7: the permalink only, signed in, and only when the server sent the field.
   const showMute = inThread && !!user && typeof post.notificationsMuted === "boolean";
+  // F053 section 0.2: only when the server says so (older servers omit it); the client runs no timers.
+  const showEdit = post.canEdit === true;
 
   /** F045 section 0.8: pin (`on`) or unpin; the dialog (if open) closes either way. */
   const doPin = async (on: boolean) => {
@@ -161,7 +218,7 @@ function PostCardView({
   const feedAttrs = feedId !== undefined ? { "data-kind": "postCreated", "data-feed-id": feedId } : {};
 
   return (
-    <article ref={rootRef} className={`pf-post${pinned ? " pf-post--pinned" : ""}`} tabIndex={-1} aria-labelledby={whoId} data-post-id={post.id} {...feedAttrs}>
+    <article ref={setRoot} className={`pf-post${pinned ? " pf-post--pinned" : ""}`} tabIndex={-1} aria-labelledby={whoId} data-post-id={post.id} {...feedAttrs}>
       {pinned && (
         <p className="pf-post__pinned pf-muted pf-small">
           <span aria-hidden="true">{PIN}</span> Pinned
@@ -183,13 +240,21 @@ function PostCardView({
               {timeAgo(post.createdAt)}
             </time>
           </Link>
+          <EditedLabel editedAt={post.editedAt} className="pf-post__edited" />
         </div>
       </div>
-      {/* F038 section 0.8: head, body (omitted when empty), images, attachment, actions. */}
-      {post.body ? <PostBody body={post.body} mentions={post.mentions} /> : null}
-      <PostImages post={post} />
+      {/* F038 section 0.8: head, body (omitted when empty), images, attachment, actions. F053: the editor replaces the
+          body and images, and the actions row is hidden while it is open. */}
+      {editing ? (
+        <PostEditForm kind="post" id={editFormId} item={post} onSaved={onEditSaved} onCancel={() => closeEditor(null)} />
+      ) : (
+        <>
+          {post.body ? <PostBody body={post.body} mentions={post.mentions} /> : null}
+          <PostImages post={post} />
+        </>
+      )}
       {post.attachment && !hideAttachment ? <PostAttachmentCard attachment={post.attachment} /> : null}
-      {(social || canDelete || showReport || showPin || showMute) && (
+      {!editing && (social || canDelete || showReport || showPin || showMute || showEdit) && (
         <div className={`pf-post__actions${social ? " pf-post__actions--social" : ""}`}>
           {social && (
             <HeartButton
@@ -205,6 +270,20 @@ function PostCardView({
             </Link>
           )}
           {showMute && <MutePostButton postId={post.id} muted={post.notificationsMuted} authorName={name} />}
+          {/* F053 section 0.13: after Mute post, before Pin. */}
+          {showEdit && (
+            <button
+              ref={editRef}
+              type="button"
+              className="pf-btn pf-btn--ghost pf-btn--sm pf-post__edit"
+              aria-label="Edit your post"
+              aria-expanded={editing}
+              aria-controls={editing ? editFormId : undefined}
+              onClick={() => setEditing(true)}
+            >
+              Edit
+            </button>
+          )}
           {showPin && (
             <button
               type="button"

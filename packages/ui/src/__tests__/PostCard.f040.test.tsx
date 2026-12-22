@@ -22,6 +22,7 @@ const actions = () =>
     if (el.classList.contains("pf-heart")) return "heart";
     if (el.classList.contains("pf-post__replies")) return "replies";
     if (el.classList.contains("pf-post__mute")) return "mute";
+    if (el.classList.contains("pf-post__edit")) return "edit";
     if (el.classList.contains("pf-post__pin")) return "pin";
     if (el.classList.contains("pf-post__block")) return "block";
     return el.textContent!.replace(/[^A-Za-z]/g, "");
@@ -51,11 +52,15 @@ describe("PostCard F040: Mute post", () => {
     expect(document.querySelector(".pf-post__mute")).toBeNull();
   });
 
-  it("your own post on the permalink: heart, Mute post, Pin, Delete (no Block)", async () => {
+  it("your own post on the permalink: heart, Mute post, Edit (F053), Pin, Delete (no Block)", async () => {
     const { client } = blockClient(miaUser);
     // Your own heart is a static count (shown only above 0).
-    const mine = socialPost("p1", { author: miaRef, canDelete: true, notificationsMuted: true, hearts: 2 });
-    await renderWith(client, <PostCard post={mine} inThread pinControl={{ replaces: false, onChange: () => {} }} />, "/p/p1", miaUser);
+    const mine = socialPost("p1", { author: miaRef, canDelete: true, canEdit: true, notificationsMuted: true, hearts: 2 });
+    const r = await renderWith(client, <PostCard post={mine} inThread pinControl={{ replaces: false, onChange: () => {} }} />, "/p/p1", miaUser);
+    expect(actions()).toEqual(["heart", "mute", "edit", "pin", "Delete"]);
+    r.unmount();
+    // After the 24-hour window (canEdit false) the F040 order is unchanged.
+    await renderWith(client, <PostCard post={{ ...mine, canEdit: false }} inThread pinControl={{ replaces: false, onChange: () => {} }} />, "/p/p1", miaUser);
     expect(actions()).toEqual(["heart", "mute", "pin", "Delete"]);
     expect(screen.getByRole("button", { name: "Unmute post by Mia" }).textContent).toBe("Unmute post");
   });

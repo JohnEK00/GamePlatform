@@ -3268,7 +3268,7 @@ type Report = {
 
 **`PATCH /api/posts/{id}`**, checked in this order:
 1. Auth → 401.
-2. JSON → 400 `bad_request` (malformed, or `body` missing or not a string).
+2. Malformed JSON → 400 `bad_request`. Not an object, `body` missing, or a field with the wrong JSON type → 422 `validation` (JSON extractor), as for create.
 3. Unknown post → 404 `not_found` `Post not found`.
 4. The caller isn't the author → 403 `forbidden` (admins included).
 5. `Limit::PostEdit` → 429 `rate_limited` with `Retry-After`.
@@ -3287,7 +3287,7 @@ Images can't be added, removed or reordered, and the attachment can't change. A 
 
 **`PATCH /api/post-replies/{id}`**, checked in this order:
 1. Auth → 401.
-2. JSON → 400.
+2. Malformed JSON → 400 `bad_request`. Not an object, `body` missing, or a field with the wrong JSON type → 422 `validation` (JSON extractor), as for create.
 3. Unknown reply → 404 `not_found` `Reply not found`.
 4. The caller isn't the reply's author → 403 `forbidden` (admins and the post's author included).
 5. `Limit::PostEdit` → 429.

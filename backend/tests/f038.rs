@@ -1600,10 +1600,15 @@ async fn f038_query_plans_with_statistics() {
         }
         let report_join =
             "SEARCH pi USING INDEX idx_post_images_post_pos (post_id=? AND position=?) LEFT-JOIN";
+        // F053: the reported post's and reply's `edited_at`, by primary key.
+        let report_tp = "SEARCH tp USING INDEX sqlite_autoindex_posts_1 (id=?) LEFT-JOIN";
+        let report_tr = "SEARCH tr USING INDEX sqlite_autoindex_post_replies_1 (id=?) LEFT-JOIN";
         for rid in ["r0", "r1", "nothing"] {
             let label = format!("report {rid}, opened {when}");
             let plan = plan_of(conn, &report_by_id_sql(), &[B::S(rid)]).await;
             exact(&plan, report_join, &label);
+            exact(&plan, report_tp, &label);
+            exact(&plan, report_tr, &label);
             no_image_scan(&plan, &label);
         }
         for status in [B::Null, B::S("open")] {
@@ -1615,6 +1620,8 @@ async fn f038_query_plans_with_statistics() {
             )
             .await;
             exact(&plan, report_join, &label);
+            exact(&plan, report_tp, &label);
+            exact(&plan, report_tr, &label);
             no_image_scan(&plan, &label);
         }
         // Regression: the profile page keeps its plan.

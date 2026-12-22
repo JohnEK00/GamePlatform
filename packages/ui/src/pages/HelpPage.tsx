@@ -5,6 +5,7 @@ import { useRouteFocusOptOut } from "../components/RouteFocus";
 import { HELP_BLOCK_HOW, HELP_BLOCK_WHAT } from "../blocks";
 import { MENTION_HELP_ANSWER, MENTION_HELP_QUESTION } from "../mentions";
 import { helpPath, isHelpTopicId, type HelpTopicId } from "../nav";
+import { EDIT_HELP_ANSWER, EDIT_HELP_QUESTION } from "../posts";
 import { useDocumentTitle } from "../util";
 
 export type HelpEntry = { q: string; a: ReactNode };
@@ -173,6 +174,8 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
       },
       // F046 section 0.13.
       { q: MENTION_HELP_QUESTION, a: MENTION_HELP_ANSWER },
+      // F053 section 0.16.
+      { q: EDIT_HELP_QUESTION, a: EDIT_HELP_ANSWER },
       // F040 section 0.14.
       {
         q: "How do I stop notifications from one post?",

@@ -5,14 +5,16 @@ import type { CreatePostReplyRequest, Post, PostReply } from "../api/types";
 import { useApi } from "../context/config";
 import { useAuth } from "../context/auth";
 import { useToast } from "../context/toast";
-import { isValidPostReply, normalizePostBody, POST_BODY_MAX, POST_REPLY_CAP, postLength, REPLY_LINES_MESSAGE, validatePostBody } from "../posts";
+import { isValidPostReply, latestEdit, normalizePostBody, POST_BODY_MAX, POST_REPLY_CAP, postLength, REPLY_LINES_MESSAGE, validatePostBody } from "../posts";
 import { errorMessage, formatDate, timeAgo } from "../util";
 import { blockedItemKey } from "../blocks";
 import { BlockedItem, BlockItemButton, useBlockedCollapse } from "./Block";
 import { Alert, Avatar, ConfirmDialog, LoadError, Spinner } from "./common";
 import { HeartButton, type HeartState } from "./HeartButton";
 import { describedBy as joinIds, useMentionAutocomplete } from "./MentionAutocomplete";
+import { EditedLabel } from "./EditedLabel";
 import { PostBody } from "./PostCard";
+import { PostEditForm } from "./PostEditForm";
 import { ReportButton } from "./Report";
 
 /** The server's 422 message for a reply on a locked post (API § F031). */
@@ -59,6 +61,8 @@ export type PostReplyItemProps = {
   onReply?: (reply: PostReply) => void;
   /** Called after a successful delete (the toast has shown). The thread removes the reply and moves focus. */
   onDeleted?: (reply: PostReply) => void;
+  /** F053: called with the saved reply after an edit (the thread replaces it in its list). */
+  onUpdated?: (reply: PostReply) => void;
 };
 
 /**
@@ -81,11 +85,12 @@ export function PostReplyItem(props: PostReplyItemProps) {
 }
 
 function PostReplyView({
-  reply,
+  reply: replyProp,
   highlighted = false,
   canReply = false,
   onReply,
   onDeleted,
+  onUpdated,
   rootRef,
 }: PostReplyItemProps & { rootRef?: (el: HTMLElement | null) => void }) {
   const api = useApi();
@@ -93,6 +98,41 @@ function PostReplyView({
   const { user } = useAuth();
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
+  // F053: the editor, the latest saved copy and the focus return (spec sections 0.13 and 0.14).
+  const editFormId = useId();
+  const [saved, setSaved] = useState<PostReply | null>(null);
+  const [editing, setEditing] = useState(false);
+  const editRef = useRef<HTMLButtonElement | null>(null);
+  const articleRef = useRef<HTMLElement | null>(null);
+  const pendingFocus = useRef<"edit" | "article" | null>(null);
+  const setRoot = useCallback(
+    (el: HTMLElement | null) => {
+      articleRef.current = el;
+      rootRef?.(el);
+    },
+    [rootRef],
+  );
+  const reply = latestEdit(replyProp, saved);
+  const showEdit = reply.canEdit === true;
+
+  useLayoutEffect(() => {
+    const req = pendingFocus.current;
+    if (!req || editing) return;
+    pendingFocus.current = null;
+    const target = req === "edit" && editRef.current ? editRef.current : articleRef.current;
+    target?.focus();
+  });
+
+  const closeEditor = (next: PostReply | null) => {
+    pendingFocus.current = (next ?? reply).canEdit === true ? "edit" : "article";
+    setEditing(false);
+  };
+
+  const onEditSaved = (next: PostReply) => {
+    setSaved(next);
+    closeEditor(next);
+    onUpdated?.(next);
+  };
 
   const name = nameOf(reply.author);
   const profile = `/u/${encodeURIComponent(reply.author.username)}`;
@@ -120,7 +160,7 @@ function PostReplyView({
 
   return (
     <article
-      ref={rootRef}
+      ref={setRoot}
       id={`reply-${reply.id}`}
       className={`pf-post-reply${highlighted ? " pf-post-reply--highlight" : ""}`}
       tabIndex={-1}
@@ -138,13 +178,19 @@ function PostReplyView({
           <Link to={reply.path} className="pf-post-reply__time pf-muted pf-small" title={`${formatDate(reply.createdAt)} · link to this reply`}>
             <time dateTime={reply.createdAt}>{timeAgo(reply.createdAt)}</time>
           </Link>
+          <EditedLabel editedAt={reply.editedAt} className="pf-post-reply__edited pf-small" />
           {reply.replyTo && (
             <span className="pf-post-reply__replyto pf-muted pf-small">
               Replying to <Link to={`/u/${encodeURIComponent(reply.replyTo.username)}`}>@{reply.replyTo.username}</Link>
             </span>
           )}
         </div>
-        <PostBody body={reply.body} mentions={reply.mentions} />
+        {editing ? (
+          <PostEditForm kind="reply" id={editFormId} item={reply} onSaved={onEditSaved} onCancel={() => closeEditor(null)} />
+        ) : (
+          <PostBody body={reply.body} mentions={reply.mentions} />
+        )}
+        {!editing && (
         <div className="pf-post-reply__actions">
           {hasHeart && (
             <HeartButton
@@ -171,6 +217,20 @@ function PostReplyView({
               Reply
             </button>
           )}
+          {/* F053 section 0.13: after Reply, before Delete. */}
+          {showEdit && (
+            <button
+              ref={editRef}
+              type="button"
+              className="pf-linkbtn pf-post-reply__edit"
+              aria-label="Edit your reply"
+              aria-expanded={editing}
+              aria-controls={editing ? editFormId : undefined}
+              onClick={() => setEditing(true)}
+            >
+              Edit
+            </button>
+          )}
           {reply.canDelete && (
             <button
               type="button"
@@ -190,6 +250,7 @@ function PostReplyView({
             </ReportButton>
           )}
         </div>
+        )}
       </div>
       <ConfirmDialog
         open={confirm}
@@ -541,6 +602,12 @@ export function PostThread({ post, onPostChange, replyId = null }: PostThreadPro
     }
   };
 
+  /** F053 section 0.14: an edited reply replaces its old copy (the order is unchanged). */
+  const onReplyUpdated = (reply: PostReply) => {
+    setReplies((list) => (list ? list.map((r) => (r.id === reply.id ? reply : r)) : list));
+    setReplyTarget((t) => (t && t.id === reply.id ? reply : t));
+  };
+
   const onDeleted = (reply: PostReply) => {
     const list = repliesRef.current ?? [];
     const index = list.findIndex((r) => r.id === reply.id);
@@ -580,7 +647,14 @@ export function PostThread({ post, onPostChange, replyId = null }: PostThreadPro
           <ol className="pf-post-thread__list">
             {replies.map((r) => (
               <li key={r.id}>
-                <PostReplyItem reply={r} highlighted={r.id === replyId} canReply={showForm} onReply={onReply} onDeleted={onDeleted} />
+                <PostReplyItem
+                  reply={r}
+                  highlighted={r.id === replyId}
+                  canReply={showForm}
+                  onReply={onReply}
+                  onDeleted={onDeleted}
+                  onUpdated={onReplyUpdated}
+                />
               </li>
             ))}
           </ol>

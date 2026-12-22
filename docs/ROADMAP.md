@@ -296,7 +296,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F052 | Feed and comments cost: an (actor, kind, id) index for the feed, comment counts from existing indexes (folded into F049) | S | shipped |
 | F042b | Block users, part 2: block from posts, replies and comments; hide blocked curators' collections; `Blocked` on follower lists (F042 follow-up; one round with F040) | S | shipped |
 | F040 | Post threads 2: mute a post's notifications and hearts on replies (with F042b) | S | shipped |
-| F053 | Edit posts and replies: a 24-hour edit window with an `Edited` label, mentions re-resolved | S | specced |
+| F053 | Edit posts and replies: a 24-hour edit window with an `Edited` label, mentions re-resolved | S | shipped |
 | F054 | #tags in posts: link `#tag` to tag pages, and a Posts section on tag pages | M | proposed |
 | F055 | Saved posts: bookmark posts privately and read them on a `/me/saved` page | S | proposed |
 | F056 | Item actions menu: one `⋯` menu for Report, Block, Mute and Pin on posts, replies and comments | S | proposed |
@@ -903,7 +903,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: the feed of a player who follows many people, and the comments of a busy game, load in a fraction of the time.
 - **Areas**: backend only (`routes/feed.rs`, `routes/comments.rs`, the index in `0035_f049.sql`, four plan-test index names).
 
-### F053: Edit posts and replies (S, specced 2026-12-22 → [spec](features/F053-edit-posts-and-replies.md); added 2026-12-18)
+### F053: Edit posts and replies (S, shipped 2026-12-22 → [spec](features/F053-edit-posts-and-replies.md); added 2026-12-18)
 - **Specced 2026-12-22.** Changes from the pitch:
   - **Own bucket:** `Limit::PostEdit` (30 per 10 min, shared by post and reply edits) instead of `Limit::Post`/`Limit::PostReply` tokens, so editing never uses up posting.
   - **Concurrency:** `baseEditedAt` in the request, 409 on a mismatch.

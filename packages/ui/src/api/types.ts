@@ -546,6 +546,16 @@ export type Report = {
    * as null).
    */
   targetPostId?: string | null;
+  /**
+   * F053: "post" and "postReply" reports created since F053: the whole body at report time ("" for an image-only
+   * post); null for other types and older reports. Older servers omit it (treat as null).
+   */
+  targetText?: string | null;
+  /**
+   * F053: "post" and "postReply" reports: the target's current `editedAt` while it exists; else null. Older servers
+   * omit it (treat as null).
+   */
+  targetEditedAt?: string | null;
 };
 
 export type CreateReportRequest = {
@@ -1113,6 +1123,13 @@ export type Post = {
    * (false when not, and when anonymous).
    */
   notificationsMuted?: boolean;
+  /**
+   * F053. Older servers omit them: no Edit, no label. The time of the last edit that changed something (RFC3339
+   * millis Z); null = never edited.
+   */
+  editedAt?: string | null;
+  /** F053. Older servers omit them: no Edit, no label. The viewer is the author and the 24-hour window is open. */
+  canEdit?: boolean;
 };
 
 /** F038: one image of a post. */
@@ -1174,6 +1191,13 @@ export type PostReply = {
   hearts?: number;
   /** F040. The viewer hearted the reply; false when anonymous. */
   myHeart?: boolean;
+  /** F053. Older servers omit them: no Edit, no label. As `Post.editedAt`. */
+  editedAt?: string | null;
+  /**
+   * F053. Older servers omit them: no Edit, no label. The viewer is the reply's author, the 24-hour window is open,
+   * and the post isn't locked (or the viewer is the post's author or an admin).
+   */
+  canEdit?: boolean;
 };
 
 /** F040: `PUT` / `DELETE /api/post-replies/{id}/heart`. The state and count after the request. */
@@ -1198,6 +1222,32 @@ export type CreatePostRequest = {
   collectionId?: string | null;
   /** F038: 0–4; null, absent and [] mean none. With at least one image the body may be empty. */
   images?: CreatePostImageRef[] | null;
+};
+
+/** F053: an image of `EditPostRequest.images` (only images whose description changes). */
+export type EditPostImageRef = {
+  /** One of the post's images. */
+  id: string;
+  /** The new description; null and absent mean "" (F038 alt rules). */
+  alt?: string | null;
+};
+
+/** F053: `PATCH /api/posts/{id}` (the author, for 24 hours after posting). */
+export type EditPostRequest = {
+  /** The whole new body (F030 body rules; may be "" when the post has images, F038). */
+  body: string;
+  /** Only the images whose alt changes; null, absent and [] mean none. At most 4. */
+  images?: EditPostImageRef[] | null;
+  /** The `editedAt` the editor was opened with; absent = null. A mismatch returns 409 `conflict`. */
+  baseEditedAt?: string | null;
+};
+
+/** F053: `PATCH /api/post-replies/{id}` (the reply's author, for 24 hours after posting). */
+export type EditPostReplyRequest = {
+  /** The whole new body (F030 body rules; never empty). */
+  body: string;
+  /** As `EditPostRequest.baseEditedAt`. */
+  baseEditedAt?: string | null;
 };
 
 // ---------- F033: Search ----------

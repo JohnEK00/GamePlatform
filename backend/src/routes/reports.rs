@@ -66,17 +66,31 @@ pub struct Report {
     /// F031: the post of a `post` or `postReply` report; null otherwise and for older rows of
     /// other types.
     pub target_post_id: Option<String>,
+    /// F053: `post` and `postReply` reports created since F053: the whole body at report time
+    /// (`""` for an image-only post); null for other types and older reports.
+    pub target_text: Option<String>,
+    /// F053: `post` and `postReply` reports: the target's current `editedAt` while it exists;
+    /// null otherwise.
+    pub target_edited_at: Option<String>,
 }
 
+/// F053: the F038 statement plus `target_text`, `target_edited_at` and the `tp` / `tr`
+/// primary-key `LEFT JOIN`s (ARCHITECTURE § F053 "Reports").
 const REPORT_SELECT: &str = "SELECT r.id, r.target_type, r.target_id, r.target_preview, \
      r.target_game_id, r.reason, r.details, r.status, r.resolution, r.created_at, \
-     r.resolved_at, r.target_post_id, u.id AS u_id, u.username AS u_username, u.display_name AS u_display_name, \
-     u.avatar_ext AS u_avatar_ext, u.avatar_version AS u_avatar_version, s.id AS s_id, \
-     s.ext AS s_ext, pi.id AS pi_id, pi.ext AS pi_ext \
+     r.resolved_at, r.target_post_id, r.target_text, \
+     COALESCE(tp.edited_at, tr.edited_at) AS target_edited_at, \
+     u.id AS u_id, u.username AS u_username, u.display_name AS u_display_name, \
+     u.avatar_ext AS u_avatar_ext, u.avatar_version AS u_avatar_version, \
+     s.id AS s_id, s.ext AS s_ext, pi.id AS pi_id, pi.ext AS pi_ext \
      FROM reports r JOIN users u ON u.id = r.reporter_id \
      LEFT JOIN screenshots s ON r.target_type = 'screenshot' AND s.id = r.target_id \
      LEFT JOIN post_images pi INDEXED BY idx_post_images_post_pos \
-       ON r.target_type = 'post' AND pi.post_id = r.target_id AND pi.position = 0";
+       ON r.target_type = 'post' AND pi.post_id = r.target_id AND pi.position = 0 \
+     LEFT JOIN posts tp INDEXED BY sqlite_autoindex_posts_1 \
+       ON r.target_type = 'post' AND tp.id = r.target_id \
+     LEFT JOIN post_replies tr INDEXED BY sqlite_autoindex_post_replies_1 \
+       ON r.target_type = 'postReply' AND tr.id = r.target_id";
 
 /// The report statement for one id (`?1`), for the F038 plan test.
 pub fn report_by_id_sql() -> String {
@@ -85,10 +99,23 @@ pub fn report_by_id_sql() -> String {
 
 /// The admin list page (`?1` status or NULL, `?2` limit, `?3` offset), for the F038 plan and
 /// cost tests.
+///
+/// F053: the page's rowids are picked first (`page`, the same filter, order, limit and offset
+/// on `reports` alone), and only those rows are joined. The filter can't use an index, so the
+/// page sorts every matching report; with the joins outside, the per-row `LEFT JOIN`s (the F038
+/// image and the F053 `tp`/`tr` probes) run for the page's rows only, not for every match
+/// before the sort (at 50,000 reports the old form went from 41 to 84 ms with the F053 joins).
 pub fn admin_reports_page_sql() -> String {
     format!(
-        "{REPORT_SELECT} WHERE (?1 IS NULL OR r.status = ?1) \
-         ORDER BY r.created_at DESC, r.rowid DESC LIMIT ?2 OFFSET ?3"
+        "{} ORDER BY r.created_at DESC, r.rowid DESC",
+        REPORT_SELECT.replacen(
+            "FROM reports r ",
+            "FROM (SELECT rowid AS page_rowid FROM reports \
+               WHERE (?1 IS NULL OR status = ?1) \
+               ORDER BY created_at DESC, rowid DESC LIMIT ?2 OFFSET ?3) page \
+             CROSS JOIN reports r ON r.rowid = page.page_rowid ",
+            1
+        )
     )
 }
 
@@ -125,6 +152,8 @@ fn report_from_row(row: &SqliteRow) -> Result<Report, sqlx::Error> {
         target_image_url,
         target_image_full_url,
         target_post_id: row.try_get("target_post_id")?,
+        target_text: row.try_get("target_text")?,
+        target_edited_at: row.try_get("target_edited_at")?,
     })
 }
 
@@ -173,115 +202,126 @@ pub async fn create_report(
     if !TARGET_TYPES.contains(&body.target_type.as_str()) {
         return Err(unknown_target_type());
     }
-    // F031: the third value is `target_post_id` (the post of a post / postReply report).
-    let (game_id, preview, post_id): (Option<String>, String, Option<String>) =
-        match body.target_type.as_str() {
-            "game" => {
-                let g = fetch_visible_game(&state, &body.target_id, Some(&user.id)).await?;
-                (Some(g.id), g.title, None)
-            }
-            "comment" => {
-                let row: Option<(String, String)> =
-                    sqlx::query_as("SELECT game_id, body FROM comments WHERE id = ?")
-                        .bind(&body.target_id)
-                        .fetch_optional(&state.db)
-                        .await?;
-                let (game_id, text) = row.ok_or_else(|| AppError::not_found("Comment"))?;
-                // The comment's game must be visible to the reporter.
-                fetch_visible_game(&state, &game_id, Some(&user.id))
-                    .await
-                    .map_err(|_| AppError::not_found("Comment"))?;
-                (
-                    Some(game_id),
-                    text.chars().take(PREVIEW_MAX).collect(),
-                    None,
-                )
-            }
-            "screenshot" => {
-                let row = sqlx::query(
-                    "SELECT s.game_id, s.caption, u.username, u.display_name FROM screenshots s \
+    // F031: the third value is `target_post_id` (the post of a post / postReply report). F053:
+    // the fourth is `target_text` (the whole stored body of a post / postReply).
+    let (game_id, preview, post_id, target_text): (
+        Option<String>,
+        String,
+        Option<String>,
+        Option<String>,
+    ) = match body.target_type.as_str() {
+        "game" => {
+            let g = fetch_visible_game(&state, &body.target_id, Some(&user.id)).await?;
+            (Some(g.id), g.title, None, None)
+        }
+        "comment" => {
+            let row: Option<(String, String)> =
+                sqlx::query_as("SELECT game_id, body FROM comments WHERE id = ?")
+                    .bind(&body.target_id)
+                    .fetch_optional(&state.db)
+                    .await?;
+            let (game_id, text) = row.ok_or_else(|| AppError::not_found("Comment"))?;
+            // The comment's game must be visible to the reporter.
+            fetch_visible_game(&state, &game_id, Some(&user.id))
+                .await
+                .map_err(|_| AppError::not_found("Comment"))?;
+            (
+                Some(game_id),
+                text.chars().take(PREVIEW_MAX).collect(),
+                None,
+                None,
+            )
+        }
+        "screenshot" => {
+            let row = sqlx::query(
+                "SELECT s.game_id, s.caption, u.username, u.display_name FROM screenshots s \
                  JOIN users u ON u.id = s.author_id WHERE s.id = ?",
-                )
-                .bind(&body.target_id)
-                .fetch_optional(&state.db)
-                .await?
-                .ok_or_else(|| AppError::not_found("Screenshot"))?;
-                let game_id: String = row.try_get("game_id")?;
-                let caption: String = row.try_get("caption")?;
-                fetch_visible_game(&state, &game_id, Some(&user.id))
-                    .await
-                    .map_err(|_| AppError::not_found("Screenshot"))?;
-                let preview = if caption.is_empty() {
-                    let display: String = row.try_get("display_name")?;
-                    let name = if display.trim().is_empty() {
-                        row.try_get::<String, _>("username")?
-                    } else {
-                        display
-                    };
-                    format!("Screenshot by {name}")
+            )
+            .bind(&body.target_id)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or_else(|| AppError::not_found("Screenshot"))?;
+            let game_id: String = row.try_get("game_id")?;
+            let caption: String = row.try_get("caption")?;
+            fetch_visible_game(&state, &game_id, Some(&user.id))
+                .await
+                .map_err(|_| AppError::not_found("Screenshot"))?;
+            let preview = if caption.is_empty() {
+                let display: String = row.try_get("display_name")?;
+                let name = if display.trim().is_empty() {
+                    row.try_get::<String, _>("username")?
                 } else {
-                    caption.chars().take(PREVIEW_MAX).collect()
+                    display
                 };
-                (Some(game_id), preview, None)
+                format!("Screenshot by {name}")
+            } else {
+                caption.chars().take(PREVIEW_MAX).collect()
+            };
+            (Some(game_id), preview, None, None)
+        }
+        // F008: the collection must be visible to the reporter (private → owner/admin only).
+        "collection" => {
+            let admin = is_admin(&state, Some(&user.id)).await?;
+            let c = load_collection(&state, &body.target_id, Some(&user.id), admin).await?;
+            (
+                None,
+                c.title.chars().take(PREVIEW_MAX).collect(),
+                None,
+                None,
+            )
+        }
+        // F028: a profile; usernames never change, so the preview stays accurate.
+        "user" => {
+            let row: Option<(String, String)> =
+                sqlx::query_as("SELECT id, username FROM users WHERE id = ?")
+                    .bind(&body.target_id)
+                    .fetch_optional(&state.db)
+                    .await?;
+            let (id, username) = row.ok_or_else(|| AppError::not_found("User"))?;
+            if id == user.id {
+                return Err(AppError::validation("You can't report yourself"));
             }
-            // F008: the collection must be visible to the reporter (private → owner/admin only).
-            "collection" => {
-                let admin = is_admin(&state, Some(&user.id)).await?;
-                let c = load_collection(&state, &body.target_id, Some(&user.id), admin).await?;
-                (None, c.title.chars().take(PREVIEW_MAX).collect(), None)
+            (None, format!("@{username}"), None, None)
+        }
+        // F030: posts are public; the preview is the body's first 140 code points.
+        "post" => {
+            let row: Option<(String, String)> =
+                sqlx::query_as("SELECT author_id, body FROM posts WHERE id = ?")
+                    .bind(&body.target_id)
+                    .fetch_optional(&state.db)
+                    .await?;
+            let (author_id, text) = row.ok_or_else(|| AppError::not_found("Post"))?;
+            if author_id == user.id {
+                return Err(AppError::validation("You can't report your own post"));
             }
-            // F028: a profile; usernames never change, so the preview stays accurate.
-            "user" => {
-                let row: Option<(String, String)> =
-                    sqlx::query_as("SELECT id, username FROM users WHERE id = ?")
-                        .bind(&body.target_id)
-                        .fetch_optional(&state.db)
-                        .await?;
-                let (id, username) = row.ok_or_else(|| AppError::not_found("User"))?;
-                if id == user.id {
-                    return Err(AppError::validation("You can't report yourself"));
-                }
-                (None, format!("@{username}"), None)
+            // F038: an image-only post has an empty body.
+            let preview = if text.is_empty() {
+                "Image post".to_string()
+            } else {
+                text.chars().take(PREVIEW_MAX).collect()
+            };
+            (None, preview, Some(body.target_id.clone()), Some(text))
+        }
+        // F031: replies are public like posts; the preview is the body's first 140 code points.
+        "postReply" => {
+            let row: Option<(String, String, String)> =
+                sqlx::query_as("SELECT post_id, author_id, body FROM post_replies WHERE id = ?")
+                    .bind(&body.target_id)
+                    .fetch_optional(&state.db)
+                    .await?;
+            let (post_id, author_id, text) = row.ok_or_else(|| AppError::not_found("Reply"))?;
+            if author_id == user.id {
+                return Err(AppError::validation("You can't report your own reply"));
             }
-            // F030: posts are public; the preview is the body's first 140 code points.
-            "post" => {
-                let row: Option<(String, String)> =
-                    sqlx::query_as("SELECT author_id, body FROM posts WHERE id = ?")
-                        .bind(&body.target_id)
-                        .fetch_optional(&state.db)
-                        .await?;
-                let (author_id, text) = row.ok_or_else(|| AppError::not_found("Post"))?;
-                if author_id == user.id {
-                    return Err(AppError::validation("You can't report your own post"));
-                }
-                // F038: an image-only post has an empty body.
-                let preview = if text.is_empty() {
-                    "Image post".to_string()
-                } else {
-                    text.chars().take(PREVIEW_MAX).collect()
-                };
-                (None, preview, Some(body.target_id.clone()))
-            }
-            // F031: replies are public like posts; the preview is the body's first 140 code points.
-            "postReply" => {
-                let row: Option<(String, String, String)> = sqlx::query_as(
-                    "SELECT post_id, author_id, body FROM post_replies WHERE id = ?",
-                )
-                .bind(&body.target_id)
-                .fetch_optional(&state.db)
-                .await?;
-                let (post_id, author_id, text) = row.ok_or_else(|| AppError::not_found("Reply"))?;
-                if author_id == user.id {
-                    return Err(AppError::validation("You can't report your own reply"));
-                }
-                (
-                    None,
-                    text.chars().take(PREVIEW_MAX).collect(),
-                    Some(post_id),
-                )
-            }
-            _ => return Err(unknown_target_type()),
-        };
+            (
+                None,
+                text.chars().take(PREVIEW_MAX).collect(),
+                Some(post_id),
+                Some(text),
+            )
+        }
+        _ => return Err(unknown_target_type()),
+    };
 
     let existing: Option<(String,)> = sqlx::query_as(
         "SELECT id FROM reports WHERE reporter_id = ? AND target_type = ? AND target_id = ? \
@@ -301,8 +341,8 @@ pub async fn create_report(
     let id = uuid::Uuid::new_v4().to_string();
     sqlx::query(
         "INSERT INTO reports (id, target_type, target_id, target_game_id, target_preview, \
-         reason, details, reporter_id, status, created_at, target_post_id) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)",
+         reason, details, reporter_id, status, created_at, target_post_id, target_text) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)",
     )
     .bind(&id)
     .bind(&body.target_type)
@@ -314,6 +354,7 @@ pub async fn create_report(
     .bind(&user.id)
     .bind(now_rfc3339())
     .bind(&post_id)
+    .bind(&target_text)
     .execute(&state.db)
     .await?;
     Ok((StatusCode::CREATED, Json(load_report(&state, &id).await?)))

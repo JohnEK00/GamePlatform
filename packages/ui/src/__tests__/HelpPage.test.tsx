@@ -93,15 +93,30 @@ describe("HelpPage (F037)", () => {
     expect(text.indexOf("What happens when I block someone?")).toBeLessThan(text.indexOf(what));
   });
 
-  // F040 section 0.14 appends two entries after it, so it is now the third from last.
+  // F040 section 0.14 appends two entries after it, and F053 section 0.16 inserts one right after it, so it is now
+  // the fourth from last.
   it("F046: the mentions entry follows How do I control notifications?, verbatim", async () => {
     await setup();
     const section = document.querySelector<HTMLElement>('section[aria-labelledby="help-posts"]')!;
     const answer =
       "Type @ and the start of a username in a post, reply or comment, then choose a person from the list. They get a notification unless they've turned off Mentions of me in Settings, and the name links to their profile. Only the first 5 people you mention in each post, reply or comment are linked and notified. People who blocked you, or whom you blocked, aren't notified and aren't suggested.";
     const qs = Array.from(section.querySelectorAll("h3")).map((h) => h.textContent);
-    expect(qs.slice(-4, -1)).toEqual(["How do I control notifications?", "How do @mentions work?", "How do I stop notifications from one post?"]);
+    expect(qs.slice(-5, -2)).toEqual(["How do I control notifications?", "How do @mentions work?", "Can I edit a post or reply?"]);
     expect(within(section).getByText(answer)).toBeTruthy();
+  });
+
+  it("F053: the edit entry follows the mentions entry, verbatim", async () => {
+    await setup();
+    const section = document.querySelector<HTMLElement>('section[aria-labelledby="help-posts"]')!;
+    const hs = Array.from(section.querySelectorAll("h3"));
+    const q = "Can I edit a post or reply?";
+    const at = hs.findIndex((h) => h.textContent === q);
+    expect(at).toBeGreaterThan(0);
+    expect(hs[at - 1].textContent).toBe("How do @mentions work?");
+    expect(hs[at + 1].textContent).toBe("How do I stop notifications from one post?");
+    expect(hs[at].nextElementSibling!.textContent).toBe(
+      "Yes, for 24 hours after posting. Choose Edit under your post or reply to change its text, or the descriptions of its images. Edited posts and replies show Edited. To change images or what's attached, delete the post and post it again. If you mention someone new, they get a notification; if you remove a mention they haven't seen yet, it disappears from their notifications.",
+    );
   });
 
   it("F040: the post mute and reply heart entries close the posts topic, verbatim and in order", async () => {
@@ -144,6 +159,8 @@ describe("HelpPage (F037)", () => {
       "How do I control notifications?",
       // F046 section 0.13.
       "How do @mentions work?",
+      // F053 section 0.16.
+      "Can I edit a post or reply?",
       // F040 section 0.14.
       "How do I stop notifications from one post?",
       "Can I heart a reply?",

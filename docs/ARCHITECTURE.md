@@ -3470,7 +3470,7 @@ There is one migration, `0037_f053.sql`, after which the next free number become
   UPDATE post_replies SET body = ?2, edited_at = ?3 WHERE id = ?1;
   ```
   - **Edit transaction** (`BEGIN IMMEDIATE`, so the row read and the write see the same state and a concurrent edit waits under `busy_timeout`): row read → 404 / window 422 / (replies) lock 422 / `edited_at IS NOT ?base` → 409 → (posts) `POST_IMAGE_ALTS_SQL` and the `Image {k}` check → no-op check in Rust (the body is compared after `validate_post_text`; alts after `validate_alt`) → updates → `mentions::restore_for_edit` when the body changed → commit. A no-op commits nothing (the transaction is rolled back).
-  - The pre-transaction checks (404, 403, `Limit::PostEdit`, window, blocks, lock, body and image-list rules) use the existing `post_meta`, `REPLY_META_SQL`, `REPLY_OWNERS_SQL`-style lookups and `POST_IMAGE_IDS_SQL` (to know whether an empty body is allowed). They are repeated inside the transaction where state can change (existence, window, lock).
+  - The pre-transaction checks (404, 403, `Limit::PostEdit`, window, blocks, lock, body and image-list rules) use one row statement each (as shipped: `EDIT_POST_ROW_SQL` / `EDIT_REPLY_ROW_SQL`, giving author, window, lock and `replyTo`) and `POST_IMAGE_IDS_SQL` (to know whether an empty body is allowed). They are repeated inside the transaction where state can change (existence, window, lock).
   - After the commit: `mentions::apply_edit` (below), then `state.previews.clear()` (F041), then the response through `load_post` / the reply-by-id path.
 - **Mention diff** (`src/mentions.rs`; verbatim):
   ```sql

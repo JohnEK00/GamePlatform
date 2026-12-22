@@ -138,6 +138,30 @@ dialog it backs also uses `useFollows()`, `useNotifications()` and `useToast()`.
   and the `Mentions of me` switch (`NotificationSettings.mentions`, hidden when the server omits it). OS notifications
   use the summary only.
 
+### Editing posts (F053)
+
+- **Who and when:** `Edit` shows only when the server sends `canEdit: true` on a `Post` or `PostReply` (the author,
+  for 24 hours after posting; for a reply also not on a locked post unless the viewer may still reply). The client runs
+  no timers: a stale editor gets the server's 422 in its alert. Older servers omit `canEdit`/`editedAt` (no Edit, no
+  label).
+- **Editor:** `PostEditForm({ kind: "post" | "reply", item, onSaved, onCancel, id?, textareaRef? })` replaces the body
+  (and a post's image grid) inline and hides the actions row. It has the F046 mention autocomplete, and for posts one
+  row per image with `Add description` / `Edit description` (the F038 `AltTextDialog`; nothing is sent until Save).
+  Save normalises the text and, when nothing changed (`postEditChanged`), just closes; otherwise it calls
+  `api.editPost(id, { body, images?, baseEditedAt })` (only changed alts are listed) or
+  `api.editPostReply(id, { body, baseEditedAt })`, then shows `Post updated` / `Reply updated`. Errors (409 conflict,
+  422, 403, 404, 429, network) stay in the form's alert with the text kept. Ctrl/Cmd+Enter saves; Escape cancels
+  (after an open mention list).
+- **Cards:** `PostCard` (button `Edit your post`, after Mute post and before Pin) and `PostReplyItem` (link button
+  `Edit your reply`, after Reply and before Delete) keep the latest saved copy themselves (`latestEdit`: the newer
+  `editedAt` wins), so lists need no changes; `onUpdated` reports it. Focus goes back to Edit after Save, Cancel or
+  Escape (to the article when the response says `canEdit: false`). `PostThread` replaces the reply in its list;
+  `PostPage` keeps `notificationsMuted` (the PATCH response doesn't carry it).
+- **Label:** `EditedLabel({ editedAt, className })` renders ` . Edited` after the time (a middle dot), with
+  `title="Edited {formatDateTime(editedAt)}"` and a screen-reader relative time. Moderators see the reported text
+  (`Report.targetText`) and an "Edited after it was reported" note when `Report.targetEditedAt` is later than the
+  report.
+
 ### Host events
 
 Hosts (e.g. native menus) drive the UI with `window` CustomEvents; each does nothing when its target isn't mounted.

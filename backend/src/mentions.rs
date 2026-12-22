@@ -6,6 +6,8 @@
 //!   are resolved once, at write time, and the rows are only ever removed by cascade.
 //! - [`for_posts`], [`for_replies`], [`for_comments`]: one batched read per response.
 //! - [`notify`]: the `mention` notifications, best effort, after the item's commit (spec § 0.6).
+//! - F053 edits: [`restore_for_edit`] (inside the edit transaction) and [`apply_edit`] (after
+//!   its commit) re-resolve an edited post's or reply's mentions and notify / withdraw the diff.
 //!
 //! Logs never contain mention pairs (spec § 0.11).
 
@@ -51,6 +53,15 @@ SELECT ?1, u.id, j.key
 FROM json_each(?2) j
 CROSS JOIN users u INDEXED BY sqlite_autoindex_users_2 ON u.username_lower = j.value
 RETURNING user_id, position";
+
+/// F053 (`?1` post): the old set, inside the edit transaction.
+pub const POST_MENTION_IDS_SQL: &str = "SELECT user_id FROM post_mentions INDEXED BY sqlite_autoindex_post_mentions_1 WHERE post_id = ?1 ORDER BY position";
+/// F053 (`?1` post).
+pub const POST_MENTIONS_CLEAR_SQL: &str = "DELETE FROM post_mentions WHERE post_id = ?1";
+/// F053 (`?1` reply).
+pub const REPLY_MENTION_IDS_SQL: &str = "SELECT user_id FROM post_reply_mentions INDEXED BY sqlite_autoindex_post_reply_mentions_1 WHERE reply_id = ?1 ORDER BY position";
+/// F053 (`?1` reply).
+pub const REPLY_MENTIONS_CLEAR_SQL: &str = "DELETE FROM post_reply_mentions WHERE reply_id = ?1";
 
 /// `?1` = JSON array of the response's post ids: once per response, sorted by position in Rust.
 pub const POST_MENTIONS_FOR_SQL: &str = "\
@@ -233,6 +244,47 @@ pub async fn store(
     Ok(rows.into_iter().map(|(u, _)| u).collect())
 }
 
+/// F053: who an edit adds and removes (user ids).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MentionDiff {
+    /// New − old, in the new `position` order.
+    pub added: Vec<String>,
+    /// Old − new, in the old `position` order.
+    pub removed: Vec<String>,
+}
+
+impl MentionDiff {
+    /// The diff of two id lists, each in `position` order.
+    pub fn between(old: &[String], new: &[String]) -> Self {
+        Self {
+            added: new.iter().filter(|u| !old.contains(u)).cloned().collect(),
+            removed: old.iter().filter(|u| !new.contains(u)).cloned().collect(),
+        }
+    }
+}
+
+/// F053: re-resolve the mentions of an edited item inside its edit transaction: read the old
+/// ids, clear the rows, [`store`] the new body's, and return the diff. Comments can't be edited,
+/// so [`MentionItem::Comment`] changes nothing and returns an empty diff.
+pub async fn restore_for_edit(
+    tx: &mut SqliteConnection,
+    item: MentionItem<'_>,
+    body: &str,
+) -> sqlx::Result<MentionDiff> {
+    let (ids_sql, clear_sql, id) = match item {
+        MentionItem::Post(id) => (POST_MENTION_IDS_SQL, POST_MENTIONS_CLEAR_SQL, id),
+        MentionItem::Reply(id) => (REPLY_MENTION_IDS_SQL, REPLY_MENTIONS_CLEAR_SQL, id),
+        MentionItem::Comment(_) => return Ok(MentionDiff::default()),
+    };
+    let old: Vec<String> = sqlx::query_scalar(ids_sql)
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+    sqlx::query(clear_sql).bind(id).execute(&mut *tx).await?;
+    let new = store(tx, item, body).await?;
+    Ok(MentionDiff::between(&old, &new))
+}
+
 // ---------------------------------------------------------------------------
 // Read batches
 // ---------------------------------------------------------------------------
@@ -383,12 +435,17 @@ pub fn recipients<'a>(
 /// other notifications (spec § 0.6). Each attempt is charged to the author's
 /// `Limit::MentionNotify`; when it is empty the rest are skipped silently (never a 429). Blocks,
 /// the `mentions` setting and the F018 mutes apply in `notifications::try_notify`.
+///
+/// F053: `dedupe` is [`Dedupe::None`] on create and [`Dedupe::Group`] for the users an edit
+/// adds (at most one `mention` notification per user and item ever; a withdrawn one is
+/// restored in place).
 pub async fn notify(
     state: &AppState,
     actor: &str,
     item: NotifyItem,
     mentioned: Vec<String>,
     skip: &[&str],
+    dedupe: Dedupe,
 ) {
     let key = format!("user:{actor}");
     let now = Utc::now();
@@ -407,7 +464,7 @@ pub async fn notify(
                 actor_id: actor.to_string(),
                 event_comment_id: item.comment_id.clone(),
                 event_screenshot_id: None,
-                dedupe: Dedupe::None,
+                dedupe,
                 thread_id: item.root_id.clone(),
                 collection_id: None,
                 post_id: item.post_id.clone(),
@@ -416,6 +473,28 @@ pub async fn notify(
             },
         )
         .await;
+    }
+}
+
+/// F053: the notification side of an edit, best effort, after its commit. The added users are
+/// notified under the F046 rules with group dedupe; each removed user (other than the actor and
+/// the `skip` list) loses their **unread** `mention` notification of the item (the F018
+/// withdraw; a read one is left alone). Withdrawing isn't rate-limited.
+pub async fn apply_edit(
+    state: &AppState,
+    actor: &str,
+    item: NotifyItem,
+    diff: MentionDiff,
+    skip: &[&str],
+) {
+    let group_key = item.group_key.clone();
+    notify(state, actor, item, diff.added, skip, Dedupe::Group).await;
+    for user in diff
+        .removed
+        .iter()
+        .filter(|u| u.as_str() != actor && !skip.contains(&u.as_str()))
+    {
+        notif::withdraw_pool(&state.db, user, Kind::Mention, &group_key).await;
     }
 }
 
@@ -491,5 +570,49 @@ mod tests {
         assert_eq!(published.group_key, "mention:comment:c2");
         assert_eq!(recipients("x", &published, &m, &["a", "b"]), ["c", "d"]);
         assert_eq!(NotifyItem::reply("p", "r").group_key, "mention:reply:r");
+    }
+
+    fn v(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn f053_mention_diff() {
+        // Identical.
+        assert_eq!(
+            MentionDiff::between(&v(&["mia", "sam"]), &v(&["mia", "sam"])),
+            MentionDiff::default()
+        );
+        // All added, in the new order.
+        assert_eq!(
+            MentionDiff::between(&[], &v(&["sam", "mia", "kai"])),
+            MentionDiff {
+                added: v(&["sam", "mia", "kai"]),
+                removed: vec![]
+            }
+        );
+        // All removed, in the old order.
+        assert_eq!(
+            MentionDiff::between(&v(&["kai", "mia"]), &[]),
+            MentionDiff {
+                added: vec![],
+                removed: v(&["kai", "mia"])
+            }
+        );
+        // Reordered: no change.
+        assert_eq!(
+            MentionDiff::between(&v(&["mia", "sam", "kai"]), &v(&["kai", "mia", "sam"])),
+            MentionDiff::default()
+        );
+        // One name swapped.
+        assert_eq!(
+            MentionDiff::between(&v(&["mia", "sma", "kai"]), &v(&["mia", "sam", "kai"])),
+            MentionDiff {
+                added: v(&["sam"]),
+                removed: v(&["sma"])
+            }
+        );
+        // Both empty.
+        assert_eq!(MentionDiff::between(&[], &[]), MentionDiff::default());
     }
 }

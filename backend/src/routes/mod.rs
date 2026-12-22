@@ -129,7 +129,9 @@ pub fn api_router() -> Router<AppState> {
         .route("/post-images/{id}", delete(post_images::delete_post_image))
         .route(
             "/posts/{id}",
-            get(posts::get_post).delete(posts::delete_post),
+            get(posts::get_post)
+                .delete(posts::delete_post)
+                .patch(posts::edit_post),
         )
         // F031 post replies, hearts and lock
         .route(
@@ -138,7 +140,7 @@ pub fn api_router() -> Router<AppState> {
         )
         .route(
             "/post-replies/{id}",
-            delete(post_replies::delete_post_reply),
+            delete(post_replies::delete_post_reply).patch(post_replies::edit_post_reply),
         )
         // F040 hearts on post replies
         .route(

@@ -425,22 +425,24 @@ pub async fn retract_pool(
     }
 }
 
+/// The [`withdraw_pool`] statement (`?1` recipient, `?2` kind, `?3` group, `?4` now); public
+/// for the F053 plan test.
+pub const WITHDRAW_SQL: &str = "UPDATE notification_events SET retracted_at = ?4 \
+     WHERE retracted_at IS NULL AND notification_id IN \
+     (SELECT id FROM notifications WHERE recipient_id = ?1 AND kind = ?2 \
+      AND group_key = ?3 AND read_at IS NULL)";
+
 /// F018: withdraw the recipient's **unread** notification of the group (a pin removed before
 /// the author read it): every live event is tombstoned, so it is neither listed nor counted. A
-/// read notification is never changed. Best effort, autocommit.
+/// read notification is never changed. Best effort, autocommit. F053: also a removed mention.
 pub async fn withdraw_pool(pool: &SqlitePool, recipient_id: &str, kind: Kind, group_key: &str) {
-    let res = sqlx::query(
-        "UPDATE notification_events SET retracted_at = ?4 \
-         WHERE retracted_at IS NULL AND notification_id IN \
-         (SELECT id FROM notifications WHERE recipient_id = ?1 AND kind = ?2 \
-          AND group_key = ?3 AND read_at IS NULL)",
-    )
-    .bind(recipient_id)
-    .bind(kind.as_str())
-    .bind(group_key)
-    .bind(stamp(Utc::now()))
-    .execute(pool)
-    .await;
+    let res = sqlx::query(WITHDRAW_SQL)
+        .bind(recipient_id)
+        .bind(kind.as_str())
+        .bind(group_key)
+        .bind(stamp(Utc::now()))
+        .execute(pool)
+        .await;
     if let Err(e) = res {
         tracing::warn!(kind = kind.as_str(), error = %e, "failed to withdraw notification");
     }
