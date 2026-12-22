@@ -337,3 +337,10 @@ npm test -w @webgame/ui && npm test -w @webgame/ui && npm run typecheck -w @webg
 | A1-L2 | frontend-dev | Profile and game page button sizes (a profile `⋯` menu after F056) |
 | A1-L3, A1-L4 | frontend-dev | Token, `!important` and off-scale breakpoint migration as components are touched |
 | A1-L23 (focus) | frontend-dev | `.pf-app [tabindex="-1"]:focus:not(:focus-visible)` and delete the per-component copies (update `review9.test.tsx:287-294`) |
+
+## Implementation notes (as shipped, 2026-12-22)
+- **§ 1-7 and § 9** by frontend-dev, **§ 8** by desktop-dev. UI 2532 tests (258 files), desktop 224.
+- **§ 9.1 went wider than size 14:** every spinner directly inside a button is decorative and its button sets `aria-busy` (Load more / Show more, Undo, Retry, Reload, Download, Studio camera, VersionHistory Save, Create and add, the screenshot dialog's Post). Spinners outside buttons are unchanged. The busy F053 Save is now named exactly "Save".
+- **§ 7** is covered by the updated `ProfileHeader.f042` and `ProfilePage.f028` tests (no new file).
+- **Not done:** Settings `Save profile` gains `aria-busy` but still uses `disabled` (out of scope).
+- The DESIGN.md "(proposed, UI-POLISH-2)" markers are removed; the F056 ones stay until F056 ships.

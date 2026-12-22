@@ -29,7 +29,7 @@ Non-goals (later items): unread badges and push/OS notifications (F007), private
 - **Profile page** (`ProfilePage.tsx`):
   - FollowButton in the header (where "Edit profile" sits for yourself).
   - Stats row gains `{followers} followers` and `{following} following`, linking to `/u/:username/followers` and `/u/:username/following`. Use `formatCount`.
-- **Follow list page** (`FollowListPage.tsx`, routes `u/:username/followers` and `u/:username/following`): title "People following {name}" / "{name} follows", a list of `UserLink` rows (avatar + name + @username) with `Pagination` (24 per page). Empty: "No followers yet." / "Not following anyone yet."
+- **Follow list page** (`FollowListPage.tsx`, routes `u/:username/followers` and `u/:username/following`): title "People following {name}" / "{name} follows", a list of `UserLink` rows (avatar + name + @username) with `Pagination` (24 per page). Empty: "No followers yet" / "Not following anyone yet" (no full stops since UI-POLISH-2)
 - **Game page** (`GamePage.tsx`): a compact FollowButton next to the owner `UserLink`, unless the viewer is the owner. `Game` does not carry follow state; the page reads it from `GET /api/users/{owner.username}` lazily only when logged in (or use the `FollowProvider` cache below).
 - **Follow state cache**: a small `FollowProvider` (same pattern as `FavoritesProvider`) keeps `username(lowercased) → isFollowing` so that buttons for the same user on one screen stay in sync (feed suggestions, profile, game page).
 - **Feed page** (`FeedPage.tsx`, route `feed`, wrapped in `RequireAuth`):

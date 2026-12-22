@@ -260,8 +260,8 @@ export function PostEditForm(props: PostEditFormProps) {
           <button type="button" className="pf-btn pf-btn--ghost pf-btn--sm" aria-disabled={busy || undefined} onClick={cancel}>
             Cancel
           </button>
-          <button type="submit" className="pf-btn pf-btn--primary pf-btn--sm" disabled={blocked} aria-disabled={busy || undefined}>
-            {busy ? <Spinner size={14} /> : null} Save
+          <button type="submit" className="pf-btn pf-btn--primary pf-btn--sm" disabled={blocked} aria-disabled={busy || undefined} aria-busy={busy || undefined}>
+            {busy ? <Spinner size={14} decorative /> : null} Save
           </button>
         </span>
       </div>

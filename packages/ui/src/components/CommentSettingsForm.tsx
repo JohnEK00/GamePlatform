@@ -151,8 +151,8 @@ export function CommentSettingsForm({ gameId, value, onSaved, onCancel, headingI
             Cancel
           </button>
         )}
-        <button type="submit" className="pf-btn pf-btn--primary" aria-disabled={saveBlocked || undefined}>
-          {saving ? <Spinner size={14} /> : null} {onCancel ? "Save" : "Save comment settings"}
+        <button type="submit" className="pf-btn pf-btn--primary" aria-disabled={saveBlocked || undefined} aria-busy={saving || undefined}>
+          {saving ? <Spinner size={14} decorative /> : null} {onCancel ? "Save" : "Save comment settings"}
         </button>
       </div>
     </form>

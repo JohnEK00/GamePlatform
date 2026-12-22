@@ -305,8 +305,8 @@ export function AddToCollectionDialog({ gameId, gameTitle, onClose }: AddToColle
                         </span>
                       )}
                       <div className="pf-row">
-                        <button type="submit" className="pf-btn pf-btn--primary pf-btn--sm" disabled={creating}>
-                          {creating ? <Spinner size={12} /> : null} Create and add
+                        <button type="submit" className="pf-btn pf-btn--primary pf-btn--sm" disabled={creating} aria-busy={creating || undefined}>
+                          {creating ? <Spinner size={12} decorative /> : null} Create and add
                         </button>
                       </div>
                     </form>

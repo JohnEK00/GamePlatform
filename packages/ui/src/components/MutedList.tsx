@@ -22,6 +22,8 @@ export const UNAVAILABLE_GAME_LABEL = "Unavailable game";
 export const MUTED_LIST_ERROR = "Couldn't load muted games, threads and posts.";
 export const MUTED_LIST_LOADING = "Loading muted games, threads and posts";
 export const MUTED_LIST_EMPTY = "You haven't muted any games, threads or posts.";
+/** UI-POLISH-2 section 5: the list heading's id, a Settings "On this page" target. */
+export const MUTED_LIST_TITLE_ID = "pf-muted-list-title";
 
 /** U+201C / U+201D (kept out of the source as literals). */
 const LQUOTE = String.fromCodePoint(0x201c);
@@ -225,8 +227,8 @@ export function MutedList() {
   };
 
   return (
-    <section className="pf-muted-list" aria-labelledby="pf-muted-list-title">
-      <h3 id="pf-muted-list-title" className="pf-muted-list__title" ref={headingRef} tabIndex={-1}>
+    <section className="pf-muted-list" aria-labelledby={MUTED_LIST_TITLE_ID}>
+      <h3 id={MUTED_LIST_TITLE_ID} className="pf-muted-list__title" ref={headingRef} tabIndex={-1}>
         Muted
       </h3>
       {error ? (

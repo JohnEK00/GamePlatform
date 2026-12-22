@@ -173,8 +173,8 @@ export function CollectionItemRow({ item, index, count, isOwner, onMove, onSaveN
             <span id={`${uid}-count`} className="pf-field__hint">
               {noteLen}/{COLLECTION_NOTE_MAX}
             </span>
-            <button type="submit" className="pf-btn pf-btn--primary pf-btn--sm" disabled={saving}>
-              {saving ? <Spinner size={12} /> : null} Save
+            <button type="submit" className="pf-btn pf-btn--primary pf-btn--sm" disabled={saving} aria-busy={saving || undefined}>
+              {saving ? <Spinner size={12} decorative /> : null} Save
             </button>
             <button type="button" className="pf-btn pf-btn--ghost pf-btn--sm" onClick={cancel} disabled={saving}>
               Cancel

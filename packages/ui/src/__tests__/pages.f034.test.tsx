@@ -121,7 +121,7 @@ describe("FollowListPage breadcrumb", () => {
       expect(screen.queryByText(/Back to profile/)).toBeNull();
       expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(mode === "followers" ? "People following Mia" : "Mia follows");
       expect(within(screen.getByRole("navigation", { name: "Follow lists" })).getAllByRole("link")).toHaveLength(2);
-      expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(mode === "followers" ? "No followers yet." : "Not following anyone yet.");
+      expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(mode === "followers" ? "No followers yet" : "Not following anyone yet");
     });
   }
 });

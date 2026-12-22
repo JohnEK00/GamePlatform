@@ -193,8 +193,9 @@ export function CommentForm({
               className={`pf-btn pf-btn--primary${onCancel ? " pf-btn--sm" : ""}${blocked ? " is-blocked" : ""}`}
               disabled={busy || !value.trim()}
               aria-disabled={blocked || undefined}
+              aria-busy={busy || undefined}
             >
-              {busy ? <Spinner size={14} /> : null} {submitLabel}
+              {busy ? <Spinner size={14} decorative /> : null} {submitLabel}
             </button>
           </span>
         </div>

@@ -6,7 +6,7 @@ import { useApi } from "../context/config";
 import { useAuth } from "../context/auth";
 import { useToast } from "../context/toast";
 import { isValidPostReply, latestEdit, normalizePostBody, POST_BODY_MAX, POST_REPLY_CAP, postLength, REPLY_LINES_MESSAGE, validatePostBody } from "../posts";
-import { errorMessage, formatDate, timeAgo } from "../util";
+import { errorMessage, formatDate, scrollBehavior, timeAgo } from "../util";
 import { blockedItemKey } from "../blocks";
 import { BlockedItem, BlockItemButton, useBlockedCollapse } from "./Block";
 import { Alert, Avatar, ConfirmDialog, LoadError, Spinner } from "./common";
@@ -37,10 +37,6 @@ function nameOf(u: { displayName?: string; username: string }): string {
 function isSameUser(viewer: Viewer, u: { id?: string; username: string } | null | undefined): boolean {
   if (!viewer || !u) return false;
   return (!!u.id && viewer.id === u.id) || viewer.username.toLowerCase() === u.username.toLowerCase();
-}
-
-function prefersReducedMotion(): boolean {
-  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
@@ -245,7 +241,7 @@ function PostReplyView({
           {/* F042b (F040 spec section 0.10): after Delete and before Report. */}
           <BlockItemButton user={reply.author} kind="reply" id={reply.id} variant="link" />
           {!isAuthor && (
-            <ReportButton targetType="postReply" targetId={reply.id} className="pf-linkbtn" ariaLabel={`Report reply by ${name}`}>
+            <ReportButton targetType="postReply" targetId={reply.id} targetAuthor={name} className="pf-linkbtn" ariaLabel={`Report reply by ${name}`}>
               Report
             </ReportButton>
           )}
@@ -404,8 +400,8 @@ export function PostReplyForm({ postId, replyTo = null, onClearReplyTo, notice =
         <span className={`pf-post-composer__count${over ? " is-over" : ""}`} id={countId}>
           {over ? `${n} / ${POST_BODY_MAX} · ${n - POST_BODY_MAX} too many` : `${n} / ${POST_BODY_MAX}`}
         </span>
-        <button type="submit" className="pf-btn pf-btn--primary pf-btn--sm" disabled={n === 0 || over || busy}>
-          {busy ? <Spinner size={14} /> : null} Reply
+        <button type="submit" className="pf-btn pf-btn--primary pf-btn--sm" disabled={n === 0 || over || busy} aria-busy={busy || undefined}>
+          {busy ? <Spinner size={14} decorative /> : null} Reply
         </button>
       </div>
     </form>
@@ -521,7 +517,7 @@ export function PostThread({ post, onPostChange, replyId = null }: PostThreadPro
     const el = document.getElementById(`reply-${replyId}`);
     if (!el) return;
     el.focus({ preventScroll: true });
-    if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+    if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "center", behavior: scrollBehavior() });
   }, [replyId, replies, loading, loadSeq]);
 
   // ---------- Focus after changes (runs after every commit; reads the latest request) ----------

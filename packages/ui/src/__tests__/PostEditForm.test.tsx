@@ -164,12 +164,15 @@ describe("PostEditForm: saving", () => {
     await act(async () => {
       fireEvent.click(saveButton());
     });
-    // The spinner (role status, "Loading") sits before the text, as on the reply form.
+    // The spinner sits before the text, as on the reply form. UI-POLISH-2 section 9.1: it is decorative, so the busy
+    // button's name stays "Save" (not "Loading Save") and the button carries aria-busy.
     const save = document.querySelector<HTMLButtonElement>(".pf-post-edit button[type=submit]")!;
     expect(save.textContent!.trim()).toBe("Save");
     expect(save.getAttribute("aria-disabled")).toBe("true");
+    expect(save.getAttribute("aria-busy")).toBe("true");
     expect(save.disabled).toBe(false);
-    expect(save.querySelector(".pf-spinner")).not.toBeNull();
+    expect(save.querySelector(".pf-spinner")!.getAttribute("aria-hidden")).toBe("true");
+    expect(screen.getByRole("button", { name: "Save" })).toBe(save);
     await act(async () => {
       fireEvent.click(save);
     });

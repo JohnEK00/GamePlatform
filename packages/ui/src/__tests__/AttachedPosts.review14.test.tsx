@@ -28,7 +28,7 @@ async function setup(list: ListFn) {
 
 const statusLine = () => document.querySelector<HTMLElement>('section.pf-attached-posts p[role="status"]')!;
 const cards = () => Array.from(document.querySelectorAll<HTMLElement>("section.pf-attached-posts article.pf-post"));
-// By selector: while loading, the spinner's "Loading" label is part of the button's name.
+// By selector (the button is found the same way whether or not it is busy).
 const moreBtn = () => document.querySelector<HTMLButtonElement>("section.pf-attached-posts .pf-posts__more button")!;
 
 describe("AttachedPosts Show more: focus and status (review 14, L1)", () => {

@@ -924,8 +924,8 @@ export function PostComposer({ onPosted, initialAttach = null, textareaRef }: Po
         <span className={`pf-post-composer__count${over ? " is-over" : ""}`} id={countId}>
           {over ? `${n} / ${POST_BODY_MAX} ${DOT} ${n - POST_BODY_MAX} too many` : `${n} / ${POST_BODY_MAX}`}
         </span>
-        <button type="submit" className="pf-btn pf-btn--primary" disabled={!canPost}>
-          {busy ? <Spinner size={14} /> : null} Post
+        <button type="submit" className="pf-btn pf-btn--primary" disabled={!canPost} aria-busy={busy || undefined}>
+          {busy ? <Spinner size={14} decorative /> : null} Post
         </button>
       </div>
       <p className="pf-sr-only" role="status" aria-live="polite">

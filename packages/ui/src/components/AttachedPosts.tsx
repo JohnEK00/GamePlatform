@@ -202,8 +202,8 @@ export function AttachedPosts({ target, ownerId }: AttachedPostsProps) {
       <LoadMoreStatus message={moreStatus} onRetry={moreError ? loadMore : undefined} retryRef={retryRef} />
       {hasMore && !moreError && items.length > 0 && (
         <div className="pf-posts__more">
-          <button type="button" className="pf-btn pf-btn--sm" aria-disabled={loadingMore || undefined} onClick={loadMore} ref={moreRef}>
-            {loadingMore ? <Spinner size={12} /> : null} Show more posts
+          <button type="button" className="pf-btn pf-btn--sm" aria-disabled={loadingMore || undefined} aria-busy={loadingMore || undefined} onClick={loadMore} ref={moreRef}>
+            {loadingMore ? <Spinner size={12} decorative /> : null} Show more posts
           </button>
         </div>
       )}

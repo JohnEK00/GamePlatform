@@ -187,7 +187,7 @@ describe("OfflineBanner", () => {
     await click(toggle);
     expect(host.querySelector(".pfd-server-form")).toBeNull();
 
-    await click(button("Dismiss"));
+    await click(button("Dismiss server warning"));
     expect(host.querySelector('[role="alert"]')).toBeNull();
   });
 });

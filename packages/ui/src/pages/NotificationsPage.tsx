@@ -208,8 +208,8 @@ export function NotificationsPage() {
           <>
             <Tabs id={TABS_ID} label="Notification filter" items={TABS} value={filter} onChange={selectFilter} />
             {anyUnread && (
-              <button type="button" className="pf-btn pf-btn--sm" onClick={onMarkAll} aria-disabled={marking || undefined} ref={markRef}>
-                {marking ? <Spinner size={14} /> : null} Mark all as read
+              <button type="button" className="pf-btn pf-btn--sm" onClick={onMarkAll} aria-disabled={marking || undefined} aria-busy={marking || undefined} ref={markRef}>
+                {marking ? <Spinner size={14} decorative /> : null} Mark all as read
               </button>
             )}
           </>
@@ -247,8 +247,8 @@ export function NotificationsPage() {
             {state.moreError != null && <LoadError message={`Couldn't load more: ${errorMessage(state.moreError)}`} onRetry={loadMore} />}
             {state.nextCursor && (
               <div className="pf-feed__more">
-                <button type="button" className="pf-btn" onClick={loadMore} aria-disabled={state.loadingMore || undefined} ref={moreRef}>
-                  {state.loadingMore ? <Spinner size={14} /> : null} Load more
+                <button type="button" className="pf-btn" onClick={loadMore} aria-disabled={state.loadingMore || undefined} aria-busy={state.loadingMore || undefined} ref={moreRef}>
+                  {state.loadingMore ? <Spinner size={14} decorative /> : null} Load more
                 </button>
               </div>
             )}

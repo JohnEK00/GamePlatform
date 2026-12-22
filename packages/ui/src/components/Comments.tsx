@@ -18,7 +18,7 @@ import type { Comment, CommentMode, CommentSettings, CommentSettingsView, Commen
 import { useApi } from "../context/config";
 import { useAuth } from "../context/auth";
 import { useToast } from "../context/toast";
-import { errorMessage } from "../util";
+import { errorMessage, scrollBehavior } from "../util";
 import { Alert, ConfirmDialog, Skeleton, Spinner } from "./common";
 import { CommentForm } from "./CommentForm";
 import { CommentItem, displayName } from "./CommentItem";
@@ -359,8 +359,7 @@ function CommentsList({ gameId, isGameOwner = false, focusCommentId = null }: Co
     pendingFocus.current = null;
     el.focus({ preventScroll: !!req.scroll });
     if (req.scroll && typeof el.scrollIntoView === "function") {
-      const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      el.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
+      el.scrollIntoView({ block: "center", behavior: scrollBehavior() });
     }
   });
 
@@ -988,7 +987,7 @@ function CommentsList({ gameId, isGameOwner = false, focusCommentId = null }: Co
         {hidden > 0 && !legacy && (
           <div className="pf-replies__more">
             <button type="button" className="pf-linkbtn" onClick={() => void showMoreReplies(t)} aria-busy={t.loadingReplies || undefined}>
-              {t.loadingReplies ? <Spinner size={12} /> : null} {nextLabel(t)}
+              {t.loadingReplies ? <Spinner size={12} decorative /> : null} {nextLabel(t)}
             </button>
           </div>
         )}
@@ -1076,8 +1075,8 @@ function CommentsList({ gameId, isGameOwner = false, focusCommentId = null }: Co
       ) : null}
       {hasMore && (
         <div className="pf-center">
-          <button type="button" className="pf-btn pf-btn--ghost" onClick={() => setPage((p) => p + 1)} disabled={loading}>
-            {loading ? <Spinner size={14} /> : null} Load more comments
+          <button type="button" className="pf-btn pf-btn--ghost" onClick={() => setPage((p) => p + 1)} disabled={loading} aria-busy={loading || undefined}>
+            {loading ? <Spinner size={14} decorative /> : null} Load more comments
           </button>
         </div>
       )}

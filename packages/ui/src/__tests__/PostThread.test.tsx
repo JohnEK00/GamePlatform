@@ -139,11 +139,11 @@ describe("PostReplyItem (F031 § 0.13)", () => {
     expect(within(replyTo as HTMLElement).getByRole("link", { name: "@leo" }).getAttribute("href")).toBe("/u/leo");
   });
 
-  it("Report on replies: shown for non-authors (anonymous too), heading 'Report reply'", async () => {
+  it("Report on replies: shown for non-authors (anonymous too), heading 'Report reply by Kai'", async () => {
     await setup({ me: leoUser, replies: [reply("r1"), reply("r2", { author: kaiRef })] });
     expect(within(document.getElementById("reply-r1")!).queryByRole("button", { name: /^Report/ })).toBeNull();
     fireEvent.click(within(document.getElementById("reply-r2")!).getByRole("button", { name: "Report reply by Kai" }));
-    expect(screen.getByRole("dialog", { name: "Report reply" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Report reply by Kai" })).toBeTruthy();
   });
 
   it("anonymous: Report shown, no Reply or Delete", async () => {

@@ -125,11 +125,11 @@ describe("PostCard actions (F030 sections 0.13 and 0.14)", () => {
     expect(await screen.findByText("Log in to report content")).toBeTruthy();
   });
 
-  it("another signed-in user: Report opens 'Report post'", async () => {
+  it("another signed-in user: Report opens 'Report post by Mia' (UI-POLISH-2 section 4.2)", async () => {
     const { article } = await show(post("p1"), { me: leoUser });
     fireEvent.click(within(article).getByRole("button", { name: /^Report post by / }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("heading").textContent).toBe("Report post");
+    expect(within(dialog).getByRole("heading").textContent).toBe("Report post by Mia");
   });
 
   it("the author without canDelete (stale data): neither action, so no actions row", async () => {

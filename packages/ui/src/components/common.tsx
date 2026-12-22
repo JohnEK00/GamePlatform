@@ -6,7 +6,13 @@ import { useResolveUrl } from "../context/config";
 import { errorMessage, hashString } from "../util";
 import { useModal } from "./useModal";
 
-export function Spinner({ size = 20, label = "Loading" }: { size?: number; label?: string }) {
+/**
+ * A loading spinner. Standalone it is a `role="status"` named by `label`. Inside a busy button pass `decorative`: the
+ * button keeps its own name (and carries `aria-busy`), so the spinner is hidden from assistive technology
+ * (UI-POLISH-2 section 9.1).
+ */
+export function Spinner({ size = 20, label = "Loading", decorative = false }: { size?: number; label?: string; decorative?: boolean }) {
+  if (decorative) return <span className="pf-spinner" style={{ width: size, height: size }} aria-hidden="true" />;
   return <span className="pf-spinner" style={{ width: size, height: size }} role="status" aria-label={label} />;
 }
 
@@ -351,8 +357,8 @@ export function ConfirmDialog({
           <button type="button" className="pf-btn pf-btn--ghost" onClick={onCancel} data-autofocus>
             Cancel
           </button>
-          <button type="button" className={`pf-btn ${danger ? "pf-btn--danger" : "pf-btn--primary"}`} onClick={onConfirm} disabled={busy}>
-            {busy ? <Spinner size={14} /> : null} {confirmLabel}
+          <button type="button" className={`pf-btn ${danger ? "pf-btn--danger" : "pf-btn--primary"}`} onClick={onConfirm} disabled={busy} aria-busy={busy || undefined}>
+            {busy ? <Spinner size={14} decorative /> : null} {confirmLabel}
           </button>
         </div>
       </div>

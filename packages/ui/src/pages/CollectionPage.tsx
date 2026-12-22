@@ -521,7 +521,7 @@ function RemovedRow({ entry, busy, onUndo, onDismiss }: { entry: RemovedEntry; b
           if (!busy) onUndo();
         }}
       >
-        {busy ? <Spinner size={12} /> : null} Undo
+        {busy ? <Spinner size={12} decorative /> : null} Undo
       </button>
       <button
         type="button"

@@ -214,8 +214,8 @@ export function ProfileScreenshots({ username, isMe, preview }: ProfileScreensho
           {!previewSize && <LoadMoreStatus message={moreStatus} onRetry={error ? loadMore : undefined} retryRef={retryRef} />}
           {hasMore && !error && (
             <div className="pf-shots__more">
-              <button type="button" className="pf-btn pf-btn--sm" onClick={() => !loading && loadMore()} aria-disabled={loading} ref={moreRef}>
-                {loading ? <Spinner size={12} /> : null} Load more
+              <button type="button" className="pf-btn pf-btn--sm" onClick={() => !loading && loadMore()} aria-disabled={loading} aria-busy={loading || undefined} ref={moreRef}>
+                {loading ? <Spinner size={12} decorative /> : null} Load more
               </button>
             </div>
           )}

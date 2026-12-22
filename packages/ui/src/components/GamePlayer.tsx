@@ -802,7 +802,7 @@ export function GamePlayer({ game, onPlayRecorded, onScoreSubmitted, onAchieveme
             aria-label="Take screenshot"
             title="Screenshot"
           >
-            {shots.capturing ? <Spinner size={14} label="Capturing screenshot" /> : "📷"}
+            {shots.capturing ? <Spinner size={14} decorative /> : "📷"}
           </button>
           <button
             type="button"

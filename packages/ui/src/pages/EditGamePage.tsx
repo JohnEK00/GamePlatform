@@ -64,6 +64,9 @@ export function EditGamePage() {
   if (loading || !game || !values)
     return (
       <div className="pf-container pf-page pf-narrow">
+        <p className="pf-sr-only" role="status">
+          Loading game
+        </p>
         <Skeleton width="40%" height={32} />
         <Skeleton height={360} />
       </div>
@@ -208,8 +211,8 @@ export function EditGamePage() {
           <Link to={`/games/${game.id}`} className="pf-btn pf-btn--ghost">
             View game
           </Link>
-          <button type="submit" className="pf-btn pf-btn--primary" disabled={busy}>
-            {saving ? <Spinner size={14} /> : null} Save changes
+          <button type="submit" className="pf-btn pf-btn--primary" disabled={busy} aria-busy={saving || undefined}>
+            {saving ? <Spinner size={14} decorative /> : null} Save changes
           </button>
         </div>
       </form>
@@ -251,7 +254,7 @@ export function EditGamePage() {
                 <span aria-hidden="true">✎</span> Open in Studio
               </Link>
               <button type="button" className="pf-btn pf-btn--sm" onClick={() => void downloadCurrent()} disabled={downloading} aria-busy={downloading || undefined}>
-                {downloading ? <Spinner size={12} /> : null} ⬇ Download current bundle
+                {downloading ? <Spinner size={12} decorative /> : null} ⬇ Download current bundle
               </button>
             </div>
             <FileDrop label="New bundle (.zip)" hint="Uploading bumps the version" accept={BUNDLE_ACCEPT} file={bundle} onFile={setBundle} disabled={busy} icon="📦" />
@@ -265,8 +268,8 @@ export function EditGamePage() {
         {conflict && (
           <div className="pf-alert pf-alert--error pf-replace__conflict" role="alert">
             <span>{REPLACE_CONFLICT_MESSAGE}</span>{" "}
-            <button type="button" className="pf-btn pf-btn--sm" onClick={() => void reloadGame()} disabled={reloading}>
-              {reloading ? <Spinner size={12} /> : null} Reload
+            <button type="button" className="pf-btn pf-btn--sm" onClick={() => void reloadGame()} disabled={reloading} aria-busy={reloading || undefined}>
+              {reloading ? <Spinner size={12} decorative /> : null} Reload
             </button>
           </div>
         )}

@@ -100,13 +100,14 @@ export function BannerSettings() {
           type="button"
           className="pf-btn"
           aria-disabled={!canUpload}
+          aria-busy={uploading || undefined}
           onClick={() => canUpload && void upload()}
         >
-          {uploading ? <Spinner size={14} /> : null} Upload banner
+          {uploading ? <Spinner size={14} decorative /> : null} Upload banner
         </button>
         {user.bannerUrl && (
-          <button type="button" className="pf-btn pf-btn--ghost" onClick={() => void remove()} disabled={busy}>
-            {removing ? <Spinner size={14} /> : null} Remove banner
+          <button type="button" className="pf-btn pf-btn--ghost" onClick={() => void remove()} disabled={busy} aria-busy={removing || undefined}>
+            {removing ? <Spinner size={14} decorative /> : null} Remove banner
           </button>
         )}
       </div>

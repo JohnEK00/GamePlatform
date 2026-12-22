@@ -147,7 +147,11 @@ describe("PostComposer (F030 section 0.11)", () => {
     fireEvent.submit(form);
     expect(create).toHaveBeenCalledTimes(1);
     expect(submit.disabled).toBe(true);
-    expect(within(submit).getByRole("status")).toBeTruthy();
+    // UI-POLISH-2 section 9.1: a decorative spinner; the button is busy and keeps its name.
+    expect(submit.querySelector(".pf-spinner[aria-hidden='true']")).toBeTruthy();
+    expect(within(submit).queryByRole("status")).toBeNull();
+    expect(submit.getAttribute("aria-busy")).toBe("true");
+    expect(within(form).getByRole("button", { name: "Post" })).toBe(submit);
     await act(async () => resolve(post("new")));
   });
 });

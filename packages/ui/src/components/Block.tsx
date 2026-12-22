@@ -399,7 +399,7 @@ export function BlockDialog({ open, user, onClose, followState, onBlocked, retur
             aria-disabled={busy || undefined}
             aria-busy={busy || undefined}
           >
-            {busy ? <Spinner size={14} label="Blocking" /> : null} {BLOCK_DIALOG_CONFIRM}
+            {busy ? <Spinner size={14} decorative /> : null} {BLOCK_DIALOG_CONFIRM}
           </button>
         </div>
       </div>

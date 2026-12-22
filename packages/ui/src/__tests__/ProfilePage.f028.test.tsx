@@ -131,7 +131,7 @@ describe("Profile header (F028 § 0.5)", () => {
     expect(within(actions).queryByRole("button", { name: /Follow/ })).toBeNull();
   });
 
-  it("another user's profile: Follow, Copy link, ⚑ Report → 'Report profile: @mia'", async () => {
+  it("another user's profile: Follow, Copy link, Block, ⚑ Report → 'Report profile: @mia'", async () => {
     await setup("/u/mia", { me: bob });
     await screen.findByRole("heading", { level: 1, name: "Mia" });
     const actions = header().querySelector(".pf-profile__actions") as HTMLElement;
@@ -140,7 +140,9 @@ describe("Profile header (F028 § 0.5)", () => {
       .map((b) => b.textContent!.trim());
     expect(buttons[0]).toMatch(/Follow/);
     expect(buttons[1]).toBe("🔗 Copy link");
-    expect(buttons[2]).toBe("⚑ Report");
+    // UI-POLISH-2 section 7: Block comes before Report.
+    expect(buttons[2]).toBe("Block");
+    expect(buttons[3]).toBe("⚑ Report");
     await act(async () => fireEvent.click(within(actions).getByRole("button", { name: "Report" })));
     const dialog = screen.getByRole("dialog");
     expect(document.getElementById(dialog.getAttribute("aria-labelledby")!)!.textContent).toBe("Report profile: @mia");

@@ -37,7 +37,7 @@ describe("PostCard per-post action names (F031 § 0.11 item 3)", () => {
       const rep = within(article).getByRole("button", { name: "Report post by Mia" });
       expect(rep.textContent).toBe("⚑ Report");
       fireEvent.click(rep);
-      expect(screen.getByRole("dialog", { name: "Report post" })).toBeTruthy();
+      expect(screen.getByRole("dialog", { name: "Report post by Mia" })).toBeTruthy();
     });
   }
 

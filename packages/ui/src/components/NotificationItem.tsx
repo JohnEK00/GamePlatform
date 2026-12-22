@@ -49,7 +49,7 @@ export function NotificationItem({ item, onActivate, variant = "panel", showMute
           ))}
         </span>
         <span className="pf-notif__body">
-          <span className="pf-notif__text">
+          <span className="pf-notif__text" id={mute ? `pf-notif-text-${item.id}` : undefined}>
             {unread && <span className="pf-sr-only">Unread: </span>}
             {parts.map((p, i) =>
               p.type === "name" ? (
@@ -111,6 +111,7 @@ export function NotificationItem({ item, onActivate, variant = "panel", showMute
           type="button"
           className="pf-linkbtn pf-notif__mute"
           aria-label={mute.label}
+          aria-describedby={`pf-notif-text-${item.id}`}
           aria-busy={muteBusy || undefined}
           onClick={() => {
             if (!muteBusy) onMute?.(item, mute);

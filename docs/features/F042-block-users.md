@@ -155,7 +155,7 @@ Anonymous viewers bind `NULL` as the viewer: `blocker_id = NULL` never matches, 
 
 ### 0.12 Profile UI (`ProfileHeader`, `ProfilePage`)
 - **Who sees the controls:** signed in, not your own profile, and the server supports blocks (the block store isn't `unsupported`, § 0.15).
-- **Not blocked:** the actions row is `Follow`, `Copy link`, `⚑ Report`, then a new ghost small button **`Block`** (`aria-label="Block @{u}"`, `aria-haspopup="dialog"`).
+- **Not blocked:** the actions row is `Follow`, `Copy link`, a ghost small button **`Block`**, then `⚑ Report` (order since UI-POLISH-2 § 7) (`aria-label="Block @{u}"`, `aria-haspopup="dialog"`).
 - **Block dialog** (`BlockDialog`, `useModal`, `role="dialog"`, `aria-modal="true"`, labelled by its `h2`):
   - `h2`: **`Block @{u}?`**
   - a list of three points:
@@ -460,7 +460,7 @@ None. Not dispatched.
   - success: the toast, the follow store seeded `following: false`, notifications `refresh` called, and focus on the notice `h2`;
   - an error keeps the dialog open with the `Alert`; a 429 shows the slow-down text.
 - **`ProfileHeader.f042.test.tsx`:**
-  - not blocked: `Block` after `Report`;
+  - not blocked: `Block` before `Report` (UI-POLISH-2 § 7);
   - blocked: `Unblock`, no `Follow`;
   - hidden for yourself, signed out and `unsupported`;
   - Unblock: the toast and focus on `Block`.

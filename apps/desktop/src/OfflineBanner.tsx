@@ -59,7 +59,7 @@ export function OfflineBanner() {
           <button type="button" className="pf-btn pf-btn--sm pf-btn--primary" onClick={() => setEditing((v) => !v)} aria-expanded={editing}>
             {editing ? "Close" : "Change server"}
           </button>
-          <button type="button" className="pf-btn pf-btn--sm pf-btn--ghost" onClick={() => setDismissed(true)} aria-label="Dismiss">
+          <button type="button" className="pf-btn pf-btn--sm pf-btn--ghost" onClick={() => setDismissed(true)} aria-label="Dismiss server warning">
             ✕
           </button>
         </div>

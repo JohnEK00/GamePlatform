@@ -49,7 +49,7 @@ export function ServerForm({ compact = false }: { compact?: boolean }) {
         {!compact && (
           <p className="pf-small pf-muted">
             The Pixelforge Arcade backend this app talks to. Current: <code>{server}</code>
-            {isDefault ? " (default)" : ""}. Logins are stored per server, so you may need to sign in again after switching.
+            {isDefault ? " (default)" : ""}. Logins are stored per server, so you may need to log in again after switching.
           </p>
         )}
       </div>

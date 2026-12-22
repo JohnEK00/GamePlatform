@@ -1,5 +1,6 @@
 // Note: this file is kept ASCII-only on purpose (non-ASCII characters are built with String.fromCodePoint).
 import { useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { scrollBehavior } from "../util";
 
 /** One "On this page" entry: the id of the heading to jump to and the link text. */
 export type OnThisPageItem = { id: string; label: string };
@@ -14,8 +15,7 @@ export function jumpToHeading(e: MouseEvent<HTMLAnchorElement>, id: string) {
   const el = document.getElementById(id);
   if (!el) return;
   e.preventDefault();
-  const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
+  if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "start", behavior: scrollBehavior() });
   if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1");
   el.focus({ preventScroll: true });
 }

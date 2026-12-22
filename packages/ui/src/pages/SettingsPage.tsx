@@ -18,6 +18,7 @@ import { FileDrop } from "../components/FileDrop";
 import { PageHeader } from "../components/PageHeader";
 import { NOTIFICATION_SETTINGS_TITLE_ID, NotificationSettingsSection } from "../components/NotificationSettings";
 import { BLOCKED_USERS_TITLE_ID, BlockedUsers } from "../components/BlockedUsers";
+import { MUTED_LIST_TITLE_ID } from "../components/MutedList";
 import { OnThisPage, type OnThisPageItem } from "../components/OnThisPage";
 import { validateBio, validateDisplayName } from "../profile";
 import { errorMessage, useDocumentTitle } from "../util";
@@ -36,6 +37,7 @@ export const SETTINGS_SECTIONS: readonly OnThisPageItem[] = [
   { id: SETTINGS_AVATAR_ID, label: "Avatar" },
   { id: BANNER_SETTINGS_TITLE_ID, label: "Banner" },
   { id: NOTIFICATION_SETTINGS_TITLE_ID, label: "Notifications" },
+  { id: MUTED_LIST_TITLE_ID, label: "Muted" },
   { id: BLOCKED_USERS_TITLE_ID, label: "Blocked users" },
   { id: SETTINGS_SESSION_ID, label: "Session" },
 ];
@@ -213,8 +215,8 @@ export function SettingsPage() {
         {linksSupported && <ProfileLinksEditor ref={linksEditor} value={links} onChange={setLinks} errors={linkErrors} labelErrors={linkLabelErrs} />}
         {error && <Alert>{error}</Alert>}
         <div className="pf-form__actions">
-          <button type="submit" className="pf-btn pf-btn--primary" disabled={saving}>
-            {saving ? <Spinner size={14} /> : null} Save profile
+          <button type="submit" className="pf-btn pf-btn--primary" disabled={saving} aria-busy={saving || undefined}>
+            {saving ? <Spinner size={14} decorative /> : null} Save profile
           </button>
         </div>
       </form>
@@ -229,7 +231,7 @@ export function SettingsPage() {
             <FileDrop label="New avatar" hint="PNG, JPG or WebP · ≤ 2 MB" accept={IMAGE_ACCEPT} file={avatar} onFile={setAvatar} preview disabled={progress !== null} icon="🙂" />
             {progress !== null && <ProgressBar value={progress} label="Uploading avatar" />}
             {avatarError && <Alert>{avatarError}</Alert>}
-            <div>
+            <div className="pf-form__actions">
               <button type="button" className="pf-btn" disabled={!avatar || progress !== null} onClick={uploadAvatar}>
                 Upload avatar
               </button>

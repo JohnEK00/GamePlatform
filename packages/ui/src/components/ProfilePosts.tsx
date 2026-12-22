@@ -292,8 +292,8 @@ export function ProfilePosts({ username, isMe, preview, onChanged, focusFallback
         {!previewSize && <LoadMoreStatus message={moreStatus} onRetry={error ? loadMore : undefined} retryRef={retryRef} />}
         {hasMore && !error && (
           <div className="pf-posts__more">
-            <button type="button" className="pf-btn pf-btn--sm" onClick={() => !loading && loadMore()} aria-disabled={loading} ref={moreRef}>
-              {loading ? <Spinner size={12} /> : null} Load more
+            <button type="button" className="pf-btn pf-btn--sm" onClick={() => !loading && loadMore()} aria-disabled={loading} aria-busy={loading || undefined} ref={moreRef}>
+              {loading ? <Spinner size={12} decorative /> : null} Load more
             </button>
           </div>
         )}

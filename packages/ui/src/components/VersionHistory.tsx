@@ -48,8 +48,8 @@ function NotesEditor({
         <button type="button" className="pf-btn pf-btn--ghost pf-btn--sm" onClick={onCancel} disabled={saving}>
           Cancel
         </button>
-        <button type="button" className="pf-btn pf-btn--primary pf-btn--sm" onClick={() => onSave(draft)} disabled={saving}>
-          {saving ? <Spinner size={12} /> : null} Save
+        <button type="button" className="pf-btn pf-btn--primary pf-btn--sm" onClick={() => onSave(draft)} disabled={saving} aria-busy={saving || undefined}>
+          {saving ? <Spinner size={12} decorative /> : null} Save
         </button>
       </div>
     </div>

@@ -168,7 +168,8 @@ export function ProfileHeader({ profile, isMe }: ProfileHeaderProps) {
                 <CopyLinkButton url={profileShareUrl(config, user.username)} fallbackContainer={fallbackSlot} />
               </>
             ) : (
-              // F042 section 0.12: Follow, Copy link, Report, Block; the blocked view is Unblock, Copy link, Report.
+              // F042 section 0.12 / UI-POLISH-2 section 7: Follow, Copy link, Block, Report; the blocked view is Unblock,
+              // Copy link, Report.
               // Keyed, so the controls (and an open dialog) keep their state when the view switches.
               (blocked
                 ? [blockControls, copyLink, report]
@@ -181,8 +182,8 @@ export function ProfileHeader({ profile, isMe }: ProfileHeaderProps) {
                       followers={profile.followers}
                     />,
                     copyLink,
-                    report,
                     blockControls,
+                    report,
                   ])
             )}
           </div>

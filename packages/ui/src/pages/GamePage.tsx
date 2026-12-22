@@ -74,8 +74,8 @@ function ReplaceBundleDialog({
           {conflict && (
             <div className="pf-alert pf-alert--error pf-replace__conflict" role="alert">
               <span>{REPLACE_CONFLICT_MESSAGE}</span>{" "}
-              <button type="button" className="pf-btn pf-btn--sm" onClick={onReload} disabled={reloading}>
-                {reloading ? <Spinner size={12} /> : null} Reload
+              <button type="button" className="pf-btn pf-btn--sm" onClick={onReload} disabled={reloading} aria-busy={reloading || undefined}>
+                {reloading ? <Spinner size={12} decorative /> : null} Reload
               </button>
             </div>
           )}
@@ -89,8 +89,8 @@ function ReplaceBundleDialog({
           <button type="button" className="pf-btn pf-btn--ghost" onClick={onCancel} disabled={busy}>
             Cancel
           </button>
-          <button type="button" className="pf-btn pf-btn--primary" onClick={onUpload} disabled={busy || reloading}>
-            {busy ? <Spinner size={14} /> : null} Upload
+          <button type="button" className="pf-btn pf-btn--primary" onClick={onUpload} disabled={busy || reloading} aria-busy={busy || undefined}>
+            {busy ? <Spinner size={14} decorative /> : null} Upload
           </button>
         </div>
       </div>
@@ -397,6 +397,9 @@ export function GamePage() {
   if (loading || !game)
     return (
       <div className="pf-container pf-page pf-gamepage">
+        <p className="pf-sr-only" role="status">
+          Loading game
+        </p>
         <div className="pf-gamepage__main">
           <Skeleton className="pf-player-skeleton" height="auto" />
           <Skeleton width="50%" height={32} />

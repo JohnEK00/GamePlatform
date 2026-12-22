@@ -263,7 +263,7 @@ export function StudioPreview({ project, runId, onLog, className = "" }: StudioP
           aria-label="Take screenshot"
           title="Screenshot"
         >
-          {shots.capturing ? <Spinner size={12} label="Capturing screenshot" /> : "📷"}
+          {shots.capturing ? <Spinner size={12} decorative /> : "📷"}
         </button>
       </div>
       <ScreenshotTray items={shots.items} mode="studio" game={{ title: runTitle }} onRemove={shots.remove} onClear={shots.clear} emptyFocusRef={cameraRef} />

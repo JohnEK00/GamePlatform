@@ -173,6 +173,8 @@ function CommentItemView({
               type="button"
               id={`delete-btn-${c.id}`}
               className="pf-linkbtn pf-linkbtn--danger"
+              aria-label={`${deleting ? "Deleting" : "Delete"} comment by ${name}`}
+              aria-busy={deleting || undefined}
               onClick={() => onDelete(c)}
               disabled={deleting}
               aria-haspopup={!isReply && "replyCount" in c && (c as { replyCount: number }).replyCount > 0 ? "dialog" : undefined}
@@ -211,7 +213,7 @@ function CommentItemView({
           {/* F042b (F040 spec section 0.10): after the owner tools and before Report. */}
           <BlockItemButton user={c.author} kind="comment" id={c.id} variant="link" className="pf-comment__block" />
           {viewerId && !isAuthor && (
-            <ReportButton targetType="comment" targetId={c.id} targetLabel={`comment by ${name}`} className="pf-linkbtn pf-comment__report">
+            <ReportButton targetType="comment" targetId={c.id} targetAuthor={name} ariaLabel={`Report comment by ${name}`} className="pf-linkbtn pf-comment__report">
               Report
             </ReportButton>
           )}

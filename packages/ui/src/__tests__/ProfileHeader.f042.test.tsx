@@ -21,11 +21,11 @@ const actions = () =>
   );
 
 describe("ProfileHeader F042", () => {
-  it("not blocked: Follow, Copy link, Report, then Block (ghost small)", async () => {
+  it("not blocked: Follow, Copy link, Block (ghost small), then Report (UI-POLISH-2 section 7)", async () => {
     await renderProfile("/u/sam", { me: miaUser, profiles: { sam: profileOf(samUser, { blocked: false }) } });
     const names = actions();
     expect(names[0]).toBe("Follow Sam");
-    expect(names.slice(-2)).toEqual([REPORT, "Block @sam"]);
+    expect(names.slice(-2)).toEqual(["Block @sam", REPORT]);
     // UI-POLISH-1 section 9.4: the flag is aria-hidden, so the accessible name is just "Report".
     expect(screen.getByRole("button", { name: "Report" }).textContent).toBe(REPORT);
     const b =screen.getByRole("button", { name: "Block @sam" });

@@ -48,16 +48,21 @@ export function FollowListPage({ mode }: { mode: FollowListMode }) {
       {list.error ? (
         <ErrorState error={list.error} onRetry={list.reload} />
       ) : list.loading || !list.data ? (
-        <ul className="pf-userlist" aria-busy="true">
-          {Array.from({ length: 6 }, (_, i) => (
-            <li key={i} className="pf-userlist__row" aria-hidden="true">
-              <Skeleton width={36} height={36} radius={18} />
-              <Skeleton width={160} height={16} />
-            </li>
-          ))}
-        </ul>
+        <>
+          <p className="pf-sr-only" role="status">
+            {mode === "followers" ? "Loading followers" : "Loading following"}
+          </p>
+          <ul className="pf-userlist" aria-busy="true">
+            {Array.from({ length: 6 }, (_, i) => (
+              <li key={i} className="pf-userlist__row" aria-hidden="true">
+                <Skeleton width={36} height={36} radius={18} />
+                <Skeleton width={160} height={16} />
+              </li>
+            ))}
+          </ul>
+        </>
       ) : list.data.items.length === 0 ? (
-        <EmptyState headingLevel={2} icon="👥" title={mode === "followers" ? "No followers yet." : "Not following anyone yet."} />
+        <EmptyState headingLevel={2} icon="👥" title={mode === "followers" ? "No followers yet" : "Not following anyone yet"} />
       ) : (
         <ul className="pf-userlist">
           {list.data.items.map((u) => {

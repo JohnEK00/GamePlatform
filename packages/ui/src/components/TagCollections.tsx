@@ -205,10 +205,11 @@ export function TagCollections({ tag }: { tag: string }) {
             type="button"
             className="pf-linkbtn"
             aria-disabled={firstRetrying}
+            aria-busy={firstRetrying || undefined}
             onClick={() => !firstRetrying && retryFirst()}
             ref={firstRetryRef}
           >
-            {firstRetrying ? <Spinner size={12} /> : null} Retry
+            {firstRetrying ? <Spinner size={12} decorative /> : null} Retry
           </button>
         </p>
       </section>
@@ -231,8 +232,8 @@ export function TagCollections({ tag }: { tag: string }) {
       <LoadMoreStatus message={status} onRetry={moreError ? loadMore : undefined} retryRef={retryRef} />
       {hasMore && !moreError && (
         <div className="pf-tag-collections__more">
-          <button type="button" className="pf-btn pf-btn--sm" aria-disabled={more} onClick={() => !more && loadMore()} ref={moreRef}>
-            {more ? <Spinner size={12} /> : null} Show more collections
+          <button type="button" className="pf-btn pf-btn--sm" aria-disabled={more} aria-busy={more || undefined} onClick={() => !more && loadMore()} ref={moreRef}>
+            {more ? <Spinner size={12} decorative /> : null} Show more collections
           </button>
         </div>
       )}

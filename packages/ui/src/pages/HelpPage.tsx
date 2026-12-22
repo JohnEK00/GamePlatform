@@ -6,7 +6,7 @@ import { HELP_BLOCK_HOW, HELP_BLOCK_WHAT } from "../blocks";
 import { MENTION_HELP_ANSWER, MENTION_HELP_QUESTION } from "../mentions";
 import { helpPath, isHelpTopicId, type HelpTopicId } from "../nav";
 import { EDIT_HELP_ANSWER, EDIT_HELP_QUESTION } from "../posts";
-import { useDocumentTitle } from "../util";
+import { scrollBehavior, useDocumentTitle } from "../util";
 
 export type HelpEntry = { q: string; a: ReactNode };
 export type HelpTopic = { id: HelpTopicId; title: string; entries: readonly HelpEntry[] };
@@ -224,8 +224,7 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
 function jumpToTopic(id: HelpTopicId) {
   const el = document.getElementById(`help-${id}`);
   if (!el) return;
-  const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
+  if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "start", behavior: scrollBehavior() });
   el.focus({ preventScroll: true });
 }
 

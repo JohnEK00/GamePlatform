@@ -58,8 +58,8 @@ export function LoginPage() {
           <input id="pf-password" className="pf-input" type="password" autoComplete="current-password" required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
         </div>
         {error && <Alert>{error}</Alert>}
-        <button type="submit" className="pf-btn pf-btn--primary pf-btn--block" disabled={busy}>
-          {busy ? <Spinner size={14} /> : null} Log in
+        <button type="submit" className="pf-btn pf-btn--primary pf-btn--block" disabled={busy} aria-busy={busy || undefined}>
+          {busy ? <Spinner size={14} decorative /> : null} Log in
         </button>
         <p className="pf-muted pf-small pf-center">
           New here? <Link to={`/register${next !== "/" ? `?next=${encodeURIComponent(next)}` : ""}`}>Create an account</Link>
@@ -170,8 +170,8 @@ export function RegisterPage() {
           </span>
         </div>
         {error && <Alert>{error}</Alert>}
-        <button type="submit" className="pf-btn pf-btn--primary pf-btn--block" disabled={busy}>
-          {busy ? <Spinner size={14} /> : null} Sign up
+        <button type="submit" className="pf-btn pf-btn--primary pf-btn--block" disabled={busy} aria-busy={busy || undefined}>
+          {busy ? <Spinner size={14} decorative /> : null} Sign up
         </button>
         <p className="pf-muted pf-small pf-center">
           Already have an account? <Link to={`/login${next !== "/" ? `?next=${encodeURIComponent(next)}` : ""}`}>Log in</Link>

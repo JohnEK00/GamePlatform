@@ -308,7 +308,7 @@ function PostCardView({
               Delete
             </button>
           ) : showReport ? (
-            <ReportButton targetType="post" targetId={post.id} className="pf-btn pf-btn--ghost pf-btn--sm" ariaLabel={`Report post by ${name}`}>
+            <ReportButton targetType="post" targetId={post.id} targetAuthor={name} className="pf-btn pf-btn--ghost pf-btn--sm" ariaLabel={`Report post by ${name}`}>
               <span aria-hidden="true">{FLAG}</span> Report
             </ReportButton>
           ) : null}

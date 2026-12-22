@@ -96,9 +96,12 @@ export function DashboardPage() {
         title="My games"
         description="Manage your uploads, publish drafts and see how they're doing."
         actions={
-          <Link to="/upload" className="pf-btn pf-btn--primary">
-            + Upload a game
-          </Link>
+          // UI-POLISH-2 section 6.4: with no games, only the empty state's Upload a game shows.
+          data && total === 0 ? undefined : (
+            <Link to="/upload" className="pf-btn pf-btn--primary">
+              + Upload a game
+            </Link>
+          )
         }
       />
 

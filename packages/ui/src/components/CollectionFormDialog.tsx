@@ -198,8 +198,8 @@ export function CollectionFormDialog({ open, collection, gameId, onClose, onSave
           <button type="button" className="pf-btn pf-btn--ghost" onClick={onClose} disabled={busy}>
             Cancel
           </button>
-          <button type="submit" className="pf-btn pf-btn--primary" disabled={busy}>
-            {busy ? <Spinner size={14} /> : null} {editing ? "Save changes" : "Create collection"}
+          <button type="submit" className="pf-btn pf-btn--primary" disabled={busy} aria-busy={busy || undefined}>
+            {busy ? <Spinner size={14} decorative /> : null} {editing ? "Save changes" : "Create collection"}
           </button>
         </div>
       </form>

@@ -119,8 +119,8 @@ export function UploadPage() {
           <Link to="/dashboard" className="pf-btn pf-btn--ghost">
             Cancel
           </Link>
-          <button type="submit" className="pf-btn pf-btn--primary" disabled={busy}>
-            {busy ? <Spinner size={14} /> : null} {busy ? "Uploading…" : "Upload game"}
+          <button type="submit" className="pf-btn pf-btn--primary" disabled={busy} aria-busy={busy || undefined}>
+            {busy ? <Spinner size={14} decorative /> : null} {busy ? "Uploading…" : "Upload game"}
           </button>
         </div>
       </form>

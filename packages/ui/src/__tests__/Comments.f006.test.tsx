@@ -265,11 +265,11 @@ describe("Comments threads (F006)", () => {
     });
     await screen.findByRole("heading", { name: "Comments 5" });
     // Others' comments without canDelete have no Delete button.
-    expect(within(article("c3")).queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(within(article("c3")).queryByRole("button", { name: /^Delete/ })).toBeNull();
 
     // A reply: no dialog.
     await act(async () => {
-      fireEvent.click(within(article("r1")).getByRole("button", { name: "Delete" }));
+      fireEvent.click(within(article("r1")).getByRole("button", { name: "Delete comment by Bob" }));
     });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(client.deleteComment).toHaveBeenCalledWith("r1");
@@ -279,7 +279,7 @@ describe("Comments threads (F006)", () => {
     expect(liveText()).toBe("Comment deleted");
 
     // A thread with 1 reply: confirm.
-    fireEvent.click(within(article("c1")).getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(article("c1")).getByRole("button", { name: "Delete comment by Bob" }));
     const dialog = screen.getByRole("dialog", { name: "Delete this comment and its 1 reply?" });
     expect(within(dialog).getByText("Replies by other people are removed too. This cannot be undone.")).toBeTruthy();
     await act(async () => {
@@ -294,7 +294,7 @@ describe("Comments threads (F006)", () => {
 
     // A thread without replies: no dialog.
     await act(async () => {
-      fireEvent.click(within(article("c2")).getByRole("button", { name: "Delete" }));
+      fireEvent.click(within(article("c2")).getByRole("button", { name: "Delete comment by Bob" }));
     });
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(article("c2")).toBeNull());
@@ -310,8 +310,8 @@ describe("Comments threads (F006)", () => {
     expect(await screen.findByRole("heading", { name: "Comments 2" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Reply/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Heart/ })).toBeNull();
-    expect(within(article("c1")).getByRole("button", { name: "Delete" })).toBeTruthy();
-    expect(within(article("c2")).queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(within(article("c1")).getByRole("button", { name: "Delete comment by Bob" })).toBeTruthy();
+    expect(within(article("c2")).queryByRole("button", { name: /^Delete/ })).toBeNull();
   });
 });
 

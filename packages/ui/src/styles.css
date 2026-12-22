@@ -1929,6 +1929,7 @@ textarea.pf-input {
   color: var(--pf-text-2);
 }
 .pf-comment-form__clear {
+  position: relative;
   display: inline-grid;
   place-items: center;
   width: 22px;
@@ -2635,6 +2636,7 @@ textarea.pf-input {
   font-size: 0.86rem;
 }
 .pf-toast__close {
+  position: relative;
   background: none;
   border: none;
   color: var(--pf-muted);
@@ -2904,6 +2906,7 @@ textarea.pf-input {
   width: auto;
 }
 .pf-iconbtn--sm {
+  position: relative;
   width: 26px;
   height: 26px;
   font-size: 0.9rem;
@@ -3289,7 +3292,7 @@ textarea.pf-input {
 }
 .pf-badge--game {
   background: rgba(139, 108, 255, 0.16);
-  color: var(--pf-accent-2);
+  color: #c4b5ff;
 }
 .pf-badge--comment {
   background: rgba(47, 217, 166, 0.14);
@@ -6349,16 +6352,20 @@ a.pf-tab {
   position: relative;
 }
 .pf-notif--page.pf-notif--mutable .pf-notif__link {
-  padding-bottom: 30px;
+  /* 32 px action + 8 px offset + 8 px clearance (UI-POLISH-2 section 1). */
+  padding-bottom: 48px;
 }
 .pf-notif__mute {
   position: absolute;
   right: 14px;
-  bottom: 10px;
-  font-size: 0.76rem;
+  bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 var(--pf-space-2);
+  font-size: var(--pf-fs-caption);
   text-decoration: none;
-  padding: 2px 6px;
-  border-radius: 6px;
+  border-radius: var(--pf-radius-sm);
 }
 .pf-notif__mute:hover {
   background: var(--pf-surface-3);
@@ -6393,6 +6400,7 @@ a.pf-tab {
 .pf-muted-list__title {
   margin: 0 0 10px;
   font-size: 1rem;
+  scroll-margin-top: calc(var(--pf-header-h) + 16px);
 }
 .pf-muted-list__title:focus:not(:focus-visible) {
   outline: none;
@@ -6903,6 +6911,7 @@ a.pf-post-attachment:focus-visible {
   margin: 0;
 }
 .pf-post-reply-form__clear {
+  position: relative;
   padding: 0 4px;
   line-height: 1;
   text-decoration: none;
@@ -8729,7 +8738,48 @@ a.pf-tag-tile:focus-visible {
   button.pf-heart::after {
     content: "";
     position: absolute;
-    inset: -9px -4px;
+    inset: -9px 0;
+  }
+  /* UI-POLISH-2 section 1: the notification mute action is a 44 px target here. */
+  .pf-notif--page.pf-notif--mutable .pf-notif__link {
+    padding-bottom: 60px;
+  }
+  .pf-notif__mute {
+    right: var(--pf-space-2);
+    bottom: var(--pf-space-2);
+    min-height: var(--pf-hit);
+    padding: 0 var(--pf-space-3);
+  }
+  /* UI-POLISH-2 section 2: link buttons outside the item action rows. */
+  .pf-blocked-item > .pf-linkbtn,
+  .pf-replies__more .pf-linkbtn,
+  .pf-collection-item__controls .pf-linkbtn,
+  .pf-load-error .pf-linkbtn {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--pf-hit);
+  }
+  /* Small glyph buttons keep their look; a centred 44 px box takes the tap. */
+  .pf-comment-form__clear::after,
+  .pf-post-reply-form__clear::after,
+  .pf-iconbtn--sm::after,
+  .pf-toast__close::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: var(--pf-hit);
+    height: var(--pf-hit);
+    transform: translate(-50%, -50%);
+  }
+  /* L3: the placeholder wraps instead of cutting the username. */
+  .pf-blocked-item > p {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .pf-blocked-item[data-kind="reply"],
+  .pf-blocked-item[data-kind="comment"] {
+    padding-block: var(--pf-space-1);
   }
 }
 @media (forced-colors: active) {

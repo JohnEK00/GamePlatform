@@ -383,7 +383,7 @@ There are four implementations. Each has a fixed semantics; the visual style is 
 | Empty | `EmptyState({ icon, title, children, action, headingLevel })` | dashed box, 72 px icon tile, h3 (h2 under the page h1). **Title: short, no trailing period** (finding W1). Body: what will appear here and how. One action at most, primary only when it is the page's main way forward |
 | Small empty | `p.pf-muted` | inside a panel or section that already has a heading (e.g. `No screenshots yet. Press 📷 while playing to capture one.`) |
 | 404 | `NotFoundPage({ what })` | `h1` `Game over — {what} not found`, `Back to the arcade` (primary) + `Get help` |
-| Blocked item | `BlockedItem({ kind, username, onShow, id, itemKey })` (F042a/b) | dashed `bg-2` line, `Hidden: you blocked @{u}.` + `Show {kind}` link button (`Show {kind} by @{u}`). It keeps the item's `id`, `data-blocked-item` and `data-blocked-user`. Post, reply and comment kinds are one line (they wrap at 640 px and below, *proposed, UI-POLISH-2*). Screenshot and collection kinds fill their grid cell. `Show` focuses the revealed item. |
+| Blocked item | `BlockedItem({ kind, username, onShow, id, itemKey })` (F042a/b) | dashed `bg-2` line, `Hidden: you blocked @{u}.` + `Show {kind}` link button (`Show {kind} by @{u}`). It keeps the item's `id`, `data-blocked-item` and `data-blocked-user`. Post, reply and comment kinds are one line (they wrap at 640 px and below). Screenshot and collection kinds fill their grid cell. `Show` focuses the revealed item. |
 
 ### 4.11 Forms and validation
 - **Layout:**
@@ -402,7 +402,7 @@ There are four implementations. Each has a fixed semantics; the visual style is 
   - On a failed submit, **focus the first invalid control.**
   - A form-level error goes in an `Alert` (`role="alert"`) above the actions.
   - Settings, Register, `GameFields` (Upload and Edit), `CollectionFormDialog`, `ProfileLinksEditor` and `ReleaseNotesField` follow this.
-  - **Dialogs follow it too.** A required field in a dialog shows its error under the field and takes focus. It is never only an `Alert` (the Report dialog's `Other` details, *proposed, UI-POLISH-2 § 4*).
+  - **Dialogs follow it too.** A required field in a dialog shows its error under the field and takes focus. It is never only an `Alert` (the Report dialog's `Other` details).
 - **Counters:** `{n}/{max}` as a hint under textareas.
 - **Switch (`.pf-switch`):**
   - A visually hidden checkbox with a 44 × 24 track. The track is `success` when on, and the knob moves 20 px.
@@ -462,7 +462,7 @@ There are four implementations. Each has a fixed semantics; the visual style is 
 - **Lists only what is there:** only the targets present in the DOM are listed, so panels missing on older servers drop out.
 - **Layout:** links are 32 px tall, and 44 px in two columns at 640 px and below.
 - **Targets:** each target heading has `scroll-margin-top: calc(var(--pf-header-h) + 16px)` and the focus reset pair (§ 5.1).
-- **A nested section** that can grow long (Settings → Notifications → Muted) gets its own entry *(proposed, UI-POLISH-2 § 5)*.
+- **A nested section** that can grow long (Settings → Notifications → Muted) gets its own entry.
 
 ### 4.17 Avatars, thumbnails and the player
 - **`Avatar`:**
@@ -506,8 +506,8 @@ Never write `X:focus { outline: none }` without a `:focus-visible` rule after it
 - Errors that need immediate attention: `role="alert"`, used sparingly for form-level errors and the desktop offline banner.
 - Don't announce what focus already announces.
 - `Spinner` carries `role="status"` and an `aria-label`. Inside a button this adds "Loading" to the button's name.
-  - **Rule** *(proposed, UI-POLISH-2 § 9.1)*: a spinner inside a button is `<Spinner decorative />` (`aria-hidden`), and the button carries `aria-busy` while busy.
-- **A small action inside a larger link** (the `/notifications` mute action) gets `aria-describedby` pointing at the item's summary, so its short name has context *(proposed, UI-POLISH-2 § 1.2)*.
+  - **Rule**: a spinner inside a button is `<Spinner decorative />` (`aria-hidden`), and the button carries `aria-busy` while busy.
+- **A small action inside a larger link** (the `/notifications` mute action) gets `aria-describedby` pointing at the item's summary, so its short name has context.
 
 ### 5.3 Reduced motion
 See § 2.6. Nothing moves, slides, pops or shimmers without `prefers-reduced-motion: no-preference`, and every highlight has a static equivalent.
@@ -538,7 +538,7 @@ See § 2.6. Nothing moves, slides, pops or shimmers without `prefers-reduced-mot
   - A control that can grow does, with `min-height: var(--pf-hit)`.
   - A glyph button that must keep its look gets a centred 44 × 44 `::after` (`left: 50%; top: 50%; width/height: var(--pf-hit); transform: translate(-50%, -50%)`) on a `position: relative` button.
   - An extended hit area never reaches sideways into a neighbour's 8 px.
-- **Still below the floor, *(proposed, UI-POLISH-2 § 1-2)*:**
+- **Raised to the floor in UI-POLISH-2 § 1-2:**
   - the `/notifications` mute action (23 px, which also fails 2.5.8 above 640 px);
   - the blocked-item `Show …`, `Show more replies`, the collection item controls and `Retry` link buttons;
   - the reply-form and comment-form ✕;
@@ -583,7 +583,7 @@ See § 2.6. Nothing moves, slides, pops or shimmers without `prefers-reduced-mot
 | going back | `Back to the {thing}` (`Back to the arcade`, `Back to the game`, `Back to the first page`) | `Back to game`, `‹ Back` |
 | destructive | verb + object in the dialog title (`Delete this post?`), the bare verb on the button (`Delete`), `This can't be undone.` when true | Are you sure? |
 | privacy | `Only you can see this …` | |
-| per-item safety | `Block` (visible) / `Block @{u}` (name); `Report` / `Report {kind} by {name}`; the dialog heading `Report {kind} by {name}` *(proposed, UI-POLISH-2 § 4.2)* | Flag, Hide user |
+| per-item safety | `Block` (visible) / `Block @{u}` (name); `Report` / `Report {kind} by {name}`; the dialog heading `Report {kind} by {name}` | Flag, Hide user |
 | muting | `Mute post`, `Mute thread`, `Mute notifications` (game), `Mute this post` (on a notification); the toast `Post muted.` + what stops | Silence, Ignore |
 
 ### 6.4 Messages
@@ -635,6 +635,6 @@ Each gap is tracked in the audit with a file:line reference and a fix.
 - **2026-12-21:**
   - Updated for UI-POLISH-1 (`e09b304`), review 17 (`a408de2`) and F040 + F042b (`4f923bc`); the UI-POLISH-1 markers are removed.
   - New sections: § 4.15 per-item actions, § 4.16 `OnThisPage`, the blocked-item state in § 4.10, and the item actions menu in § 4.9 *(proposed, F056)*.
-  - New rules *(proposed, UI-POLISH-2)*: § 5.2 (decorative spinner, context for small actions), § 5.5 (the `::after` technique and the remaining targets), § 4.11 (dialog field errors), and § 6.3 and § 6.4 (copy).
+  - New rules (shipped in UI-POLISH-2, 2026-12-22): § 5.2 (decorative spinner, context for small actions), § 5.5 (the `::after` technique and the remaining targets), § 4.11 (dialog field errors), and § 6.3 and § 6.4 (copy).
   - It goes with AUDIT-2026-12-21-2, UI-POLISH-2 and the F056 design.
 - **2026-12-18:** first version, from the code at `f223feb`, F034, F041/F048 and reviews 1–16. It goes with AUDIT-2026-12-18-1 and UI-POLISH-1.

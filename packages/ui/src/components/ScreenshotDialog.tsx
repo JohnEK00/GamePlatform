@@ -218,8 +218,8 @@ export function ScreenshotDialog({ item, index, mode, game, onRemove, onClose, o
           </p>
         )}
         <div className="pf-shot-dialog__actions">
-          <button type="button" className="pf-btn pf-btn--sm" onClick={() => void download()} disabled={busy !== null}>
-            {busy === "download" ? <Spinner size={12} /> : "⬇"} Download
+          <button type="button" className="pf-btn pf-btn--sm" onClick={() => void download()} disabled={busy !== null} aria-busy={busy === "download" || undefined}>
+            {busy === "download" ? <Spinner size={12} decorative /> : "⬇"} Download
           </button>
           {canCopyImages() && (
             <button type="button" className="pf-btn pf-btn--sm" onClick={() => void copy()} disabled={busy !== null}>
@@ -232,9 +232,10 @@ export function ScreenshotDialog({ item, index, mode, game, onRemove, onClose, o
               className="pf-btn pf-btn--sm pf-btn--primary"
               onClick={() => void post()}
               disabled={!user || tooSmall || busy !== null}
+              aria-busy={busy === "post" || undefined}
               title={tooSmall ? `Each side must be at least ${SCREENSHOT_MIN_UPLOAD_SIDE} px` : !user ? "Log in to post" : undefined}
             >
-              {busy === "post" ? <Spinner size={12} /> : null} Post to game page
+              {busy === "post" ? <Spinner size={12} decorative /> : null} Post to game page
             </button>
           )}
           {showThumb && (

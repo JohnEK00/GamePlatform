@@ -257,7 +257,7 @@ export function FeedPage() {
     <div className="pf-container pf-page pf-feed">
       <PageHeader
         title="Feed"
-        description="New games, updates and high scores from people you follow."
+        description="Posts, new games, collections and screenshots from people you follow."
         actions={<Tabs id={TABS_ID} label="Feed filter" items={TABS} value={tab} onChange={selectTab} />}
       />
 
@@ -330,8 +330,8 @@ export function FeedPage() {
           {state.moreError != null && <LoadError message={`Couldn't load more: ${errorMessage(state.moreError)}`} onRetry={loadMore} />}
           {state.nextCursor && (
             <div className="pf-feed__more">
-              <button type="button" className="pf-btn" onClick={loadMore} disabled={state.loadingMore} ref={moreRef}>
-                {state.loadingMore ? <Spinner size={14} /> : null} Load more
+              <button type="button" className="pf-btn" onClick={loadMore} disabled={state.loadingMore} aria-busy={state.loadingMore || undefined} ref={moreRef}>
+                {state.loadingMore ? <Spinner size={14} decorative /> : null} Load more
               </button>
             </div>
           )}
