@@ -9,6 +9,7 @@ import { gameAttachment, miaRef, miaUser } from "./postFixtures";
 import { renderWith } from "./postRender";
 import { socialPost } from "./postReplyFixtures";
 import { blockClient, samRef } from "./blockFixtures";
+import { openItemMenu } from "./itemMenuHelpers";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -29,16 +30,28 @@ const image = (id: string, alt = ""): PostImage => ({
 
 const myPost = (over: Partial<Post> = {}) => socialPost("p1", { author: miaRef, body: "Helo world", canDelete: true, canEdit: true, editedAt: null, ...over });
 
-/** The actions row as short names, in DOM order (as in PostCard.f040.test.tsx, plus Edit). */
+/** The actions row as short names, in DOM order (as in PostCard.f040.test.tsx). */
 const actions = () =>
-  Array.from(document.querySelectorAll<HTMLElement>(".pf-post__actions > button, .pf-post__actions > a, .pf-post__actions > span.pf-heart")).map((el) => {
+  Array.from(
+    document.querySelectorAll<HTMLElement>(".pf-post__actions > button, .pf-post__actions > a, .pf-post__actions > span.pf-heart, .pf-post__actions > .pf-itemmenu"),
+  ).map((el) => {
     if (el.classList.contains("pf-heart")) return "heart";
     if (el.classList.contains("pf-post__replies")) return "replies";
+    if (el.classList.contains("pf-itemmenu")) return "more";
+    return el.textContent!.replace(/[^A-Za-z]/g, "");
+  });
+
+const MORE = "More actions for post by Mia";
+/** F056: the More actions button (focus target after the editor closes). */
+const more = () => screen.getByRole("button", { name: MORE });
+/** The open menu's items as short names, "|" for separators. */
+const menu = () =>
+  Array.from(openItemMenu(MORE).children).map((el) => {
+    if (el.tagName === "HR") return "|";
     if (el.classList.contains("pf-post__mute")) return "mute";
     if (el.classList.contains("pf-post__edit")) return "edit";
     if (el.classList.contains("pf-post__pin")) return "pin";
-    if (el.classList.contains("pf-post__block")) return "block";
-    return el.textContent!.replace(/[^A-Za-z]/g, "");
+    return el.textContent === "Copy link" ? "copy" : el.textContent!;
   });
 
 async function setup(post: Post, extra: { inThread?: boolean; onUpdated?: (p: Post) => void; response?: Partial<Post> } = {}) {
@@ -59,33 +72,44 @@ async function setup(post: Post, extra: { inThread?: boolean; onUpdated?: (p: Po
   return { client, edit };
 }
 
-const editButton = () => screen.getByRole("button", { name: "Edit your post" });
+/** F056: Edit is the first item of the menu's You group; this opens the menu and returns it. */
+const editButton = () => {
+  openItemMenu(MORE);
+  return screen.getByRole("menuitem", { name: "Edit your post" });
+};
+const queryEdit = () => {
+  openItemMenu(MORE);
+  return screen.queryByRole("menuitem", { name: "Edit your post" });
+};
 
 describe("PostCard F053: the Edit button", () => {
   it("only with canEdit: true (absent and false hide it)", async () => {
     const { client } = blockClient(miaUser);
     const r1 = await renderWith(client, <PostCard post={myPost({ canEdit: undefined })} />, "/", miaUser);
-    expect(screen.queryByRole("button", { name: "Edit your post" })).toBeNull();
+    expect(queryEdit()).toBeNull();
     r1.unmount();
     const r2 = await renderWith(client, <PostCard post={myPost({ canEdit: false })} />, "/", miaUser);
-    expect(screen.queryByRole("button", { name: "Edit your post" })).toBeNull();
+    expect(queryEdit()).toBeNull();
     r2.unmount();
     await renderWith(client, <PostCard post={myPost()} />, "/", miaUser);
     const b = editButton();
     expect(b.textContent).toBe("Edit");
-    expect(b.className).toBe("pf-btn pf-btn--ghost pf-btn--sm pf-post__edit");
-    expect(b.getAttribute("aria-expanded")).toBe("false");
+    expect(b.className).toBe("pf-post__edit");
+    // F056 section 0.3: a menu item never carries aria-expanded / aria-controls.
+    expect(b.hasAttribute("aria-expanded")).toBe(false);
     expect(b.hasAttribute("aria-controls")).toBe(false);
   });
 
-  it("order on the permalink: heart, Mute post, Edit, Pin, Delete", async () => {
+  it("order on the permalink: heart, Delete, More (Copy link | Edit, Mute post, Pin)", async () => {
     await setup(myPost({ notificationsMuted: false, hearts: 2 }), { inThread: true });
-    expect(actions()).toEqual(["heart", "mute", "edit", "pin", "Delete"]);
+    expect(actions()).toEqual(["heart", "Delete", "more"]);
+    expect(menu()).toEqual(["copy", "|", "edit", "mute", "pin"]);
   });
 
-  it("order in lists: heart, replies, Edit, Pin, Delete", async () => {
+  it("order in lists: heart, replies, Delete, More (Copy link | Edit, Pin)", async () => {
     await setup(myPost({ replyCount: 1, hearts: 3 }));
-    expect(actions()).toEqual(["heart", "replies", "edit", "pin", "Delete"]);
+    expect(actions()).toEqual(["heart", "replies", "Delete", "more"]);
+    expect(menu()).toEqual(["copy", "|", "edit", "pin"]);
   });
 });
 
@@ -107,7 +131,7 @@ describe("PostCard F053: the editor", () => {
     expect(form.compareDocumentPosition(card.querySelector(".pf-post-attachment")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("saving shows the new body and Edited, the toast, focus on Edit, and calls onUpdated", async () => {
+  it("saving shows the new body and Edited, the toast, focus on More actions (F056), and calls onUpdated", async () => {
     const onUpdated = vi.fn();
     const { edit } = await setup(myPost(), { onUpdated });
     fireEvent.click(editButton());
@@ -120,32 +144,32 @@ describe("PostCard F053: the editor", () => {
     expect(card.querySelector(".pf-post__body")!.textContent).toBe("Hello world");
     expect(card.querySelector(".pf-post__edited")!.textContent).toContain("Edited");
     expect(await screen.findByText("Post updated")).toBeTruthy();
-    expect(document.activeElement).toBe(editButton());
+    expect(document.activeElement).toBe(more());
     expect(onUpdated).toHaveBeenCalledTimes(1);
     expect(onUpdated.mock.calls[0][0]).toMatchObject({ id: "p1", body: "Hello world", editedAt: EDITED });
   });
 
-  it("Cancel and Escape put focus back on Edit, with the stored text", async () => {
+  it("Cancel and Escape put focus back on More actions (F056), with the stored text", async () => {
     await setup(myPost());
     fireEvent.click(editButton());
     fireEvent.change(screen.getByRole("textbox", { name: "Post text" }), { target: { value: "Changed" } });
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(document.activeElement).toBe(editButton());
+    expect(document.activeElement).toBe(more());
     expect(document.querySelector(".pf-post__body")!.textContent).toBe("Helo world");
     fireEvent.click(editButton());
     fireEvent.keyDown(screen.getByRole("textbox", { name: "Post text" }), { key: "Escape" });
-    expect(document.activeElement).toBe(editButton());
+    expect(document.activeElement).toBe(more());
   });
 
-  it("when the response says canEdit: false, focus goes to the article", async () => {
+  it("when the response says canEdit: false, Edit leaves the menu and focus still goes to More actions (F056 section 0.8)", async () => {
     await setup(myPost(), { response: { canEdit: false } });
     fireEvent.click(editButton());
     fireEvent.change(screen.getByRole("textbox", { name: "Post text" }), { target: { value: "Hello world" } });
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
     });
-    expect(screen.queryByRole("button", { name: "Edit your post" })).toBeNull();
-    expect(document.activeElement).toBe(document.querySelector("article.pf-post"));
+    expect(document.activeElement).toBe(more());
+    expect(queryEdit()).toBeNull();
   });
 
   it("a newer prop from the parent wins over the saved copy; an older one doesn't", async () => {
@@ -175,7 +199,8 @@ describe("PostCard F053: the editor", () => {
   it("other people's posts never show Edit, even with canEdit (defensive: it's the server's flag)", async () => {
     const { client } = blockClient(miaUser);
     await renderWith(client, <PostCard post={socialPost("p2", { author: samRef, body: "Hi", canEdit: false })} />, "/", miaUser);
-    expect(screen.queryByRole("button", { name: "Edit your post" })).toBeNull();
+    openItemMenu("More actions for post by Sam");
+    expect(screen.queryByRole("menuitem", { name: "Edit your post" })).toBeNull();
   });
 });
 

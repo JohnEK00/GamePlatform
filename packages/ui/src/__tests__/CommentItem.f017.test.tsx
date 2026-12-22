@@ -5,6 +5,9 @@ import { ApiClient } from "../api/client";
 import type { Comment } from "../api/types";
 import { CommentItem, type CommentItemProps } from "../components/CommentItem";
 import { WebGameProviders } from "../WebGameApp";
+import { chooseMenuItem, menuItem, menuShape, openItemMenu } from "./itemMenuHelpers";
+
+const MORE = "More actions for comment by Alice";
 
 const alice = { id: "u2", username: "alice", displayName: "Alice", avatarUrl: null };
 
@@ -41,34 +44,34 @@ function renderItem(props: Partial<CommentItemProps> & { comment: Comment }) {
 }
 
 describe("CommentItem F017 tools", () => {
-  it("shows Pin and Lock after Delete and before Report, with ids and labels", () => {
+  it("shows Pin and Lock replies in the menu's Moderate group (F056), after Copy link and before Report, with ids and labels", () => {
     const onPin = vi.fn();
     const onLock = vi.fn();
     renderItem({ comment: cm(), onPin, onLock });
-    const pin = screen.getByRole("button", { name: "Pin comment by Alice" });
-    const lock = screen.getByRole("button", { name: "Lock replies to comment by Alice" });
+    const menu = openItemMenu(MORE);
+    const pin = within(menu).getByRole("menuitem", { name: "Pin comment by Alice" });
+    const lock = within(menu).getByRole("menuitem", { name: "Lock replies to comment by Alice" });
     expect(pin.id).toBe("pin-btn-c1");
     expect(lock.id).toBe("lock-btn-c1");
     expect(pin.textContent).toBe("Pin");
-    expect(lock.textContent).toBe("Lock");
+    expect(lock.textContent).toBe("Lock replies");
     expect(pin.hasAttribute("aria-pressed")).toBe(false);
-    const names = within(document.querySelector(".pf-comment__actions") as HTMLElement)
-      .getAllByRole("button")
-      .map((b) => b.textContent!.trim());
-    const at = (t: string) => names.findIndex((n) => n === t || n.endsWith(t));
-    expect(at("Delete")).toBeLessThan(at("Pin"));
-    expect(at("Pin")).toBeLessThan(at("Lock"));
-    expect(at("Lock")).toBeLessThan(at("Report"));
+    expect(pin.className).toBe("pf-comment__tool");
+    expect(menuShape(menu)).toEqual(["Copy link", "|", "Pin", "Lock replies", "|", "Report comment"]);
+    // Delete stays inline, before the More actions button.
+    const row = Array.from((document.querySelector(".pf-comment__actions") as HTMLElement).children);
+    expect(row[row.length - 2].textContent).toBe("Delete");
+    expect(row[row.length - 1].className).toBe("pf-itemmenu");
     fireEvent.click(pin);
-    fireEvent.click(lock);
+    chooseMenuItem(MORE, "Lock replies to comment by Alice");
     expect(onPin).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }));
     expect(onLock).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }));
   });
 
-  it("Unpin / Unlock labels and badges when pinned and locked", () => {
+  it("Unpin / Unlock replies labels and badges when pinned and locked", () => {
     renderItem({ comment: cm({ pinned: true, locked: true }), onPin: () => {}, onLock: () => {} });
-    expect(screen.getByRole("button", { name: "Unpin comment by Alice" }).textContent).toBe("Unpin");
-    expect(screen.getByRole("button", { name: "Unlock replies to comment by Alice" }).textContent).toBe("Unlock");
+    expect(menuItem(MORE, "Unpin comment by Alice").textContent).toBe("Unpin");
+    expect(menuItem(MORE, "Unlock replies to comment by Alice").textContent).toBe("Unlock replies");
     const pinned = screen.getByText("Pinned", { exact: false, selector: ".pf-badge" });
     expect(pinned.className).toContain("pf-badge--pinned");
     expect(pinned.textContent).toContain("Pinned");
@@ -79,21 +82,22 @@ describe("CommentItem F017 tools", () => {
   });
 
   it("no tools without canModerate, on replies, or without handlers", () => {
+    const tools = () => within(openItemMenu(MORE)).queryByRole("menuitem", { name: /^(Pin|Unpin|Lock|Unlock)/ });
     const { unmount } = renderItem({ comment: cm({ canModerate: false }), onPin: () => {}, onLock: () => {} });
-    expect(screen.queryByRole("button", { name: /^(Pin|Lock)/ })).toBeNull();
+    expect(tools()).toBeNull();
     unmount();
     const r = renderItem({ comment: cm({ id: "r1", parentId: "c1" }), isReply: true, onPin: () => {}, onLock: () => {} });
-    expect(screen.queryByRole("button", { name: /^(Pin|Lock)/ })).toBeNull();
+    expect(tools()).toBeNull();
     r.unmount();
     renderItem({ comment: cm() });
-    expect(screen.queryByRole("button", { name: /^(Pin|Lock)/ })).toBeNull();
+    expect(tools()).toBeNull();
   });
 
   it("ignores clicks while busy (not disabled) and hides Reply when replies are locked", () => {
     const onPin = vi.fn();
     renderItem({ comment: cm(), onPin, onLock: () => {}, pinBusy: true, repliesLocked: true });
-    const pin = screen.getByRole("button", { name: "Pin comment by Alice" });
-    expect((pin as HTMLButtonElement).disabled).toBe(false);
+    const pin = menuItem(MORE, "Pin comment by Alice");
+    expect(pin.disabled).toBe(false);
     expect(pin.getAttribute("aria-busy")).toBe("true");
     fireEvent.click(pin);
     expect(onPin).not.toHaveBeenCalled();

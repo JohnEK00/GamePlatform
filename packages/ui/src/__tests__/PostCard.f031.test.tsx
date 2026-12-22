@@ -6,6 +6,7 @@ import { ReportButton } from "../components/Report";
 import { leoUser, miaUser, post, rootUser } from "./postFixtures";
 import { socialPost } from "./postReplyFixtures";
 import { makeClient, renderWith } from "./postRender";
+import { menuItem, menuItemTexts, openItemMenu } from "./itemMenuHelpers";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -34,8 +35,9 @@ describe("PostCard per-post action names (F031 § 0.11 item 3)", () => {
 
     it(`${label}: Report is named 'Report post by Mia'`, async () => {
       const { article } = await show(make({}), leoUser);
-      const rep = within(article).getByRole("button", { name: "Report post by Mia" });
-      expect(rep.textContent).toBe("⚑ Report");
+      // F056: a More actions menu item, with no glyph.
+      const rep = menuItem("More actions for post by Mia", "Report post by Mia", article);
+      expect(rep.textContent).toBe("Report post");
       fireEvent.click(rep);
       expect(screen.getByRole("dialog", { name: "Report post by Mia" })).toBeTruthy();
     });
@@ -67,11 +69,12 @@ describe("PostCard heart and replies link (F031 § 0.11)", () => {
     expect(btn.getAttribute("aria-label")).toBe("Heart post by Mia, 3 hearts");
   });
 
-  it("the actions row order is heart, replies link, then Report", async () => {
+  it("the actions row order is heart, replies link, then More actions (Report is in the menu, F056)", async () => {
     const { article } = await show(socialPost("p1", { hearts: 1, replyCount: 2 }), leoUser);
     const row = article.querySelector(".pf-post__actions")!;
     const names = Array.from(row.querySelectorAll("button, a")).map((el) => el.getAttribute("aria-label"));
-    expect(names).toEqual(["Heart post by Mia, 1 heart", "2 replies to the post by Mia", "Report post by Mia"]);
+    expect(names).toEqual(["Heart post by Mia, 1 heart", "2 replies to the post by Mia", "More actions for post by Mia"]);
+    expect(menuItemTexts(openItemMenu("More actions for post by Mia", article))).toEqual(["Copy link", "Report post"]);
   });
 
   it("the author and anonymous viewers see a static count, and none at 0", async () => {

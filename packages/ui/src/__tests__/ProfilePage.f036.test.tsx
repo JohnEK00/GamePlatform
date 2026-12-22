@@ -60,7 +60,19 @@ async function setup(url: string, me: User | null, profile: UserProfileResponse 
 }
 
 const ids = () => Array.from(document.querySelectorAll<HTMLElement>("article.pf-post")).map((c) => c.getAttribute("data-post-id"));
-const pinButtons = () => Array.from(document.querySelectorAll<HTMLElement>(".pf-post__pin")).map((b) => b.textContent);
+/** F056: Pin to profile / Unpin is a More actions item; this opens the card's menu and returns the item (or null). */
+const pinItem = (c: HTMLElement) => {
+  const more = c.querySelector<HTMLButtonElement>(".pf-itemmenu__btn");
+  if (!more) return null;
+  if (more.getAttribute("aria-expanded") !== "true") fireEvent.click(more);
+  return c.querySelector<HTMLButtonElement>(".pf-post__pin");
+};
+/** Every card's pin item text, in card order (opens each card's menu in turn, which moves focus). */
+const pinButtons = () =>
+  Array.from(document.querySelectorAll<HTMLElement>("article.pf-post")).flatMap((c) => {
+    const item = pinItem(c);
+    return item ? [item.textContent] : [];
+  });
 
 describe("Profile F045: pinnedPost", () => {
   it("your Posts section: the pinned card first with Pinned, Pin buttons on every card; Unpin reloads the shell", async () => {
@@ -72,15 +84,18 @@ describe("Profile F045: pinnedPost", () => {
     const calls = getUser.mock.calls.length;
     pinned = null;
     const first = document.querySelector<HTMLElement>('article[data-post-id="p4"]')!;
+    const item = pinItem(first)!;
+    expect(item.textContent).toBe("Unpin");
     await act(async () => {
-      fireEvent.click(within(first).getByRole("button", { name: "Unpin" }));
+      fireEvent.click(item);
     });
     expect(unpin).toHaveBeenCalledWith("p4");
     await waitFor(() => expect(getUser.mock.calls.length).toBeGreaterThan(calls));
     await act(async () => {});
     expect(ids()).toEqual(["p1", "p2", "p3", "p4", "p5"]);
-    expect(pinButtons().every((t) => t === "Pin to profile")).toBe(true);
+    // Checked before pinButtons(), which opens menus and so moves focus.
     expect(document.activeElement).toBe(document.querySelector('article[data-post-id="p4"]'));
+    expect(pinButtons().every((t) => t === "Pin to profile")).toBe(true);
   });
 
   it("your Overview shelf: the pinned post plus 2, no Pin buttons", async () => {

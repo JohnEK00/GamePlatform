@@ -10,7 +10,8 @@
  * - `#/tags/Puzzle` ends at `#/tags/puzzle`.
  * - On `#/games/g1`, the tag chip `#puzzle` links to `#/tags/puzzle`.
  * - On `#/u/mia/posts` with a `pinnedPost`, the pinned card comes first with `Pinned`; pressing `Unpin` sends
- *   `DELETE {server}/api/posts/{id}/pin`.
+ *   `DELETE {server}/api/posts/{id}/pin`. With F056, `Pin to profile` and `Unpin` are found by opening each card's
+ *   `More actions for post by Mia` menu first.
  */
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -214,6 +215,14 @@ const postCards = () => Array.from(document.querySelectorAll<HTMLElement>("main 
 const buttonIn = (el: Element, label: string) =>
   Array.from(el.querySelectorAll<HTMLButtonElement>("button")).find((b) => text(b) === label);
 
+/** True once the built @webgame/ui contains F056 (the item actions menu). */
+const HAS_F056_UI = "ItemMenu" in ui;
+/** Opens the item's More actions menu when the built UI has F056; a no-op otherwise (the controls are inline). */
+async function openItemMenu(label: string, scope: ParentNode = document) {
+  const btn = scope.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  if (btn) await act(async () => btn.click());
+}
+
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   localStorage.clear();
@@ -292,9 +301,13 @@ describe.skipIf(!HAS_F036_UI)("F036 desktop: pinned post (needs the F036 @webgam
     expect(cards[1].getAttribute("data-post-id")).toBe("p2");
     expect(cards[1].querySelector(".pf-post__pinned")).toBeNull();
 
+    // F056: Pin to profile / Unpin live in each card's More actions menu (one open menu at a time).
+    await openItemMenu("More actions for post by Mia", cards[1]);
+    expect(buttonIn(cards[1], "Pin to profile")).toBeDefined();
+    await openItemMenu("More actions for post by Mia", cards[0]);
+    if (HAS_F056_UI) expect(cards[1].querySelector('[role="menu"]')).toBeNull();
     const unpin = buttonIn(cards[0], "Unpin");
     expect(unpin).toBeDefined();
-    expect(buttonIn(cards[1], "Pin to profile")).toBeDefined();
 
     await act(async () => unpin!.click());
     await waitFor(() => requests("/api/posts/p1/pin", "DELETE").length > 0, "DELETE pin request");

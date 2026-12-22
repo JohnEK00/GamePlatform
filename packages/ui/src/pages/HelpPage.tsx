@@ -3,6 +3,7 @@ import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { PageHeader } from "../components/PageHeader";
 import { useRouteFocusOptOut } from "../components/RouteFocus";
 import { HELP_BLOCK_HOW, HELP_BLOCK_WHAT } from "../blocks";
+import { MORE_ACTIONS_GLYPH } from "../itemMenu";
 import { MENTION_HELP_ANSWER, MENTION_HELP_QUESTION } from "../mentions";
 import { helpPath, isHelpTopicId, type HelpTopicId } from "../nav";
 import { EDIT_HELP_ANSWER, EDIT_HELP_QUESTION } from "../posts";
@@ -150,7 +151,7 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
       },
       {
         q: "Can I keep a post at the top of my profile?",
-        a: "Yes. In the Posts section of your profile, choose Pin to profile on one of your posts. It shows first on your profile with a Pinned label until you unpin it. You can pin one post at a time.",
+        a: `Yes. In the Posts section of your profile, open the More actions menu (${MORE_ACTIONS_GLYPH}) on one of your posts and choose Pin to profile. It shows first on your profile with a Pinned label until you unpin it. You can pin one post at a time.`,
       },
       {
         q: "Can I add images to a post?",
@@ -179,7 +180,7 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
       // F040 section 0.14.
       {
         q: "How do I stop notifications from one post?",
-        a: "Open the post and choose Mute post, or choose Mute this post on one of its notifications. You won't get notifications about replies, hearts or mentions in that post. Unmute it on the post, or in Settings under Notifications, Muted.",
+        a: `Open the post and choose Mute post in its More actions menu (${MORE_ACTIONS_GLYPH}), or choose Mute this post on one of its notifications. You won't get notifications about replies, hearts or mentions in that post. Unmute it the same way, or in Settings under Notifications, Muted.`,
       },
       {
         q: "Can I heart a reply?",
@@ -193,7 +194,7 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
     entries: [
       {
         q: "How do I report something?",
-        a: "Use Report on the game, comment, post, reply, screenshot, collection or profile. Reports are private: only moderators see them, and they review every one.",
+        a: `Use Report on the game, screenshot, collection or profile, or in the More actions menu (${MORE_ACTIONS_GLYPH}) of a post, reply or comment. Reports are private: only moderators see them, and they review every one.`,
       },
       {
         q: "Is it safe to play games here?",

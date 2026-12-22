@@ -6,6 +6,7 @@ import { ApiClient } from "../api/client";
 import type { Comment, User } from "../api/types";
 import { CommentItem, type CommentItemProps } from "../components/CommentItem";
 import { WebGameProviders } from "../WebGameApp";
+import { menuItem } from "./itemMenuHelpers";
 
 const me: User = { id: "u1", username: "bob", displayName: "Bob", avatarUrl: null, bio: "", createdAt: "2026-01-01T00:00:00Z", role: "user" };
 const sam = { id: "u2", username: "sam", displayName: "Sam", avatarUrl: null };
@@ -55,8 +56,9 @@ describe("CommentItem action names (UI-POLISH-2 section 3)", () => {
     const del = screen.getByRole("button", { name: "Delete comment by Sam" });
     expect(del.textContent).toBe("Delete");
     expect(del.hasAttribute("aria-busy")).toBe(false);
-    const rep = screen.getByRole("button", { name: "Report comment by Sam" });
-    expect(rep.textContent).toBe("Report");
+    // F056: Report is a More actions item; its visible text names the kind and starts the name.
+    const rep = menuItem("More actions for comment by Sam", "Report comment by Sam");
+    expect(rep.textContent).toBe("Report comment");
   });
 
   it("deleting: the name reads Deleting and the button is busy", async () => {
@@ -67,7 +69,8 @@ describe("CommentItem action names (UI-POLISH-2 section 3)", () => {
 
   it("Report opens a dialog headed 'Report comment by Sam'", async () => {
     await renderItem();
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Report comment by Sam" })));
+    const item = menuItem("More actions for comment by Sam", "Report comment by Sam");
+    await act(async () => fireEvent.click(item));
     const dialog = screen.getByRole("dialog", { name: "Report comment by Sam" });
     expect(within(dialog).getByRole("heading", { level: 2 }).textContent).toBe("Report comment by Sam");
   });

@@ -377,7 +377,7 @@ As listed in § 4 desktop-dev.
 4. As Kai, reply to Mia's post; Kai edits the reply. Mia locks the post; Kai's `Edit` disappears after reload and a stale editor gets `Replies are turned off for this post`.
 5. As Sam, report Mia's post. As Mia, edit it. As an admin, the report row quotes the reported text and says it was edited after it was reported.
 6. Open the editor in two tabs, save in one, then in the other: the second shows the 409 message.
-7. Keyboard only: Edit, type, Ctrl+Enter, focus back on Edit; Edit, Escape, focus back on Edit. With a screen reader, the label reads "Edited … ago".
+7. Keyboard only (since F056 Edit is the first item of the `⋯` menu's You group): `⋯` → Edit, type, Ctrl+Enter, focus back on `⋯`; `⋯` → Edit, Escape, focus back on `⋯`. With a screen reader, the label reads "Edited … ago".
 8. At 375 px, the editor fits, the footer wraps, and image rows truncate.
 9. On desktop, steps 1, 3 and 7 against a LAN server.
 

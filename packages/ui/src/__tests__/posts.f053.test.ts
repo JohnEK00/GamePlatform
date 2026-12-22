@@ -95,7 +95,8 @@ describe("texts", () => {
     expect(REPLY_UPDATED_TOAST).toBe("Reply updated");
     expect(EDIT_HELP_QUESTION).toBe("Can I edit a post or reply?");
     expect(EDIT_HELP_ANSWER).toBe(
-      "Yes, for 24 hours after posting. Choose Edit under your post or reply to change its text, or the descriptions of its images. Edited posts and replies show Edited. To change images or what's attached, delete the post and post it again. If you mention someone new, they get a notification; if you remove a mention they haven't seen yet, it disappears from their notifications.",
+      // F056 section 0.10: Edit is in the More actions menu.
+      `Yes, for 24 hours after posting. Open the More actions menu (${String.fromCodePoint(0x22ef)}) on your post or reply and choose Edit to change its text, or the descriptions of its images. Edited posts and replies show Edited. To change images or what's attached, delete the post and post it again. If you mention someone new, they get a notification; if you remove a mention they haven't seen yet, it disappears from their notifications.`,
     );
   });
 });

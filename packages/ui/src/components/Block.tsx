@@ -520,11 +520,11 @@ export type BlockItemButtonProps = {
 };
 
 /**
- * Section 0.10: `Block` on a post, a reply or a comment. Renders nothing signed out, when blocks aren't supported, on
- * your own item, when the author is already blocked (a revealed item), on the author's own profile page
- * (`ProfileBlockScope`) or outside `BlockActionProvider`.
+ * F056 section 0.7: the Block action of an item (`useBlockAction()(user, { kind, id })`), or null where Block isn't
+ * offered: outside `BlockActionProvider`, blocks unsupported, signed out, the author's own profile scope
+ * (`ProfileBlockScope`), your own item, or an author you already blocked (a revealed item).
  */
-export function BlockItemButton({ user, kind, id, variant, className }: BlockItemButtonProps) {
+export function useBlockItemAction(user: UserRef, kind: BlockedItemKind, id: string): (() => void) | null {
   const action = useContext(BlockActionContext);
   const profileOwner = useContext(ProfileBlockScopeContext);
   const blocks = useBlocks();
@@ -533,6 +533,17 @@ export function BlockItemButton({ user, kind, id, variant, className }: BlockIte
   if (profileOwner && profileOwner === user.id) return null;
   if (me.id === user.id || me.username.toLowerCase() === user.username.toLowerCase()) return null;
   if (blocks.isBlocked(user.id)) return null;
+  return () => action(user, { kind, id });
+}
+
+/**
+ * Section 0.10: `Block` on a post, a reply or a comment. Renders nothing signed out, when blocks aren't supported, on
+ * your own item, when the author is already blocked (a revealed item), on the author's own profile page
+ * (`ProfileBlockScope`) or outside `BlockActionProvider`.
+ */
+export function BlockItemButton({ user, kind, id, variant, className }: BlockItemButtonProps) {
+  const block = useBlockItemAction(user, kind, id);
+  if (!block) return null;
   const base = variant === "button" ? "pf-btn pf-btn--ghost pf-btn--sm" : "pf-linkbtn";
   return (
     <button
@@ -540,7 +551,7 @@ export function BlockItemButton({ user, kind, id, variant, className }: BlockIte
       className={className ? `${base} ${className}` : base}
       aria-label={blockActionLabel(user.username)}
       aria-haspopup="dialog"
-      onClick={() => action(user, { kind, id })}
+      onClick={block}
     >
       {BLOCK_BUTTON_TEXT}
     </button>

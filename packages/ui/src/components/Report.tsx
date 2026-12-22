@@ -162,6 +162,28 @@ export function ReportDialog({ open, targetType, targetId, targetLabel, targetAu
   );
 }
 
+/**
+ * F056 section 0.7: `prompt(open)` calls `open` when signed in; signed out it shows the `Log in to report content`
+ * toast (with a `Log in` action back to this page) instead.
+ */
+export function useReportPrompt(): (open: () => void) => void {
+  const { user } = useAuth();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const location = useLocation();
+  return (open: () => void) => {
+    if (!user) {
+      toast.show({
+        kind: "info",
+        title: "Log in to report content",
+        action: { label: "Log in", onClick: () => navigate(`/login?next=${encodeURIComponent(location.pathname)}`) },
+      });
+      return;
+    }
+    open();
+  };
+}
+
 /** "Report" link-button that opens the ReportDialog (prompts to log in when anonymous). */
 export function ReportButton({
   targetType,
@@ -182,27 +204,14 @@ export function ReportButton({
   /** F031: the button's accessible name (e.g. "Report post by Mia"); absent = no aria-label. */
   ariaLabel?: string;
 }) {
-  const { user } = useAuth();
-  const toast = useToast();
-  const navigate = useNavigate();
-  const location = useLocation();
+  const prompt = useReportPrompt();
   const [open, setOpen] = useState(false);
   return (
     <>
       <button
         type="button"
         className={className}
-        onClick={() => {
-          if (!user) {
-            toast.show({
-              kind: "info",
-              title: "Log in to report content",
-              action: { label: "Log in", onClick: () => navigate(`/login?next=${encodeURIComponent(location.pathname)}`) },
-            });
-            return;
-          }
-          setOpen(true);
-        }}
+        onClick={() => prompt(() => setOpen(true))}
         aria-haspopup="dialog"
         aria-label={ariaLabel}
       >

@@ -326,7 +326,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F042b | Block users, part 2: block from posts, replies and comments; hide blocked curators' collections; `Blocked` on follower lists (F042 follow-up; one round with F040) | S | shipped |
 | F040 | Post threads 2: mute a post's notifications and hearts on replies (with F042b) | S | shipped |
 | F053 | Edit posts and replies: a 24-hour edit window with an `Edited` label, mentions re-resolved | S | shipped |
-| F056 | Item actions menu: one `⋯` menu for Report, Block, Mute and Pin on posts, replies and comments | S | specced |
+| F056 | Item actions menu: one `⋯` menu for Report, Block, Mute and Pin on posts, replies and comments | S | shipped |
 | F055 | Saved posts: bookmark posts privately and read them on a `/me/saved` page (one round with F057) | S | specced |
 | F057 | Edit comments: the F053 edit window, label and mention diff for game comments and comment replies (one round with F055) | S | specced |
 | F054 | #tags in posts: link `#tag` to tag pages, and a Posts section on tag pages | M | proposed |
@@ -978,7 +978,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **Depends on**: F030, F038, F042a, F056.
 - **Note (2026-12-22, F056):** under the F056 row rule the toggle is a `Save post` / `Unsave post` entry in the post's More actions menu (You group), not an inline button.
 
-### F056: Item actions menu (S, specced 2026-12-22 → [spec](features/F056-item-actions-menu.md), [design](design/F056-item-actions-menu.md); added 2026-12-21; follow-up to F040/F042b)
+### F056: Item actions menu (S, shipped 2026-12-22 → [spec](features/F056-item-actions-menu.md), [design](design/F056-item-actions-menu.md); added 2026-12-21; follow-up to F040/F042b)
 - **Specced 2026-12-22.** Changes from the pitch:
   - **Edit moves in too:** F053 shipped an inline `Edit`; it becomes the first item of the You group, and the editor returns focus to `⋯`.
   - **Moderate group:** the comment owner tools (`Pin`, `Lock replies`) move into the menu; `Mute thread` joins `Mute post`.

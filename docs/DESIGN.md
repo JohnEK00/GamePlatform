@@ -10,7 +10,7 @@ This doc is the source of truth for the visual and interaction rules of `@webgam
   - Feature design: [F056-item-actions-menu](design/F056-item-actions-menu.md).
 
 **Status markers:**
-- *(proposed, UI-POLISH-2)* or *(proposed, F056)* means the item is specified in that round or feature but isn't in the code yet. Once it ships, remove the marker.
+- *(proposed, <round or feature>)* means the item is specified in that round or feature but isn't in the code yet. Once it ships, remove the marker.
 - Everything else describes the code as of 2026-12-21 (commit `4f923bc`).
 
 ---
@@ -365,7 +365,7 @@ There are four implementations. Each has a fixed semantics; the visual style is 
   - It locks page scroll, and every row is at least 44 px tall.
   - It closes on a route change, on Escape, on ✕, on a backdrop mousedown and on the breakpoint.
 - **Studio Open menu** and **bell panel**: these are popovers at z 45. The bell panel becomes a fixed sheet at 860 px and below.
-- **Item actions menu** *(proposed, F056; [design](design/F056-item-actions-menu.md))*: the `⋯` button at the end of a post, reply or comment action row.
+- **Item actions menu** ([design](design/F056-item-actions-menu.md)): the `⋯` button at the end of a post, reply or comment action row.
   - **The same APG model as the user menu,** through one shared `useMenuButton()` hook. Pointer opening also focuses the first item.
   - **Choosing an item:** close the menu, focus `⋯`, then run the action. Dialogs opened that way return focus to `⋯`.
   - **Toggle items** change their text (`Mute post` / `Unmute post`) and carry no `aria-checked`.
@@ -450,7 +450,7 @@ There are four implementations. Each has a fixed semantics; the visual style is 
   - posts: heart, replies link, `Mute post`, Pin, `Block`, then `Delete` or `⚑ Report`;
   - replies: heart, `Reply`, `Delete`, `Block`, `Report`;
   - comments: `Reply`, heart, `Mute thread`, `Delete`, `Pin`, `Lock`, `Block`, `Report`.
-- **The rule** *(proposed, F056)*:
+- **The rule**:
   - **Inline, in this order on all three:** the heart, then `Reply` or the replies link, then `Delete` (when `canDelete`), then `⋯`.
   - **Everything else goes in the item actions menu (§ 4.9),** grouped Share, You, Moderate, Safety, with `Report` last.
   - **No new inline buttons** on items: features add a menu item instead.
@@ -489,7 +489,7 @@ There are four implementations. Each has a fixed semantics; the visual style is 
 | Log out | the user-menu button, else `#pf-main` |
 | Form submit fails validation | the first invalid control (dialogs too) |
 | Block from a post, reply or comment (F042b) | the `Show …` button of the placeholder that replaced the item, else the first placeholder for that user, else `#pf-main` (next frame, `preventScroll`) |
-| Item actions menu item chosen *(proposed, F056)* | `⋯` first, then the action; dialogs return to `⋯`; Block follows the row above |
+| Item actions menu item chosen | `⋯` first, then the action; dialogs return to `⋯`; Block follows the row above |
 | Form submit fails on the server | stays on the submit button; the `Alert` (`role="alert"`) is read |
 
 Programmatic focus targets that aren't controls get `tabIndex={-1}` and the CSS pair:
@@ -515,7 +515,7 @@ See § 2.6. Nothing moves, slides, pops or shimmers without `prefers-reduced-mot
 ### 5.4 Keyboard models
 | Widget | Model |
 |---|---|
-| User menu, item actions menu *(proposed, F056)* | APG menu button (§ 4.9), one `useMenuButton` hook |
+| User menu, item actions menu | APG menu button (§ 4.9), one `useMenuButton` hook |
 | Menu sheet, dialogs | modal dialog: trap, Escape, return focus |
 | Tabs | APG tabs, automatic activation (Feed, Notifications, Admin, Leaderboard); manual where switching is costly |
 | Mention autocomplete | textarea keeps the textbox role; `aria-autocomplete="list"`, `aria-activedescendant` into a `listbox`; ↑/↓ wrap, Enter/Tab insert, Escape closes until the query changes |
@@ -634,7 +634,7 @@ Each gap is tracked in the audit with a file:line reference and a fix.
 ## 9. Changelog
 - **2026-12-21:**
   - Updated for UI-POLISH-1 (`e09b304`), review 17 (`a408de2`) and F040 + F042b (`4f923bc`); the UI-POLISH-1 markers are removed.
-  - New sections: § 4.15 per-item actions, § 4.16 `OnThisPage`, the blocked-item state in § 4.10, and the item actions menu in § 4.9 *(proposed, F056)*.
+  - New sections: § 4.15 per-item actions, § 4.16 `OnThisPage`, the blocked-item state in § 4.10, and the item actions menu in § 4.9 (shipped with F056, 2026-12-22).
   - New rules (shipped in UI-POLISH-2, 2026-12-22): § 5.2 (decorative spinner, context for small actions), § 5.5 (the `::after` technique and the remaining targets), § 4.11 (dialog field errors), and § 6.3 and § 6.4 (copy).
   - It goes with AUDIT-2026-12-21-2, UI-POLISH-2 and the F056 design.
 - **2026-12-18:** first version, from the code at `f223feb`, F034, F041/F048 and reviews 1–16. It goes with AUDIT-2026-12-18-1 and UI-POLISH-1.

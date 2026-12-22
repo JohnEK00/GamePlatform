@@ -8,6 +8,7 @@ import { formatDate } from "../util";
 import { leoUser, miaUser, rootUser } from "./postFixtures";
 import { deferred, kaiRef, leoRef, miaRef, reply, socialPost } from "./postReplyFixtures";
 import { makeClient, renderWith } from "./postRender";
+import { chooseMenuItem, menuItem, openItemMenu } from "./itemMenuHelpers";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -73,7 +74,9 @@ describe("PostThread load (F031 § 0.12)", () => {
 
   it("heading with a count, list oldest first", async () => {
     await setup({ replies: [reply("r1"), reply("r2", { author: kaiRef })] });
-    expect(heading().textContent).toBe("Replies (2)");
+    // F056 section 0.9 (L7): `Replies` and a muted count span.
+    expect(heading().textContent).toBe("Replies 2");
+    expect(heading().querySelector("span.pf-muted.pf-section-title__count")!.textContent).toBe("2");
     const items = document.querySelectorAll("ol.pf-post-thread__list > li > article.pf-post-reply");
     expect(Array.from(items).map((a) => a.id)).toEqual(["reply-r1", "reply-r2"]);
   });
@@ -141,15 +144,17 @@ describe("PostReplyItem (F031 § 0.13)", () => {
 
   it("Report on replies: shown for non-authors (anonymous too), heading 'Report reply by Kai'", async () => {
     await setup({ me: leoUser, replies: [reply("r1"), reply("r2", { author: kaiRef })] });
-    expect(within(document.getElementById("reply-r1")!).queryByRole("button", { name: /^Report/ })).toBeNull();
-    fireEvent.click(within(document.getElementById("reply-r2")!).getByRole("button", { name: "Report reply by Kai" }));
+    // F056: Report is in the More actions menu.
+    const r1Menu = openItemMenu("More actions for reply by Leo", document.getElementById("reply-r1")!);
+    expect(within(r1Menu).queryByRole("menuitem", { name: /^Report/ })).toBeNull();
+    chooseMenuItem("More actions for reply by Kai", "Report reply by Kai", document.getElementById("reply-r2")!);
     expect(screen.getByRole("dialog", { name: "Report reply by Kai" })).toBeTruthy();
   });
 
   it("anonymous: Report shown, no Reply or Delete", async () => {
     await setup({ replies: [reply("r1")] });
     const r1 = document.getElementById("reply-r1")!;
-    expect(within(r1).getByRole("button", { name: "Report reply by Leo" })).toBeTruthy();
+    expect(menuItem("More actions for reply by Leo", "Report reply by Leo", r1).textContent).toBe("Report reply");
     expect(within(r1).queryByRole("button", { name: /^Reply/ })).toBeNull();
     expect(within(r1).queryByRole("button", { name: /^Delete/ })).toBeNull();
   });
@@ -200,7 +205,7 @@ describe("PostReplyForm (F031 § 0.14)", () => {
     expect(await screen.findByText("Reply posted")).toBeTruthy();
     expect(document.activeElement).toBe(textarea());
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ id: "p1", replyCount: 2 }));
-    expect(heading().textContent).toBe("Replies (2)");
+    expect(heading().textContent).toBe("Replies 2");
   });
 
   it("Ctrl+Enter submits", async () => {
@@ -271,7 +276,7 @@ describe("PostReplyForm (F031 § 0.14)", () => {
     expect(document.getElementById("reply-r1")).toBeNull();
     expect(document.getElementById("reply-r2")).not.toBeNull();
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ replyCount: 1 }));
-    expect(heading().textContent).toBe("Replies (1)");
+    expect(heading().textContent).toBe("Replies 1");
     expect(textarea().value).toBe("thanks!");
 
     create.mockResolvedValueOnce(reply("r9", { author: miaRef, byPostAuthor: true }));

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClient, ApiError } from "../api/client";
@@ -6,6 +6,7 @@ import type { Comment } from "../api/types";
 import { CommentItem, type CommentItemProps } from "../components/CommentItem";
 import { WebGameProviders } from "../WebGameApp";
 import { me } from "./notifFixtures";
+import { openItemMenu } from "./itemMenuHelpers";
 
 const alice = { id: "u2", username: "alice", displayName: "Alice", avatarUrl: null };
 
@@ -53,7 +54,9 @@ async function setup(props: Partial<CommentItemProps> & { comment: Comment }, op
   return { mute, unmute };
 }
 
-const muteBtn = () => screen.queryByRole("button", { name: /^(Un)?[Mm]ute thread by Alice$/ });
+const MORE = "More actions for comment by Alice";
+/** F056: Mute thread is an item of the More actions menu; this opens the menu and returns the item (or null). */
+const muteBtn = () => within(openItemMenu(MORE)).queryByRole("menuitem", { name: /^(Un)?[Mm]ute thread by Alice$/ }) as HTMLButtonElement | null;
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -66,9 +69,12 @@ describe("CommentItem: Mute thread (F018)", () => {
     expect(b.textContent).toBe("Mute thread");
     expect(b.getAttribute("aria-label")).toBe("Mute thread by Alice");
     expect(b.hasAttribute("aria-pressed")).toBe(false);
-    expect(b.className).toContain("pf-linkbtn");
+    expect(b.className).toBe("pf-comment__mute");
+    expect(b.id).toBe("mute-btn-c1");
     fireEvent.click(b);
     expect(mute).toHaveBeenCalledWith("c1");
+    // F056 section 0.8: focus stays on More actions; the item reads Unmute thread on the next open.
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: MORE }));
     expect(muteBtn()!.textContent).toBe("Unmute thread");
     expect(muteBtn()!.getAttribute("aria-label")).toBe("Unmute thread by Alice");
     expect(await screen.findByText("Thread muted. Replies, hearts and pins in it won't notify you.")).toBeTruthy();

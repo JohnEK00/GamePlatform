@@ -1,6 +1,7 @@
 // F042a: block users. Pure helpers and every normative text (spec docs/features/F042-block-users.md section 0).
 // `{u}` is the other user's username as stored. Non-ASCII characters are written as escapes.
 import type { BlockedUser } from "./api/types";
+import { MORE_ACTIONS_GLYPH } from "./itemMenu";
 
 /** At most this many blocks per user (API section F042; the server's 422 past it). */
 export const BLOCKS_MAX = 1000;
@@ -92,7 +93,8 @@ export function showBlocksCount(total: number): boolean {
 export const HELP_BLOCK_HOW = {
   q: "How do I block someone?",
   // F042b (F040 spec section 0.14): Block on posts, replies and comments.
-  a: `Open their profile and choose Block, or choose Block on one of their posts, replies or comments. You can see and unblock everyone you've blocked in Settings ${RIGHT_ARROW} Blocked users.`,
+  // F056 section 0.10: Block is in the More actions menu.
+  a: `Open their profile and choose Block, or choose Block in the More actions menu (${MORE_ACTIONS_GLYPH}) on one of their posts, replies or comments. You can see and unblock everyone you've blocked in Settings ${RIGHT_ARROW} Blocked users.`,
 } as const;
 export const HELP_BLOCK_WHAT = {
   q: "What happens when I block someone?",

@@ -782,10 +782,11 @@ function CommentsList({ gameId, isGameOwner = false, focusCommentId = null }: Co
       if (plan.leftOut && plan.replacedId && replyFormRef.current?.threadId === plan.replacedId) setReplyForm(null);
       setConfirmPin(null);
       announce("Comment pinned");
-      requestFocus({ id: `pin-btn-${id}` });
+      // F056 section 0.8: Pin is a menu item now; focus returns to the comment's More actions button.
+      requestFocus({ id: `more-btn-${id}` });
     } catch (err) {
       setConfirmPin(null);
-      toolError(err, "Couldn't pin comment", id, `pin-btn-${id}`);
+      toolError(err, "Couldn't pin comment", id, `more-btn-${id}`);
     } finally {
       setBusy(key, false);
     }
@@ -803,9 +804,9 @@ function CommentsList({ gameId, isGameOwner = false, focusCommentId = null }: Co
       if (plan.leftOut && replyFormRef.current?.threadId === id) setReplyForm(null);
       announce("Comment unpinned");
       // Left out (it arrives with a later page): the heading is the nearest stable target.
-      requestFocus({ id: plan.leftOut ? "pf-comments-title" : `pin-btn-${id}` });
+      requestFocus({ id: plan.leftOut ? "pf-comments-title" : `more-btn-${id}` });
     } catch (err) {
-      toolError(err, "Couldn't unpin comment", id, `pin-btn-${id}`);
+      toolError(err, "Couldn't unpin comment", id, `more-btn-${id}`);
     } finally {
       setBusy(key, false);
     }
@@ -832,9 +833,9 @@ function CommentsList({ gameId, isGameOwner = false, focusCommentId = null }: Co
       const locked = st && typeof st.locked === "boolean" ? st.locked : !wasLocked;
       updateThread(c.id, (t) => ({ ...t, locked }));
       announce(locked ? "Thread locked" : "Thread unlocked");
-      requestFocus({ id: `lock-btn-${c.id}` });
+      requestFocus({ id: `more-btn-${c.id}` });
     } catch (err) {
-      toolError(err, wasLocked ? "Couldn't unlock thread" : "Couldn't lock thread", c.id, `lock-btn-${c.id}`);
+      toolError(err, wasLocked ? "Couldn't unlock thread" : "Couldn't lock thread", c.id, `more-btn-${c.id}`);
     } finally {
       setBusy(key, false);
     }

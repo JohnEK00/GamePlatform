@@ -3227,9 +3227,6 @@ textarea.pf-input {
   margin-top: 4px;
   accent-color: var(--pf-accent-2);
 }
-.pf-comment__report {
-  margin-left: auto;
-}
 .pf-report-list {
   list-style: none;
   margin: 16px 0;
@@ -6337,10 +6334,6 @@ a.pf-tab {
   background: var(--pf-surface-2);
   color: var(--pf-text);
 }
-.pf-comment__mute.is-on {
-  color: var(--pf-text-2);
-  text-decoration-style: dotted;
-}
 .pf-linkbtn[aria-busy="true"],
 .pf-btn[aria-busy="true"] {
   cursor: progress;
@@ -6742,9 +6735,6 @@ a.pf-post-attachment:focus-visible {
 .pf-post__actions--social {
   justify-content: flex-start;
   align-items: center;
-}
-.pf-post__actions--social > .pf-btn:last-child {
-  margin-left: auto;
 }
 .pf-post__replies {
   display: inline-flex;
@@ -8390,18 +8380,107 @@ a.pf-tag-tile:focus-visible {
   max-width: 100%;
 }
 
-/* F040 + F042b: Mute post and Block on cards, Block on comments. Block and Report stay together at the row's end. */
-.pf-post__actions--social > .pf-post__block {
+/* F040 + F042b: Mute post and Block on cards, Block on comments. F056: they are items of the More actions menu now,
+   so the inline positioning rules are gone (M2). */
+
+/* F056: item actions menu (DESIGN.md 4.15). */
+.pf-itemmenu {
+  position: relative;
   margin-left: auto;
+  display: inline-flex;
 }
-.pf-post__actions--social > .pf-post__block + .pf-btn:last-child {
-  margin-left: 0;
+.pf-itemmenu__btn {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: var(--pf-radius-sm);
+  background: transparent;
+  color: var(--pf-muted);
+  font: inherit;
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
 }
-.pf-comment__block {
-  margin-left: auto;
+.pf-itemmenu__btn:hover,
+.pf-itemmenu__btn[aria-expanded="true"] {
+  background: var(--pf-surface-2);
+  border-color: var(--pf-border);
+  color: var(--pf-text);
 }
-.pf-comment__block + .pf-comment__report {
-  margin-left: 0;
+.pf-itemmenu__menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + var(--pf-space-1));
+  z-index: var(--pf-z-popover);
+  min-width: 200px;
+  max-width: calc(100vw - 28px);
+  padding: 6px;
+  display: grid;
+  background: var(--pf-surface);
+  border: 1px solid var(--pf-border-strong);
+  border-radius: var(--pf-radius);
+  box-shadow: var(--pf-shadow-lg);
+}
+.pf-itemmenu__menu--up {
+  top: auto;
+  bottom: calc(100% + var(--pf-space-1));
+}
+.pf-itemmenu__menu [role="menuitem"] {
+  text-align: left;
+  padding: 9px 12px;
+  border: none;
+  border-radius: var(--pf-radius-sm);
+  background: none;
+  color: var(--pf-text);
+  font: inherit;
+  font-size: var(--pf-fs-ui);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pf-itemmenu__menu [role="menuitem"]:hover,
+.pf-itemmenu__menu [role="menuitem"]:focus-visible {
+  background: var(--pf-surface-2);
+}
+.pf-itemmenu__menu hr {
+  border: none;
+  border-top: 1px solid var(--pf-border);
+  margin: var(--pf-space-1) 0;
+}
+@media (max-width: 640px) {
+  .pf-itemmenu__btn {
+    position: relative;
+  }
+  .pf-itemmenu__btn::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: var(--pf-hit);
+    height: var(--pf-hit);
+    transform: translate(-50%, -50%);
+  }
+  .pf-itemmenu__menu [role="menuitem"] {
+    min-height: var(--pf-hit);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pf-itemmenu__menu {
+    animation: pf-pop 0.12s ease-out;
+  }
+}
+@media (forced-colors: active) {
+  .pf-itemmenu__menu {
+    border-color: CanvasText;
+  }
+  .pf-itemmenu__menu [role="menuitem"]:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+.pf-itemmenu__fallback {
+  margin-top: var(--pf-space-2);
 }
 
 /* F040: post rows in Settings -> Muted. */
@@ -8902,12 +8981,6 @@ a.pf-tag-tile:focus-visible {
   color: var(--pf-muted);
 }
 
-/* Edit: secondary (a ghost button on cards, a link button in replies). */
-.pf-post__edit[aria-expanded="true"],
-.pf-post-reply__edit[aria-expanded="true"] {
-  color: var(--pf-text);
-}
-
 /* The admin note after the quote of a post or reply edited after it was reported. */
 .pf-report-row__edited {
   margin: 0 0 4px;
@@ -8929,5 +9002,4 @@ a.pf-tag-tile:focus-visible {
     align-items: center;
     min-height: var(--pf-hit);
   }
-  /* .pf-post__edit is a .pf-btn (44 px at this width, UI-POLISH-1); the reply's Edit link keeps the F040 hit area. */
 }

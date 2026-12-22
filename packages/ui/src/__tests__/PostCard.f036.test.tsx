@@ -7,6 +7,7 @@ import { PostCard, type PostCardProps } from "../components/PostCard";
 import { deferred } from "./collectionFixtures";
 import { leoUser, miaUser, post } from "./postFixtures";
 import { makeClient, renderWith } from "./postRender";
+import { menuShape, openItemMenu } from "./itemMenuHelpers";
 
 const PIN = String.fromCodePoint(0x1f4cc);
 
@@ -24,7 +25,13 @@ async function show(p: Post, props: Partial<PostCardProps> = {}, me: User | null
   return { ...utils, article, pin, unpin };
 }
 
-const pinBtn = (article: HTMLElement) => within(article).queryByRole("button", { name: /^(Pin to profile|Unpin)$/ });
+const MORE = "More actions for post by Mia";
+/** F056: Pin to profile / Unpin is an item of the More actions menu; this opens the menu and returns it (or null). */
+const pinBtn = (article: HTMLElement) => {
+  if (!within(article).queryByRole("button", { name: MORE })) return null;
+  const menu = openItemMenu(MORE, article);
+  return within(menu).queryByRole("menuitem", { name: /^(Pin to profile|Unpin)$/ }) as HTMLButtonElement | null;
+};
 
 describe("PostCard F045: markup", () => {
   it("every card has data-post-id; without the new props, no label and no pin button", async () => {
@@ -46,18 +53,20 @@ describe("PostCard F045: markup", () => {
     expect(pinBtn(article)).toBeNull();
   });
 
-  it("pinControl shows Pin to profile only for the author, between the replies link and Delete", async () => {
+  it("pinControl shows Pin to profile only for the author, in the menu's You group (F056); the row is heart, replies, Delete, More", async () => {
     const onChange = vi.fn();
     const p = post("p1", { canDelete: true, hearts: 0, myHeart: false, replyCount: 2, locked: false });
     const { article } = await show(p, { pinControl: { replaces: false, onChange } });
     const btn = pinBtn(article)!;
     expect(btn.textContent).toBe("Pin to profile");
-    expect(btn.className).toBe("pf-btn pf-btn--ghost pf-btn--sm pf-post__pin");
+    expect(btn.className).toBe("pf-post__pin");
+    expect(btn.getAttribute("role")).toBe("menuitem");
     expect(btn.getAttribute("aria-haspopup")).toBeNull();
+    expect(menuShape(btn.closest<HTMLElement>('[role="menu"]')!)).toEqual(["Copy link", "|", "Pin to profile"]);
     const actions = Array.from(article.querySelector(".pf-post__actions")!.children);
-    const i = actions.indexOf(btn);
-    expect(actions[i - 1].classList.contains("pf-post__replies")).toBe(true);
-    expect(actions[i + 1].textContent).toBe("Delete");
+    expect(actions[actions.length - 2].textContent).toBe("Delete");
+    expect(actions[actions.length - 1].className).toBe("pf-itemmenu");
+    expect(actions[actions.length - 3].classList.contains("pf-post__replies")).toBe(true);
   });
 
   it("not the author: no pin button", async () => {
@@ -116,6 +125,8 @@ describe("PostCard F045: requests", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(pin).not.toHaveBeenCalled();
+    // F056 section 0.8: the dialog was opened from the menu, so Cancel returns focus to More actions.
+    await waitFor(() => expect(document.activeElement).toBe(within(article).getByRole("button", { name: MORE })));
 
     fireEvent.click(pinBtn(article)!);
     await act(async () => {
@@ -130,8 +141,9 @@ describe("PostCard F045: requests", () => {
   it("Unpin: DELETE, the toast and onChange(post, false)", async () => {
     const onChange = vi.fn();
     const { article, unpin, pin } = await show(post("p1", { pinned: true }), { pinned: true, pinControl: { replaces: false, onChange } });
+    const item = pinBtn(article)!;
     await act(async () => {
-      fireEvent.click(pinBtn(article)!);
+      fireEvent.click(item);
     });
     expect(unpin).toHaveBeenCalledWith("p1");
     expect(pin).not.toHaveBeenCalled();
@@ -157,8 +169,9 @@ describe("PostCard F045: requests", () => {
     const onChange = vi.fn();
     const { article, unpin } = await show(post("p1"), { pinned: true, pinControl: { replaces: false, onChange } });
     unpin.mockRejectedValue(new ApiError("rate_limited", "Slow down", 429));
+    const item = pinBtn(article)!;
     await act(async () => {
-      fireEvent.click(pinBtn(article)!);
+      fireEvent.click(item);
     });
     expect(await screen.findByText("Couldn't unpin the post")).toBeTruthy();
     expect(onChange).not.toHaveBeenCalled();

@@ -3,6 +3,7 @@
 // Note: this file is kept ASCII-only on purpose (non-ASCII code points are written as numbers).
 
 import type { Post, PostAttachmentType, PostImage, PostReply, UserRef } from "./api/types";
+import { MORE_ACTIONS_GLYPH } from "./itemMenu";
 import { resolvedMentions } from "./mentions";
 import { isForbiddenLabelCodePoint, isSafeProfileUrl } from "./profile";
 import { formatDateTime } from "./util";
@@ -324,7 +325,7 @@ export const REPLY_UPDATED_TOAST = "Reply updated";
 /** Help (topic `posts`, section 0.16), after the mentions entry. */
 export const EDIT_HELP_QUESTION = "Can I edit a post or reply?";
 export const EDIT_HELP_ANSWER =
-  "Yes, for 24 hours after posting. Choose Edit under your post or reply to change its text, or the descriptions of its images. Edited posts and replies show Edited. To change images or what's attached, delete the post and post it again. If you mention someone new, they get a notification; if you remove a mention they haven't seen yet, it disappears from their notifications.";
+  `Yes, for 24 hours after posting. Open the More actions menu (${MORE_ACTIONS_GLYPH}) on your post or reply and choose Edit to change its text, or the descriptions of its images. Edited posts and replies show Edited. To change images or what's attached, delete the post and post it again. If you mention someone new, they get a notification; if you remove a mention they haven't seen yet, it disappears from their notifications.`;
 
 /** The item was edited: `editedAt` is a non-empty string (older servers omit it: no label). */
 export function isEdited(item: { editedAt?: string | null } | null | undefined): boolean {

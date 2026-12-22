@@ -5,6 +5,7 @@ import type { Comment, User, UserRef } from "../api/types";
 import { CommentItem } from "../components/CommentItem";
 import { renderWith } from "./postRender";
 import { blockClient, samRef } from "./blockFixtures";
+import { menuShape, openItemMenu } from "./itemMenuHelpers";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -33,9 +34,15 @@ function cm(id: string, over: Partial<Comment> = {}): Comment {
 }
 
 const actionNames = (id: string) =>
-  Array.from(document.querySelectorAll<HTMLElement>(`#comment-${id} .pf-comment__actions > button`)).map((b) =>
-    b.classList.contains("pf-heart") ? "heart" : b.textContent!.trim(),
+  Array.from(document.querySelectorAll<HTMLElement>(`#comment-${id} .pf-comment__actions > button, #comment-${id} .pf-comment__actions > .pf-itemmenu`)).map((b) =>
+    b.classList.contains("pf-heart") ? "heart" : b.classList.contains("pf-itemmenu") ? "more" : b.textContent!.trim(),
   );
+/** F056: the comment's More actions menu, opened, as its items' texts ("|" for separators). */
+const menuOf = (id: string) => {
+  const article = document.getElementById(`comment-${id}`)!;
+  const btn = article.querySelector<HTMLButtonElement>(".pf-itemmenu__btn")!;
+  return menuShape(openItemMenu(btn.getAttribute("aria-label")!, article));
+};
 
 async function renderComment(c: Comment, me: User | null, extra: Partial<Parameters<typeof CommentItem>[0]> = {}) {
   const { client } = blockClient(me);
@@ -43,29 +50,34 @@ async function renderComment(c: Comment, me: User | null, extra: Partial<Paramet
 }
 
 describe("CommentItem F042b: Block", () => {
-  it("Block comes after the owner tools and right before Report", async () => {
+  it("the row is heart, Reply, Delete, More; Block comes after the owner tools and right before Report in the menu", async () => {
     await renderComment(cm("c1", { canModerate: true, canDelete: true }), bob, { onReply: () => {}, onDelete: () => {}, onPin: () => {}, onLock: () => {} });
-    expect(actionNames("c1")).toEqual(["Reply", "heart", "Delete", "Pin", "Lock", "Block", "Report"]);
-    const b = screen.getByRole("button", { name: "Block @sam" });
-    expect(b.className).toBe("pf-linkbtn pf-comment__block");
+    // F056 section 0.2 (M6): the heart comes first.
+    expect(actionNames("c1")).toEqual(["heart", "Reply", "Delete", "more"]);
+    expect(menuOf("c1")).toEqual(["Copy link", "|", "Pin", "Lock replies", "|", "Block @sam", "Report comment"]);
+    const b = screen.getByRole("menuitem", { name: "Block @sam" });
+    expect(b.className).toBe("pf-comment__block");
     expect(b.getAttribute("aria-haspopup")).toBe("dialog");
-    expect(b.textContent).toBe("Block");
+    expect(b.textContent).toBe("Block @sam");
   });
 
   it("on a comment reply too", async () => {
     await renderComment(cm("r1", { parentId: "c1" }), bob, { isReply: true, onReply: () => {} });
-    expect(actionNames("r1")).toEqual(["Reply", "heart", "Block", "Report"]);
+    expect(actionNames("r1")).toEqual(["heart", "Reply", "more"]);
+    expect(menuOf("r1")).toEqual(["Copy link", "|", "Block @sam", "Report comment"]);
   });
 
   it("hidden on your own comment and signed out", async () => {
     const r = await renderComment(cm("c1", { author: bobRef, canDelete: true }), bob, { onDelete: () => {} });
-    expect(screen.queryByRole("button", { name: /^Block @/ })).toBeNull();
-    // Your own heart is a static count (none at 0), so Delete is the only button.
-    expect(actionNames("c1")).toEqual(["Delete"]);
+    // Your own heart is a static count (none at 0), so Delete and More are the only buttons.
+    expect(actionNames("c1")).toEqual(["Delete", "more"]);
+    expect(menuOf("c1")).toEqual(["Copy link"]);
     r.unmount();
     localStorage.clear();
     await renderComment(cm("c2"), null);
-    expect(screen.queryByRole("button", { name: /^Block @/ })).toBeNull();
+    // F056 section 0.1 item 4: signed out sees Report comment (the log-in toast), never Block.
+    expect(menuOf("c2")).toEqual(["Copy link", "|", "Report comment"]);
+    expect(screen.queryByRole("menuitem", { name: /^Block @/ })).toBeNull();
   });
 
   it("the collapsed placeholder carries data-blocked-item and data-blocked-user", async () => {

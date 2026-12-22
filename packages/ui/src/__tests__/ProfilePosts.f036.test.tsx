@@ -50,7 +50,18 @@ const cards = () => Array.from(document.querySelectorAll<HTMLElement>("article.p
 const ids = () => cards().map((c) => c.getAttribute("data-post-id"));
 const pinnedIds = () => cards().filter((c) => c.classList.contains("pf-post--pinned")).map((c) => c.getAttribute("data-post-id"));
 const card = (id: string) => document.querySelector<HTMLElement>(`article[data-post-id="${id}"]`)!;
-const pinButtons = () => Array.from(document.querySelectorAll<HTMLElement>(".pf-post__pin")).map((b) => b.textContent);
+/** F056: Pin to profile / Unpin is a More actions item; this opens the card's menu and returns the item (or null). */
+const pinItem = (c: HTMLElement) => {
+  const more = c.querySelector<HTMLButtonElement>(".pf-itemmenu__btn");
+  if (!more) return null;
+  if (more.getAttribute("aria-expanded") !== "true") fireEvent.click(more);
+  return c.querySelector<HTMLButtonElement>(".pf-post__pin");
+};
+/** Every card's pin item text, in card order (opens each card's menu in turn). */
+const pinButtons = () => cards().flatMap((c) => {
+  const item = pinItem(c);
+  return item ? [item.textContent] : [];
+});
 
 describe("ProfilePosts F045: order", () => {
   it("the pinned post first with Pinned, not repeated in the list", async () => {
@@ -91,7 +102,7 @@ describe("ProfilePosts F045: order", () => {
     await setup({ pinned: null, pinControls: true }, async () => page([mine("p1"), mine("p2")], 2));
     expect(ids()).toEqual(["p1", "p2"]);
     expect(pinButtons()).toEqual(["Pin to profile", "Pin to profile"]);
-    expect(card("p1").querySelector(".pf-post__pin")!.getAttribute("aria-haspopup")).toBeNull();
+    expect(pinItem(card("p1"))!.getAttribute("aria-haspopup")).toBeNull();
   });
 
   it("an invalid pinned post is ignored", async () => {
@@ -116,13 +127,15 @@ describe("ProfilePosts F045: pin and unpin", () => {
   it("pinControls gives every own card a button: Unpin on the pinned one, Pin to profile (with a dialog) on the rest", async () => {
     await setup({ pinned: mine("p2", { pinned: true }), pinControls: true }, async () => page([mine("p1"), mine("p2", { pinned: true })], 2));
     expect(pinButtons()).toEqual(["Unpin", "Pin to profile"]);
-    expect(card("p1").querySelector(".pf-post__pin")!.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(pinItem(card("p1"))!.getAttribute("aria-haspopup")).toBe("dialog");
   });
 
   it("pinning moves the card to the top, focuses it and calls onChanged; the second pin asks first", async () => {
     const { pin, onChanged } = await setup({ pinned: null, pinControls: true }, async () => page([mine("p1"), mine("p2"), mine("p3")], 3));
+    const item = pinItem(card("p3"))!;
+    expect(item.textContent).toBe("Pin to profile");
     await act(async () => {
-      fireEvent.click(within(card("p3")).getByRole("button", { name: "Pin to profile" }));
+      fireEvent.click(item);
     });
     expect(pin).toHaveBeenCalledWith("p3");
     expect(ids()).toEqual(["p3", "p1", "p2"]);
@@ -132,7 +145,7 @@ describe("ProfilePosts F045: pin and unpin", () => {
     expect(onChanged).toHaveBeenCalledTimes(1);
 
     // The second pin replaces the first after the dialog.
-    fireEvent.click(within(card("p2")).getByRole("button", { name: "Pin to profile" }));
+    fireEvent.click(pinItem(card("p2"))!);
     const dialog = screen.getByRole("dialog", { name: "Replace your pinned post?" });
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Pin this post" }));
@@ -148,8 +161,10 @@ describe("ProfilePosts F045: pin and unpin", () => {
     const { unpin, onChanged } = await setup({ pinned: mine("p2", { pinned: true }), pinControls: true }, async () =>
       page([mine("p1"), mine("p2", { pinned: true }), mine("p3")], 3),
     );
+    const item = pinItem(card("p2"))!;
+    expect(item.textContent).toBe("Unpin");
     await act(async () => {
-      fireEvent.click(within(card("p2")).getByRole("button", { name: "Unpin" }));
+      fireEvent.click(item);
     });
     expect(unpin).toHaveBeenCalledWith("p2");
     expect(ids()).toEqual(["p1", "p2", "p3"]);
@@ -160,8 +175,10 @@ describe("ProfilePosts F045: pin and unpin", () => {
 
   it("unpinning a post that isn't loaded focuses the first card", async () => {
     await setup({ pinned: mine("old", { pinned: true }), pinControls: true }, async () => page([mine("p1"), mine("p2")], 30));
+    const item = pinItem(card("old"))!;
+    expect(item.textContent).toBe("Unpin");
     await act(async () => {
-      fireEvent.click(within(card("old")).getByRole("button", { name: "Unpin" }));
+      fireEvent.click(item);
     });
     expect(ids()).toEqual(["p1", "p2"]);
     await waitFor(() => expect(document.activeElement).toBe(card("p1")));
@@ -172,8 +189,10 @@ describe("ProfilePosts F045: pin and unpin", () => {
     document.body.appendChild(fallback);
     try {
       await setup({ pinned: mine("old", { pinned: true }), pinControls: true, focusFallback: () => fallback }, async () => page([], 0));
+      const item = pinItem(card("old"))!;
+      expect(item.textContent).toBe("Unpin");
       await act(async () => {
-        fireEvent.click(within(card("old")).getByRole("button", { name: "Unpin" }));
+        fireEvent.click(item);
       });
       expect(cards()).toHaveLength(0);
       await waitFor(() => expect(document.activeElement).toBe(fallback));
@@ -184,8 +203,10 @@ describe("ProfilePosts F045: pin and unpin", () => {
 
   it("a new pinned prop (the shell reloaded) wins over the local result", async () => {
     await setup({ pinned: null, pinControls: true, next: mine("p1", { pinned: true }) }, async () => page([mine("p1"), mine("p2")], 2));
+    const item = pinItem(card("p2"))!;
+    expect(item.textContent).toBe("Pin to profile");
     await act(async () => {
-      fireEvent.click(within(card("p2")).getByRole("button", { name: "Pin to profile" }));
+      fireEvent.click(item);
     });
     expect(ids()).toEqual(["p2", "p1"]);
     fireEvent.click(screen.getByRole("button", { name: "Reload" }));

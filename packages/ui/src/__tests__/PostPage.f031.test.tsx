@@ -63,7 +63,7 @@ describe("PostPage with the thread (F031 § 0.16)", () => {
     expect(actions.compareDocumentPosition(thread) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(card.querySelector(".pf-post__replies")).toBeNull();
     expect(within(card as HTMLElement).getByRole("img", { name: "1 heart" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Replies (2)" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Replies 2" })).toBeTruthy();
   });
 
   it("?reply=r1 highlights and focuses #reply-r1", async () => {
@@ -110,7 +110,7 @@ describe("PostPage with the thread (F031 § 0.16)", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Turn off replies" })));
     expect(screen.getByRole("button", { name: "Turn on replies" })).toBeTruthy();
     expect(screen.getByText("Replies are turned off for this post.")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Replies (1)" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Replies 1" })).toBeTruthy();
   });
 
   it("an older-server post (no fields) renders no thread", async () => {

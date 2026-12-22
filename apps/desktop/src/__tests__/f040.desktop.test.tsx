@@ -14,6 +14,9 @@
  *     button reads `Unmute post`;
  *   - the reply's `Block @sam` opens `Block @sam?`; `Block` sends `PUT {server}/api/users/sam/block`, the reply shows
  *     `Hidden: you blocked @sam.` and focus is on `Show reply`.
+ *   - With F056 (`ItemMenu` exported), `Mute post` and `Block @sam` are items of the `More actions for post by Kai` /
+ *     `More actions for reply by Sam` menus: the test opens the menu first, and after muting focus is on the post's
+ *     More actions button.
  * - On `#/settings` (one post mute row for p1 by Kai): `Post by Kai` and `Unmute post by Kai`, which sends
  *   `DELETE {server}/api/notifications/mutes/posts/p1`.
  * - A `postReplyHeart` notification from Sam gives the OS notification body `Sam hearted your reply`, no excerpt.
@@ -176,6 +179,15 @@ const byLabel = (label: string, scope: ParentNode = document) =>
 const byText = (label: string, scope: ParentNode = document) => buttons(scope).find((b) => text(b) === label);
 const requests = (path: string, method: string) => calls.filter((c) => c.method === method && new URL(c.url).pathname === path);
 
+/** True once the built @webgame/ui contains F056 (the item actions menu). */
+const HAS_F056_UI = "ItemMenu" in ui;
+const MORE_POST = "More actions for post by Kai";
+/** Opens the item's More actions menu when the built UI has F056; a no-op otherwise (the controls are inline). */
+async function openItemMenu(label: string, scope: ParentNode = document) {
+  const btn = scope.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  if (btn) await act(async () => btn.click());
+}
+
 /** Every fetch went to the configured server (nothing relative, nothing to the app origin). */
 function expectAllOnServer() {
   expect(calls.length).toBeGreaterThan(0);
@@ -224,6 +236,8 @@ describe.skipIf(!HAS_F040_UI)("F040 desktop: post page (needs the F040 @webgame/
 
   it("#/p/p1: Mute post PUTs the post mute, shows the toast and turns into Unmute post", async () => {
     await mount("#/p/p1");
+    await waitFor(() => byLabel(MORE_POST) ?? (!HAS_F056_UI && byLabel("Mute post by Kai")), "post actions");
+    await openItemMenu(MORE_POST);
     const mute = await waitFor(() => byLabel("Mute post by Kai"), "Mute post button");
     expect(text(mute)).toBe("Mute post");
     expect(mute.classList.contains("pf-post__mute")).toBe(true);
@@ -235,6 +249,12 @@ describe.skipIf(!HAS_F040_UI)("F040 desktop: post page (needs the F040 @webgame/
       `${SERVER}/api/notifications/mutes/posts/p1`,
     ]);
     await waitFor(() => text(document.body).includes(POST_MUTED_TOAST), "post muted toast");
+    if (HAS_F056_UI) {
+      // Choosing the item closes the menu and leaves focus on the post's More actions button.
+      await waitFor(() => document.activeElement === byLabel(MORE_POST), "focus on More actions for post by Kai");
+      expect(document.querySelector('[role="menu"]')).toBeNull();
+      await openItemMenu(MORE_POST);
+    }
     const unmute = await waitFor(() => byLabel("Unmute post by Kai"), "Unmute post button");
     expect(text(unmute)).toBe("Unmute post");
     expectAllOnServer();
@@ -244,8 +264,9 @@ describe.skipIf(!HAS_F040_UI)("F040 desktop: post page (needs the F040 @webgame/
     await mount("#/p/p1");
     const reply = await waitFor(() => document.querySelector<HTMLElement>("article#reply-r1"), "reply r1");
     await waitFor(() => requests("/api/users/me/blocks/ids", "GET").length > 0, "blocked ids load");
+    await openItemMenu("More actions for reply by Sam", reply);
     const block = await waitFor(() => byLabel("Block @sam", reply), "Block @sam on the reply");
-    expect(text(block)).toBe("Block");
+    expect(text(block)).toBe(HAS_F056_UI ? "Block @sam" : "Block");
     expect(block.getAttribute("aria-haspopup")).toBe("dialog");
 
     await act(async () => block.click());

@@ -61,7 +61,7 @@ export type { FollowButtonProps, FollowState, FollowsApi } from "./components/Fo
 export { FeedItem, FeedItemSkeleton, FEED_ITEM_KINDS, isKnownFeedItem, feedScoreDisplay } from "./components/FeedItem";
 export type { FeedItemProps } from "./components/FeedItem";
 export { AchievementIcon, GameAchievements, RecentAchievements } from "./components/Achievements";
-export { ReportDialog, ReportButton, REPORT_REASONS } from "./components/Report";
+export { ReportDialog, ReportButton, REPORT_REASONS, useReportPrompt } from "./components/Report";
 export type { ReportDialogProps } from "./components/Report";
 export { PlaysChart, niceMax } from "./components/PlaysChart";
 export type { PlaysChartProps } from "./components/PlaysChart";
@@ -437,6 +437,24 @@ export {
 export type { ProfileSection } from "./profile";
 export { CopyLinkButton } from "./components/CopyLinkButton";
 export type { CopyLinkButtonProps } from "./components/CopyLinkButton";
+
+// F056: the item actions menu (More actions on posts, replies and comments).
+export { ItemMenu } from "./components/ItemMenu";
+export type { ItemMenuEntry, ItemMenuProps } from "./components/ItemMenu";
+export { useMenuButton } from "./components/useMenuButton";
+export type { MenuButton, MenuButtonOptions } from "./components/useMenuButton";
+export { useCopyLink } from "./components/useCopyLink";
+export type { CopyLink } from "./components/useCopyLink";
+export {
+  MORE_ACTIONS_GLYPH,
+  moreActionsLabel,
+  itemMenuLabel,
+  reportItemText,
+  reportItemLabel,
+  COPY_LINK_TEXT,
+  LINK_COPIED_TOAST,
+} from "./itemMenu";
+export type { ItemMenuKind } from "./itemMenu";
 export { ProfileHeader, ProfileHeaderSkeleton, PROFILE_COMPACT_QUERY, profileLinkDisplay } from "./components/ProfileHeader";
 export type { ProfileHeaderProps } from "./components/ProfileHeader";
 export { ProfileLinksEditor, linkRowErrors, linkLabelErrors, linksForSave, isEmptyLinkRow } from "./components/ProfileLinksEditor";
@@ -702,7 +720,7 @@ export type { BlockResponse, BlockedUser, BlockedIds } from "./api/types";
 
 // F040 + F042b: post mutes, reply hearts, Block on content, collapsed collections, follow-list Follow buttons
 // (PostReplyHeartResponse, MutedPost, FollowListUser come from "./api/types")
-export { BlockActionProvider, useBlockAction, BlockItemButton, blockFocusTarget, ProfileBlockScope } from "./components/Block";
+export { BlockActionProvider, useBlockAction, BlockItemButton, blockFocusTarget, ProfileBlockScope, useBlockItemAction } from "./components/Block";
 export type { BlockAction, BlockActionItem, BlockItemButtonProps } from "./components/Block";
 export { blockActionLabel, blockedItemKey } from "./blocks";
 export { MutePostButton, MUTE_POST_TEXT, UNMUTE_POST_TEXT, mutePostLabel } from "./components/MutePostButton";

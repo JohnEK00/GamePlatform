@@ -2,21 +2,27 @@ import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "
 import { Link } from "react-router-dom";
 import type { Post, UserRef } from "../api/types";
 import { mentionPath } from "../mentions";
-import { useApi } from "../context/config";
+import { useApi, useConfig } from "../context/config";
 import { useAuth } from "../context/auth";
+import { useNotifications } from "../context/notifications";
 import { useToast } from "../context/toast";
 import { hasPostSocial, latestEdit, linkifyPost, postPath, repliesLinkLabel, repliesLinkText } from "../posts";
 import { errorMessage, formatDate, timeAgo } from "../util";
-import { blockedItemKey } from "../blocks";
-import { BlockedItem, BlockItemButton, useBlockedCollapse } from "./Block";
+import { blockActionLabel, blockedItemKey } from "../blocks";
+import { COPY_LINK_TEXT, LINK_COPIED_TOAST, reportItemLabel, reportItemText } from "../itemMenu";
+import { appShareUrl } from "../share";
+import { BlockedItem, useBlockedCollapse, useBlockItemAction } from "./Block";
 import { EditedLabel } from "./EditedLabel";
-import { MutePostButton } from "./MutePostButton";
+import { ItemMenu, type ItemMenuEntry } from "./ItemMenu";
+import { MUTE_POST_TEXT, mutePostLabel, UNMUTE_POST_TEXT } from "./MutePostButton";
+import { muteToastText, useMuteToggle } from "./muteSupport";
 import { PostEditForm } from "./PostEditForm";
 import { Avatar, ConfirmDialog, Skeleton } from "./common";
 import { HeartButton, type HeartState } from "./HeartButton";
 import { PostAttachmentCard } from "./PostAttachmentCard";
 import { PostImages } from "./PostImages";
-import { ReportButton } from "./Report";
+import { ReportDialog, useReportPrompt } from "./Report";
+import { useCopyLink } from "./useCopyLink";
 
 /**
  * F030 § 0.4: a post body as plain text, with safe URLs as external links (never HTML). F046 section 0.4: with `mentions`
@@ -70,13 +76,12 @@ export type PostCardProps = {
 };
 
 const PIN = String.fromCodePoint(0x1f4cc);
-/** The Report button's flag glyph (decorative, aria-hidden). */
-const FLAG = String.fromCodePoint(0x2691);
 
 /**
- * F030 § 0.13: one post (head, body, attachment, Delete or Report). F031 § 0.11: with the server's F031 fields the
- * actions row always shows the heart and (outside the thread) a replies link before Delete / Report. F042 section
- * 0.13: a post by a user the viewer blocked is collapsed to a placeholder with `Show post`.
+ * F030 section 0.13: one post (head, body, attachment, actions). F031 section 0.11: with the server's F031 fields the actions row
+ * shows the heart and (outside the thread) a replies link. F056: then Delete (when allowed) and the More actions menu
+ * (Copy link, Edit, Mute post, Pin to profile, Block, Report). F042 section 0.13: a post by a user the viewer blocked
+ * is collapsed to a placeholder with `Show post`.
  */
 export function PostCard(props: PostCardProps) {
   const { collapsed, show, focusRef } = useBlockedCollapse(props.post.author.id);
@@ -107,8 +112,10 @@ function PostCardView({
   rootRef,
 }: PostCardProps & { rootRef?: (el: HTMLElement | null) => void }) {
   const api = useApi();
+  const config = useConfig();
   const toast = useToast();
   const { user } = useAuth();
+  const notificationsSupported = useNotifications().supported;
   const whoId = useId();
   const editFormId = useId();
   const [confirm, setConfirm] = useState(false);
@@ -119,9 +126,11 @@ function PostCardView({
   // F053 section 0.14: the latest saved copy (so every list works without changes) and the editor.
   const [saved, setSaved] = useState<Post | null>(null);
   const [editing, setEditing] = useState(false);
-  const editRef = useRef<HTMLButtonElement | null>(null);
+  // F056 section 0.8: the More actions button (focus target after the editor closes).
+  const moreRef = useRef<HTMLButtonElement | null>(null);
   const articleRef = useRef<HTMLElement | null>(null);
-  const pendingFocus = useRef<"edit" | "article" | null>(null);
+  const pendingFocus = useRef<"more" | "article" | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
   const setRoot = useCallback(
     (el: HTMLElement | null) => {
       articleRef.current = el;
@@ -132,25 +141,25 @@ function PostCardView({
   const latest = latestEdit(postProp, saved);
   const post = latest === postProp ? postProp : keepMuted(postProp, latest);
 
-  // F053 section 0.13: after Save, Cancel or Escape, focus goes back to Edit once the actions row is back (or to the
-  // article when the post can no longer be edited).
+  // F053 section 0.13 / F056 section 0.8: after Save, Cancel or Escape, focus goes to the More actions button once the
+  // actions row is back (or to the article when the button isn't connected).
   useLayoutEffect(() => {
     const req = pendingFocus.current;
     if (!req || editing) return;
     pendingFocus.current = null;
-    const target = req === "edit" && editRef.current ? editRef.current : articleRef.current;
+    const more = moreRef.current;
+    const target = req === "more" && more && more.isConnected ? more : articleRef.current;
     target?.focus();
   });
 
-  const closeEditor = (next: Post | null) => {
-    const current = next ?? post;
-    pendingFocus.current = current.canEdit === true ? "edit" : "article";
+  const closeEditor = () => {
+    pendingFocus.current = "more";
     setEditing(false);
   };
 
   const onEditSaved = (next: Post) => {
     setSaved(next);
-    closeEditor(next);
+    closeEditor();
     onUpdated?.(next);
   };
 
@@ -159,7 +168,8 @@ function PostCardView({
   const authorPath = `/u/${encodeURIComponent(author.username)}`;
   const isAuthor = !!user && (user.id === author.id || user.username.toLowerCase() === author.username.toLowerCase());
   const canDelete = post.canDelete === true;
-  const showReport = !canDelete && !isAuthor;
+  // F056 section 0.1 item 4: one rule, "not yours" (signed out included: the log-in toast).
+  const showReport = !isAuthor;
   const social = hasPostSocial(post);
   const hearts = social ? Math.max(0, post.hearts ?? 0) : 0;
   const replyCount = social ? Math.max(0, post.replyCount ?? 0) : 0;
@@ -183,10 +193,25 @@ function PostCardView({
   };
 
   const showPin = !!pinControl && isAuthor;
-  // F040 section 0.7: the permalink only, signed in, and only when the server sent the field.
-  const showMute = inThread && !!user && typeof post.notificationsMuted === "boolean";
+  // F040 section 0.7: the permalink only, signed in, only when the server sent the field, and with notifications.
+  // F056 section 0.3: the toggle state lives here (the menu unmounts when it closes).
+  const muteSupported = typeof post.notificationsMuted === "boolean";
+  const { muted: muteState, toggle: toggleMute } = useMuteToggle("post", post.id, muteSupported ? post.notificationsMuted : undefined, {
+    muted: muteToastText.postMuted,
+    unmuted: muteToastText.postUnmuted,
+  });
+  const showMute = inThread && !!user && muteSupported && notificationsSupported;
+  const muted = muteState === true;
   // F053 section 0.2: only when the server says so (older servers omit it); the client runs no timers.
   const showEdit = post.canEdit === true;
+  const block = useBlockItemAction(author, "post", post.id);
+  const reportPrompt = useReportPrompt();
+  const copyLink = useCopyLink(appShareUrl(config, postPath(post.id)));
+  const onCopyLink = () => {
+    void copyLink.copy().then((ok) => {
+      if (ok) toast.success(LINK_COPIED_TOAST);
+    });
+  };
 
   /** F045 section 0.8: pin (`on`) or unpin; the dialog (if open) closes either way. */
   const doPin = async (on: boolean) => {
@@ -217,6 +242,47 @@ function PostCardView({
 
   const feedAttrs = feedId !== undefined ? { "data-kind": "postCreated", "data-feed-id": feedId } : {};
 
+  // F056 section 0.3: the menu groups (Share, You, Safety).
+  const share: ItemMenuEntry[] = [{ key: "copy", text: COPY_LINK_TEXT, onSelect: onCopyLink }];
+  const you: ItemMenuEntry[] = [];
+  if (showEdit) you.push({ key: "edit", text: "Edit", ariaLabel: "Edit your post", className: "pf-post__edit", onSelect: () => setEditing(true) });
+  if (showMute)
+    you.push({
+      key: "mute",
+      text: muted ? UNMUTE_POST_TEXT : MUTE_POST_TEXT,
+      ariaLabel: mutePostLabel(muted, name),
+      className: "pf-post__mute",
+      onSelect: () => void toggleMute(!muted),
+    });
+  if (showPin)
+    you.push({
+      key: "pin",
+      text: pinned ? "Unpin" : "Pin to profile",
+      className: "pf-post__pin",
+      haspopup: !pinned && pinControl.replaces ? "dialog" : undefined,
+      ariaDisabled: pinBusy,
+      onSelect: onPinClick,
+    });
+  const safety: ItemMenuEntry[] = [];
+  if (block)
+    safety.push({
+      key: "block",
+      text: blockActionLabel(author.username),
+      ariaLabel: blockActionLabel(author.username),
+      className: "pf-post__block",
+      haspopup: "dialog",
+      onSelect: block,
+    });
+  if (showReport)
+    safety.push({
+      key: "report",
+      text: reportItemText("post"),
+      ariaLabel: reportItemLabel("post", name),
+      className: "pf-post__report",
+      haspopup: "dialog",
+      onSelect: () => reportPrompt(() => setReportOpen(true)),
+    });
+
   return (
     <article ref={setRoot} className={`pf-post${pinned ? " pf-post--pinned" : ""}`} tabIndex={-1} aria-labelledby={whoId} data-post-id={post.id} {...feedAttrs}>
       {pinned && (
@@ -246,7 +312,7 @@ function PostCardView({
       {/* F038 section 0.8: head, body (omitted when empty), images, attachment, actions. F053: the editor replaces the
           body and images, and the actions row is hidden while it is open. */}
       {editing ? (
-        <PostEditForm kind="post" id={editFormId} item={post} onSaved={onEditSaved} onCancel={() => closeEditor(null)} />
+        <PostEditForm kind="post" id={editFormId} item={post} onSaved={onEditSaved} onCancel={closeEditor} />
       ) : (
         <>
           {post.body ? <PostBody body={post.body} mentions={post.mentions} /> : null}
@@ -254,7 +320,7 @@ function PostCardView({
         </>
       )}
       {post.attachment && !hideAttachment ? <PostAttachmentCard attachment={post.attachment} /> : null}
-      {!editing && (social || canDelete || showReport || showPin || showMute || showEdit) && (
+      {!editing && (
         <div className={`pf-post__actions${social ? " pf-post__actions--social" : ""}`}>
           {social && (
             <HeartButton
@@ -269,35 +335,7 @@ function PostCardView({
               <span aria-hidden="true">💬</span> {repliesLinkText(replyCount)}
             </Link>
           )}
-          {showMute && <MutePostButton postId={post.id} muted={post.notificationsMuted} authorName={name} />}
-          {/* F053 section 0.13: after Mute post, before Pin. */}
-          {showEdit && (
-            <button
-              ref={editRef}
-              type="button"
-              className="pf-btn pf-btn--ghost pf-btn--sm pf-post__edit"
-              aria-label="Edit your post"
-              aria-expanded={editing}
-              aria-controls={editing ? editFormId : undefined}
-              onClick={() => setEditing(true)}
-            >
-              Edit
-            </button>
-          )}
-          {showPin && (
-            <button
-              type="button"
-              className="pf-btn pf-btn--ghost pf-btn--sm pf-post__pin"
-              aria-haspopup={!pinned && pinControl.replaces ? "dialog" : undefined}
-              aria-disabled={pinBusy || undefined}
-              onClick={onPinClick}
-            >
-              {pinned ? "Unpin" : "Pin to profile"}
-            </button>
-          )}
-          {/* F042b (F040 spec section 0.10): right before Delete or Report. */}
-          <BlockItemButton user={author} kind="post" id={post.id} variant="button" className="pf-post__block" />
-          {canDelete ? (
+          {canDelete && (
             <button
               type="button"
               className="pf-btn pf-btn--ghost pf-btn--sm pf-btn--danger-text"
@@ -307,13 +345,12 @@ function PostCardView({
             >
               Delete
             </button>
-          ) : showReport ? (
-            <ReportButton targetType="post" targetId={post.id} targetAuthor={name} className="pf-btn pf-btn--ghost pf-btn--sm" ariaLabel={`Report post by ${name}`}>
-              <span aria-hidden="true">{FLAG}</span> Report
-            </ReportButton>
-          ) : null}
+          )}
+          <ItemMenu kind="post" authorName={name} groups={[share, you, safety]} buttonRef={moreRef} />
         </div>
       )}
+      {copyLink.fallback ? <div className="pf-itemmenu__fallback">{copyLink.fallback}</div> : null}
+      <ReportDialog open={reportOpen} targetType="post" targetId={post.id} targetAuthor={name} onClose={() => setReportOpen(false)} />
       <ConfirmDialog
         open={confirm}
         title="Delete this post?"

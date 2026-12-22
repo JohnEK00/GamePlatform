@@ -7,6 +7,7 @@ import { WebGameProviders, WebGameRoutes } from "../WebGameApp";
 import { game } from "./collectionFixtures";
 import { gameAttachment, leoUser, miaUser, page, post } from "./postFixtures";
 import { currentLocation, currentState, LocationProbe, makeClient } from "./postRender";
+import { menuItem } from "./itemMenuHelpers";
 
 function NavTypeProbe() {
   return <p data-testid="navtype">{useNavigationType()}</p>;
@@ -116,9 +117,9 @@ describe("PostPage /p/:id (F030 section 0.15)", () => {
     expect(await screen.findByText("Post deleted")).toBeTruthy();
   });
 
-  it("another viewer sees Report, not Delete", async () => {
+  it("another viewer sees Report (in the More actions menu, F056), not Delete", async () => {
     await setup(async () => post("p1", { attachment: { type: "game", game: game("g1", "Space Dodge"), collection: null } }), leoUser);
     expect(screen.queryByRole("button", { name: /^Delete post by / })).toBeNull();
-    expect(screen.getByRole("button", { name: /^Report post by / })).toBeTruthy();
+    expect(menuItem("More actions for post by Mia", /^Report post by /)).toBeTruthy();
   });
 });

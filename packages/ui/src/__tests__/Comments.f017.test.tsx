@@ -80,6 +80,14 @@ const mainIds = () =>
     .map((li) => li.querySelector(":scope > article")?.id.replace("comment-", ""))
     .filter(Boolean);
 const pinnedList = () => screen.queryByRole("list", { name: "Pinned comment" });
+/** F056: a comment's More actions button (focus target after pin, unpin and lock). */
+const moreBtn = (id: string) => document.getElementById(`more-btn-${id}`) as HTMLButtonElement;
+/** F056: Pin and Lock replies are More actions items; this opens the comment's menu and returns the item. */
+const tool = (kind: "pin" | "lock", id: string) => {
+  const btn = moreBtn(id);
+  if (btn.getAttribute("aria-expanded") !== "true") fireEvent.click(btn);
+  return document.getElementById(`${kind}-btn-${id}`) as HTMLButtonElement;
+};
 
 describe("Comments sort (F017 § 2.1)", () => {
   it("toggles Newest/Top: aria-pressed, sort=top, list reset with aria-busy, focus kept, announced and remembered", async () => {
@@ -197,7 +205,7 @@ describe("Pinned thread (F017 § 2.2)", () => {
 });
 
 describe("Pin and unpin (F017 § 2.3, § 2.4)", () => {
-  it("confirms a replacement, moves the thread, returns the old pin to its sorted place, focuses Unpin", async () => {
+  it("confirms a replacement, moves the thread, returns the old pin to its sorted place, focuses More actions (F056)", async () => {
     const oldPin = mod("old", { pinned: true, author: noah, createdAt: "2026-11-15T09:00:00Z" });
     const { client } = await setup((c) => {
       vi.spyOn(c, "listComments").mockResolvedValue(
@@ -210,22 +218,21 @@ describe("Pin and unpin (F017 § 2.3, § 2.4)", () => {
       );
       vi.spyOn(c, "pinComment").mockResolvedValue(state("c3", { pinned: true, unpinnedId: "old" }));
     });
-    const pin3 = await waitFor(() => document.getElementById("pin-btn-c3") as HTMLButtonElement);
+    await waitFor(() => expect(moreBtn("c3")).toBeTruthy());
+    const pin3 = tool("pin", "c3");
     expect(pin3.getAttribute("aria-label")).toBe("Pin comment by Alice");
 
-    // Cancel: nothing changes, focus returns to Pin.
-    pin3.focus();
+    // Cancel: nothing changes, focus returns to More actions (the dialog's opener).
     fireEvent.click(pin3);
     const dialog = screen.getByRole("dialog", { name: "Replace the pinned comment?" });
     expect(within(dialog).getByText("Only one comment can be pinned. The comment by Noah will be unpinned.")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(client.pinComment).not.toHaveBeenCalled();
-    await waitFor(() => expect(document.activeElement).toBe(document.getElementById("pin-btn-c3")));
+    await waitFor(() => expect(document.activeElement).toBe(moreBtn("c3")));
 
     // Confirm.
-    pin3.focus();
-    fireEvent.click(pin3);
+    fireEvent.click(tool("pin", "c3"));
     await act(async () => {
       fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Pin this one" }));
     });
@@ -236,14 +243,14 @@ describe("Pin and unpin (F017 § 2.3, § 2.4)", () => {
     expect(mainIds()).toEqual(["c1", "old", "c2"]);
     expect(within(article("old")).queryByText("Pinned", { exact: false, selector: ".pf-badge" })).toBeNull();
     expect(within(article("c3")).getByText("Pinned", { exact: false, selector: ".pf-badge" })).toBeTruthy();
-    const unpin = document.getElementById("pin-btn-c3")!;
+    await waitFor(() => expect(document.activeElement).toBe(moreBtn("c3")));
+    expect(liveText()).toBe("Comment pinned");
+    const unpin = tool("pin", "c3");
     expect(unpin.textContent).toBe("Unpin");
     expect(unpin.getAttribute("aria-label")).toBe("Unpin comment by Alice");
-    await waitFor(() => expect(document.activeElement).toBe(unpin));
-    expect(liveText()).toBe("Comment pinned");
   });
 
-  it("pins without confirmation when nothing is pinned; unpin returns it and focuses Pin", async () => {
+  it("pins without confirmation when nothing is pinned; unpin returns it; focus on More actions (F056)", async () => {
     const { client } = await setup((c) => {
       vi.spyOn(c, "listComments").mockResolvedValue(
         listPage([mod("c1", { createdAt: "2026-11-15T10:00:00Z" }), mod("c2", { createdAt: "2026-11-15T09:00:00Z" })], 2, 2),
@@ -253,24 +260,25 @@ describe("Pin and unpin (F017 § 2.3, § 2.4)", () => {
     });
     await waitFor(() => expect(article("c2")).toBeTruthy());
     expect(pinnedList()).toBeNull();
+    const pinItem = tool("pin", "c2");
     await act(async () => {
-      fireEvent.click(document.getElementById("pin-btn-c2")!);
+      fireEvent.click(pinItem);
     });
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(pinnedList()!.contains(article("c2"))).toBe(true));
     expect(mainIds()).toEqual(["c1"]);
-    await waitFor(() => expect(document.activeElement).toBe(document.getElementById("pin-btn-c2")));
+    await waitFor(() => expect(document.activeElement).toBe(moreBtn("c2")));
 
+    const unpinItem = tool("pin", "c2");
     await act(async () => {
-      fireEvent.click(document.getElementById("pin-btn-c2")!);
+      fireEvent.click(unpinItem);
     });
     expect(client.unpinComment).toHaveBeenCalledWith("c2");
     await waitFor(() => expect(pinnedList()).toBeNull());
     expect(mainIds()).toEqual(["c1", "c2"]);
-    const pin = document.getElementById("pin-btn-c2")!;
-    expect(pin.textContent).toBe("Pin");
-    await waitFor(() => expect(document.activeElement).toBe(pin));
+    await waitFor(() => expect(document.activeElement).toBe(moreBtn("c2")));
     expect(liveText()).toBe("Comment unpinned");
+    expect(tool("pin", "c2").textContent).toBe("Pin");
   });
 
   it("a returned thread that sorts after the loaded ones is left for a later page (Top sort, total adjusted)", async () => {
@@ -284,7 +292,7 @@ describe("Pin and unpin (F017 § 2.3, § 2.4)", () => {
       vi.spyOn(c, "pinComment").mockResolvedValue(state("p0", { pinned: true, unpinnedId: "old" }));
     });
     await waitFor(() => expect(article("p0")).toBeTruthy());
-    fireEvent.click(document.getElementById("pin-btn-p0")!);
+    fireEvent.click(tool("pin", "p0"));
     await act(async () => {
       fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Pin this one" }));
     });
@@ -310,17 +318,19 @@ describe("Pin and unpin (F017 § 2.3, § 2.4)", () => {
       vi.spyOn(c, "lockComment").mockRejectedValueOnce(new ApiError("not_found", "Comment not found", 404));
     });
     await waitFor(() => expect(article("c1")).toBeTruthy());
+    const pinItem = tool("pin", "c1");
     await act(async () => {
-      fireEvent.click(document.getElementById("pin-btn-c1")!);
+      fireEvent.click(pinItem);
     });
     expect(client.pinComment).toHaveBeenCalledWith("c1");
     expect(await screen.findByText("Slow down, try again in 42s")).toBeTruthy();
     expect(pinnedList()).toBeNull();
     expect(mainIds()).toEqual(["c1", "c2"]);
-    await waitFor(() => expect(document.activeElement).toBe(document.getElementById("pin-btn-c1")));
+    await waitFor(() => expect(document.activeElement).toBe(moreBtn("c1")));
 
+    const lockItem = tool("lock", "c2");
     await act(async () => {
-      fireEvent.click(document.getElementById("lock-btn-c2")!);
+      fireEvent.click(lockItem);
     });
     expect(await screen.findByText("This comment was deleted")).toBeTruthy();
     await waitFor(() => expect(article("c2")).toBeNull());
@@ -333,49 +343,50 @@ describe("Pin and unpin (F017 § 2.3, § 2.4)", () => {
       vi.spyOn(c, "lockComment").mockReturnValue(pending.promise);
     });
     await waitFor(() => expect(article("c1")).toBeTruthy());
-    const lock = document.getElementById("lock-btn-c1") as HTMLButtonElement;
-    fireEvent.click(lock);
-    fireEvent.click(lock);
-    expect(client.lockComment).toHaveBeenCalledTimes(1);
+    fireEvent.click(tool("lock", "c1"));
+    // The item stays enabled and focusable while busy (F056: aria-busy, never disabled); a second choice is ignored.
+    const lock = tool("lock", "c1");
     expect(lock.disabled).toBe(false);
     expect(lock.getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(lock);
+    expect(client.lockComment).toHaveBeenCalledTimes(1);
     await act(async () => pending.resolve(state("c1", { locked: true })));
-    expect(lock.textContent).toBe("Unlock");
+    expect(tool("lock", "c1").textContent).toBe("Unlock replies");
   });
 });
 
 describe("Locked threads (F017 § 2.5)", () => {
-  it("Lock / Unlock update in place, keep focus and announce", async () => {
+  it("Lock / Unlock update in place, focus More actions (F056) and announce", async () => {
     const { client } = await setup((c) => {
       vi.spyOn(c, "listComments").mockResolvedValue(listPage([mod("c1", {}, [reply("r1", "c1")])], 1, 2));
       vi.spyOn(c, "lockComment").mockResolvedValue(state("c1", { locked: true }));
       vi.spyOn(c, "unlockComment").mockResolvedValue(state("c1", { locked: false }));
     });
     await waitFor(() => expect(article("c1")).toBeTruthy());
-    const lock = document.getElementById("lock-btn-c1")!;
+    const lock = tool("lock", "c1");
     expect(lock.getAttribute("aria-label")).toBe("Lock replies to comment by Alice");
-    lock.focus();
     await act(async () => {
       fireEvent.click(lock);
     });
     expect(client.lockComment).toHaveBeenCalledWith("c1");
-    expect(lock.textContent).toBe("Unlock");
-    expect(lock.getAttribute("aria-label")).toBe("Unlock replies to comment by Alice");
     expect(within(article("c1")).getByText("Locked", { exact: false, selector: ".pf-badge" }).className).toContain("pf-badge--locked");
     expect(document.getElementById("thread-note-c1")!.textContent).toBe("Replies are turned off for this thread.");
     // The moderator keeps Reply.
     expect(within(article("c1")).getByRole("button", { name: "Reply to Alice" })).toBeTruthy();
-    expect(document.activeElement).toBe(lock);
+    expect(document.activeElement).toBe(moreBtn("c1"));
     expect(liveText()).toBe("Thread locked");
+    const unlock = tool("lock", "c1");
+    expect(unlock.textContent).toBe("Unlock replies");
+    expect(unlock.getAttribute("aria-label")).toBe("Unlock replies to comment by Alice");
 
     await act(async () => {
-      fireEvent.click(lock);
+      fireEvent.click(unlock);
     });
     expect(client.unlockComment).toHaveBeenCalledWith("c1");
-    expect(lock.textContent).toBe("Lock");
     expect(document.getElementById("thread-note-c1")).toBeNull();
-    expect(document.activeElement).toBe(lock);
+    expect(document.activeElement).toBe(moreBtn("c1"));
     expect(liveText()).toBe("Thread unlocked");
+    expect(tool("lock", "c1").textContent).toBe("Lock replies");
   });
 
   it("hides Reply for non-moderators and shows the note after the replies", async () => {
@@ -386,8 +397,12 @@ describe("Locked threads (F017 § 2.5)", () => {
     expect(within(article("c1")).queryByRole("button", { name: /^Reply/ })).toBeNull();
     expect(within(article("r1")).queryByRole("button", { name: /^Reply/ })).toBeNull();
     expect(within(article("c2")).getByRole("button", { name: "Reply to Alice" })).toBeTruthy();
-    // Hearts and Report still work.
-    expect(within(article("c1")).getByRole("button", { name: /Report/ })).toBeTruthy();
+    // Hearts and Report still work (Report is in the More actions menu, F056).
+    fireEvent.click(moreBtn("c1"));
+    expect(within(article("c1")).getByRole("menuitem", { name: /Report/ })).toBeTruthy();
+    // No tools for non-moderators.
+    expect(document.getElementById("pin-btn-c1")).toBeNull();
+    expect(document.getElementById("lock-btn-c1")).toBeNull();
     const note = document.getElementById("thread-note-c1")!;
     expect(note.className).toContain("pf-thread-note");
     const li = article("c1").closest("li")!;

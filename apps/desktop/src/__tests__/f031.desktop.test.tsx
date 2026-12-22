@@ -3,7 +3,8 @@
  * against a mocked server, signed in as `mia`. Verification only; no desktop source changes and no menu item
  * (docs/features/F031-post-replies-and-hearts.md, § 4 desktop-dev).
  *
- * - On `#/p/p1?reply=r1` (the `?reply=` deep link under the hash router): the heading reads `Replies (2)`,
+ * - On `#/p/p1?reply=r1` (the `?reply=` deep link under the hash router): the heading reads `Replies 2` with the
+ *   count in a muted span (F056 L7; `Replies (2)` on builds without F056),
  *   `#reply-r1` is highlighted and focused, its URL is a `target="_blank"` link without opener or referrer (so
  *   src-tauri/src/external.rs opens it in the system browser), and `r2` shows `Author` and `Replying to @leo`.
  * - `Turn off replies` is shown to the author and sends `PUT {server}/api/posts/p1/lock`.
@@ -23,10 +24,13 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async () => () => {}),
 }));
 
+import * as ui from "@webgame/ui";
 import { OS_NOTIFICATION_TITLE, osNotificationsFor, type Notification } from "@webgame/ui";
 import { App } from "../App";
 import { SERVER_STORAGE_KEY } from "../server";
 
+/** True once the built @webgame/ui contains F056 (the heading becomes `Replies` + a muted count span, L7). */
+const HAS_F056_UI = "ItemMenu" in ui;
 const SERVER = "http://192.168.1.5:8080";
 const LINK = "https://example.com/x";
 const R1_BODY = `Nice! ${LINK}`;
@@ -187,11 +191,21 @@ afterEach(async () => {
 });
 
 describe("F031 desktop: reply thread on #/p/p1?reply=r1", () => {
-  it("loads the thread from the configured server; heading 'Replies (2)'", async () => {
+  it("loads the thread from the configured server; heading 'Replies 2' (F056 L7; 'Replies (2)' before)", async () => {
     await mount("#/p/p1?reply=r1");
     const heading = await waitFor(() => document.getElementById("pf-post-replies-title"), "thread heading");
     await waitFor(() => document.getElementById("reply-r1"), "reply r1");
-    expect(squash(heading.textContent)).toBe("Replies (2)");
+    if (HAS_F056_UI) {
+      // The accessible name is `Replies 2`; the count is its own muted span, with no parentheses.
+      expect(squash(heading.textContent)).toBe("Replies 2");
+      const counts = heading.querySelectorAll<HTMLElement>("span.pf-muted.pf-section-title__count");
+      expect(counts).toHaveLength(1);
+      expect(squash(counts[0].textContent)).toBe("2");
+      expect(counts[0].hasAttribute("aria-hidden")).toBe(false);
+      expect(heading.textContent).not.toContain("(");
+    } else {
+      expect(squash(heading.textContent)).toBe("Replies (2)");
+    }
     const list = calls.find((c) => c.method === "GET" && new URL(c.url).pathname === "/api/posts/p1/replies");
     expect(list && new URL(list.url).origin).toBe(SERVER);
   });

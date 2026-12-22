@@ -11,6 +11,7 @@ import { creator } from "./creatorFixtures";
 import { leoUser, miaUser } from "./postFixtures";
 import { kaiRef, reply, socialPost } from "./postReplyFixtures";
 import { currentLocation, makeClient, renderWith } from "./postRender";
+import { menuItem } from "./itemMenuHelpers";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -127,10 +128,11 @@ describe("L3: reply actions are named per reply", () => {
     await renderWith(client, <Harness initial={socialPost("p1", { replyCount: 2 })} />, "/p/p1", leoUser);
     const r1 = document.getElementById("reply-r1")!;
     expect(within(r1).getByRole("button", { name: "Delete reply by Kai" }).textContent).toBe("Delete");
-    expect(within(r1).getByRole("button", { name: "Report reply by Kai" }).textContent).toBe("Report");
+    // F056: Report is a More actions item whose visible text names the kind.
+    expect(menuItem("More actions for reply by Kai", "Report reply by Kai", r1).textContent).toBe("Report reply");
     // The name falls back to the username.
     const r2 = document.getElementById("reply-r2")!;
-    expect(within(r2).getByRole("button", { name: "Report reply by zed" })).toBeTruthy();
+    expect(menuItem("More actions for reply by zed", "Report reply by zed", r2)).toBeTruthy();
     expect(within(r2).queryByRole("button", { name: /^Delete/ })).toBeNull();
   });
 });

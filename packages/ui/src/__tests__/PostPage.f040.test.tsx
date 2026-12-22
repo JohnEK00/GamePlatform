@@ -6,6 +6,9 @@ import { miaUser } from "./postFixtures";
 import { renderWith } from "./postRender";
 import { socialPost } from "./postReplyFixtures";
 import { blockClient } from "./blockFixtures";
+import { menuItem } from "./itemMenuHelpers";
+
+const MORE = "More actions for post by Mia";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -22,11 +25,13 @@ describe("PostPage F040", () => {
     void _omit;
     vi.spyOn(client, "lockPost").mockResolvedValue(lockedPost);
     await renderWith(client, <WebGameRoutes />, "/p/p1", miaUser);
-    expect(await screen.findByRole("button", { name: "Unmute post by Mia" })).toBeTruthy();
+    // F056: Mute post is in the post's More actions menu.
+    await screen.findByRole("button", { name: MORE });
+    expect(menuItem(MORE, "Unmute post by Mia")).toBeTruthy();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /Turn off replies/ }));
     });
     expect(await screen.findByText("Replies turned off")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Unmute post by Mia" }).textContent).toBe("Unmute post");
+    expect(menuItem(MORE, "Unmute post by Mia").textContent).toBe("Unmute post");
   });
 });

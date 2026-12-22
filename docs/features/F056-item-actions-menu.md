@@ -428,3 +428,15 @@ Existing tests to update (re-run first; change only what fails because a control
 | any | near the bottom of the window | The menu opens upward. |
 | desktop | `#/p/{id}` | Copy link on a reply copies `{server}/p/{id}?reply={id}`. |
 | Windows high contrast | any item | The menu has a border; the focused item has an outline. |
+
+## Implementation notes (as shipped, 2026-12-22)
+
+- **Frontend:** new `itemMenu.ts`, `useMenuButton`, `ItemMenu`, `useCopyLink`; `useBlockItemAction` (Block.tsx) and `useReportPrompt` (Report.tsx) extracted; `UserMenu` and `CopyLinkButton` now use the shared hooks with their tests unchanged. PostCard, PostReplyItem and CommentItem rows are heart, Reply / replies link, Delete, `⋯`; menu groups share / you / moderate / safety. 73 new UI tests (2605 total).
+- **Desktop:** `openItemMenu` helper and `f056.desktop.test.tsx`; f031, f036, f040 and f053 desktop tests open the menu first.
+
+**Departures and notes**
+1. When an edit save returns `canEdit: false`, focus still goes to `⋯` (it stays connected); the article is only the fallback.
+2. Menu items carry no glyphs, so the review-17 Report flag test was rewritten.
+3. The comment lock item reads `Lock replies` / `Unlock replies` (name `{Lock|Unlock} replies to comment by {name}`).
+4. Clipping check found nothing that clips the menu (`.pf-profile` overflow only wraps the header; highlight animations create no stacking context).
+5. Audit 2 M1, M2, M6 and L7 are fixed by this round.

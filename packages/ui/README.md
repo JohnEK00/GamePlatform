@@ -109,8 +109,8 @@ dialog it backs also uses `useFollows()`, `useNotifications()` and `useToast()`.
 
 ### Post mutes and reply hearts (F040)
 
-- **Mute post:** `MutePostButton` (on `useMuteToggle("post", ...)`) shows on the permalink card only (`PostCard`
-  with `inThread`), signed in, when `Post.notificationsMuted` is a boolean (only `GET /api/posts/{id}` sends it;
+- **Mute post:** the `Mute post` item menu entry (F056; `PostCard` uses `useMuteToggle("post", ...)`, and
+  `MutePostButton` is still exported) shows on the permalink card only (`PostCard` with `inThread`), signed in, when `Post.notificationsMuted` is a boolean (only `GET /api/posts/{id}` sends it;
   `PostPage` keeps it when the lock toggle replaces the post). `/notifications` offers `Mute this post` on post
   kinds with a `postId` (`muteActionFor`), and Settings -> Muted lists post rows (`Post by {name}`). Game, thread and
   post mutes share one cap of 500.
@@ -152,15 +152,33 @@ dialog it backs also uses `useFollows()`, `useNotifications()` and `useToast()`.
   `api.editPostReply(id, { body, baseEditedAt })`, then shows `Post updated` / `Reply updated`. Errors (409 conflict,
   422, 403, 404, 429, network) stay in the form's alert with the text kept. Ctrl/Cmd+Enter saves; Escape cancels
   (after an open mention list).
-- **Cards:** `PostCard` (button `Edit your post`, after Mute post and before Pin) and `PostReplyItem` (link button
-  `Edit your reply`, after Reply and before Delete) keep the latest saved copy themselves (`latestEdit`: the newer
-  `editedAt` wins), so lists need no changes; `onUpdated` reports it. Focus goes back to Edit after Save, Cancel or
-  Escape (to the article when the response says `canEdit: false`). `PostThread` replaces the reply in its list;
+- **Cards:** `PostCard` (menu item `Edit`, named `Edit your post`) and `PostReplyItem` (menu item `Edit`, named
+  `Edit your reply`), the first item of the item menu's "you" group (F056), keep the latest saved copy themselves
+  (`latestEdit`: the newer `editedAt` wins), so lists need no changes; `onUpdated` reports it. Focus goes back to the
+  item's "..." button after Save, Cancel or Escape (to the article only if that button is gone). `PostThread` replaces the reply in its list;
   `PostPage` keeps `notificationsMuted` (the PATCH response doesn't carry it).
 - **Label:** `EditedLabel({ editedAt, className })` renders ` . Edited` after the time (a middle dot), with
   `title="Edited {formatDateTime(editedAt)}"` and a screen-reader relative time. Moderators see the reported text
   (`Report.targetText`) and an "Edited after it was reported" note when `Report.targetEditedAt` is later than the
   report.
+
+### Item actions menu (F056)
+
+- **Row rule:** a post, reply or comment actions row holds only the heart, `Reply` (or the replies link), `Delete`
+  and a trailing "..." button (`More actions for {post|reply|comment} by {name}`). Everything else (Copy link, Edit,
+  Mute, Pin/Unpin, Lock replies, Block, Report) is an entry in that menu. New per-item features add a menu entry,
+  never an inline button.
+- **`ItemMenu({ kind, authorName, groups, buttonId?, buttonRef? })`:** `groups` is an ordered list of
+  `ItemMenuEntry[]` (empty groups are skipped, separators go between visible groups, nothing renders when every
+  group is empty). Entries are `role="menuitem"` buttons with no glyphs; a busy entry uses `aria-busy` /
+  `aria-disabled`, never `disabled`. The menu opens upward when there is no room below. Labels live in `itemMenu.ts`.
+- **`useMenuButton({ menuId?, focusOnPointerOpen? })`:** the APG menu-button behaviour shared with `UserMenu`
+  (arrows, Home/End, Escape/Tab/outside click/route change close, one menu open at a time). `choose(action)` closes,
+  focuses the button, then runs the action, so dialogs record "..." as their opener.
+- **State stays in the item:** the menu unmounts when it closes, so the item component owns mute state
+  (`useMuteToggle`), the `ReportDialog` (`useReportPrompt` for signed-out users), Block (`useBlockItemAction`) and
+  the Copy link fallback field (`useCopyLink`, rendered in `.pf-itemmenu__fallback`). Comment Pin/Lock errors and
+  completions focus `more-btn-{id}`.
 
 ### Host events
 

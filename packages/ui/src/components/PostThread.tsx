@@ -2,20 +2,24 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { Link, useLocation } from "react-router-dom";
 import { isApiError } from "../api/client";
 import type { CreatePostReplyRequest, Post, PostReply } from "../api/types";
-import { useApi } from "../context/config";
+import { useApi, useConfig } from "../context/config";
 import { useAuth } from "../context/auth";
 import { useToast } from "../context/toast";
 import { isValidPostReply, latestEdit, normalizePostBody, POST_BODY_MAX, POST_REPLY_CAP, postLength, REPLY_LINES_MESSAGE, validatePostBody } from "../posts";
-import { errorMessage, formatDate, scrollBehavior, timeAgo } from "../util";
-import { blockedItemKey } from "../blocks";
-import { BlockedItem, BlockItemButton, useBlockedCollapse } from "./Block";
+import { errorMessage, formatCount, formatDate, scrollBehavior, timeAgo } from "../util";
+import { blockActionLabel, blockedItemKey } from "../blocks";
+import { COPY_LINK_TEXT, LINK_COPIED_TOAST, reportItemLabel, reportItemText } from "../itemMenu";
+import { appShareUrl } from "../share";
+import { BlockedItem, useBlockedCollapse, useBlockItemAction } from "./Block";
+import { ItemMenu, type ItemMenuEntry } from "./ItemMenu";
+import { useCopyLink } from "./useCopyLink";
 import { Alert, Avatar, ConfirmDialog, LoadError, Spinner } from "./common";
 import { HeartButton, type HeartState } from "./HeartButton";
 import { describedBy as joinIds, useMentionAutocomplete } from "./MentionAutocomplete";
 import { EditedLabel } from "./EditedLabel";
 import { PostBody } from "./PostCard";
 import { PostEditForm } from "./PostEditForm";
-import { ReportButton } from "./Report";
+import { ReportDialog, useReportPrompt } from "./Report";
 
 /** The server's 422 message for a reply on a locked post (API § F031). */
 const REPLIES_OFF_MESSAGE = "Replies are turned off for this post";
@@ -90,6 +94,7 @@ function PostReplyView({
   rootRef,
 }: PostReplyItemProps & { rootRef?: (el: HTMLElement | null) => void }) {
   const api = useApi();
+  const config = useConfig();
   const toast = useToast();
   const { user } = useAuth();
   const [confirm, setConfirm] = useState(false);
@@ -98,9 +103,11 @@ function PostReplyView({
   const editFormId = useId();
   const [saved, setSaved] = useState<PostReply | null>(null);
   const [editing, setEditing] = useState(false);
-  const editRef = useRef<HTMLButtonElement | null>(null);
+  // F056 section 0.8: the More actions button (focus target after the editor closes).
+  const moreRef = useRef<HTMLButtonElement | null>(null);
   const articleRef = useRef<HTMLElement | null>(null);
-  const pendingFocus = useRef<"edit" | "article" | null>(null);
+  const pendingFocus = useRef<"more" | "article" | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
   const setRoot = useCallback(
     (el: HTMLElement | null) => {
       articleRef.current = el;
@@ -115,18 +122,19 @@ function PostReplyView({
     const req = pendingFocus.current;
     if (!req || editing) return;
     pendingFocus.current = null;
-    const target = req === "edit" && editRef.current ? editRef.current : articleRef.current;
+    const more = moreRef.current;
+    const target = req === "more" && more && more.isConnected ? more : articleRef.current;
     target?.focus();
   });
 
-  const closeEditor = (next: PostReply | null) => {
-    pendingFocus.current = (next ?? reply).canEdit === true ? "edit" : "article";
+  const closeEditor = () => {
+    pendingFocus.current = "more";
     setEditing(false);
   };
 
   const onEditSaved = (next: PostReply) => {
     setSaved(next);
-    closeEditor(next);
+    closeEditor();
     onUpdated?.(next);
   };
 
@@ -134,6 +142,43 @@ function PostReplyView({
   const profile = `/u/${encodeURIComponent(reply.author.username)}`;
   const authorId = `reply-${reply.id}-author`;
   const isAuthor = isSameUser(user, reply.author);
+  // F056 section 0.3: Copy link, Edit, Block and Report live in the More actions menu.
+  const block = useBlockItemAction(reply.author, "reply", reply.id);
+  const reportPrompt = useReportPrompt();
+  const copyLink = useCopyLink(appShareUrl(config, reply.path));
+  const share: ItemMenuEntry[] = [
+    {
+      key: "copy",
+      text: COPY_LINK_TEXT,
+      onSelect: () => {
+        void copyLink.copy().then((ok) => {
+          if (ok) toast.success(LINK_COPIED_TOAST);
+        });
+      },
+    },
+  ];
+  const you: ItemMenuEntry[] = showEdit
+    ? [{ key: "edit", text: "Edit", ariaLabel: "Edit your reply", className: "pf-post-reply__edit", onSelect: () => setEditing(true) }]
+    : [];
+  const safety: ItemMenuEntry[] = [];
+  if (block)
+    safety.push({
+      key: "block",
+      text: blockActionLabel(reply.author.username),
+      ariaLabel: blockActionLabel(reply.author.username),
+      className: "pf-post-reply__block",
+      haspopup: "dialog",
+      onSelect: block,
+    });
+  if (!isAuthor)
+    safety.push({
+      key: "report",
+      text: reportItemText("reply"),
+      ariaLabel: reportItemLabel("reply", name),
+      className: "pf-post-reply__report",
+      haspopup: "dialog",
+      onSelect: () => reportPrompt(() => setReportOpen(true)),
+    });
   // F040 section 0.13: only when the server sent the count (older servers: no heart).
   const hasHeart = typeof reply.hearts === "number";
   const onHeartToggle = (on: boolean): Promise<HeartState> =>
@@ -182,7 +227,7 @@ function PostReplyView({
           )}
         </div>
         {editing ? (
-          <PostEditForm kind="reply" id={editFormId} item={reply} onSaved={onEditSaved} onCancel={() => closeEditor(null)} />
+          <PostEditForm kind="reply" id={editFormId} item={reply} onSaved={onEditSaved} onCancel={closeEditor} />
         ) : (
           <PostBody body={reply.body} mentions={reply.mentions} />
         )}
@@ -213,20 +258,6 @@ function PostReplyView({
               Reply
             </button>
           )}
-          {/* F053 section 0.13: after Reply, before Delete. */}
-          {showEdit && (
-            <button
-              ref={editRef}
-              type="button"
-              className="pf-linkbtn pf-post-reply__edit"
-              aria-label="Edit your reply"
-              aria-expanded={editing}
-              aria-controls={editing ? editFormId : undefined}
-              onClick={() => setEditing(true)}
-            >
-              Edit
-            </button>
-          )}
           {reply.canDelete && (
             <button
               type="button"
@@ -238,16 +269,12 @@ function PostReplyView({
               Delete
             </button>
           )}
-          {/* F042b (F040 spec section 0.10): after Delete and before Report. */}
-          <BlockItemButton user={reply.author} kind="reply" id={reply.id} variant="link" />
-          {!isAuthor && (
-            <ReportButton targetType="postReply" targetId={reply.id} targetAuthor={name} className="pf-linkbtn" ariaLabel={`Report reply by ${name}`}>
-              Report
-            </ReportButton>
-          )}
+          <ItemMenu kind="reply" authorName={name} groups={[share, you, safety]} buttonRef={moreRef} />
         </div>
         )}
+        {copyLink.fallback ? <div className="pf-itemmenu__fallback">{copyLink.fallback}</div> : null}
       </div>
+      <ReportDialog open={reportOpen} targetType="postReply" targetId={reply.id} targetAuthor={name} onClose={() => setReportOpen(false)} />
       <ConfirmDialog
         open={confirm}
         title="Delete this reply?"
@@ -663,7 +690,8 @@ export function PostThread({ post, onPostChange, replyId = null }: PostThreadPro
     <section className="pf-post-thread" aria-labelledby={HEADING_ID}>
       <div className="pf-post-thread__head">
         <h2 id={HEADING_ID} className="pf-section-title" tabIndex={-1}>
-          {replyCount > 0 ? `Replies (${replyCount})` : "Replies"}
+          Replies
+          {replyCount > 0 ? <> <span className="pf-muted pf-section-title__count">{formatCount(replyCount)}</span></> : null}
         </h2>
         {canModerate && (
           <button

@@ -286,7 +286,7 @@ See § 0 items 9–18 for texts, order, focus and layout. Additional notes:
 
 ### desktop-dev (`apps/desktop/**`)
 1. **`src/__tests__/f031.desktop.test.tsx`**, using the `f030.desktop.test.tsx` pattern (the real `App` under the hash router, `SERVER_STORAGE_KEY` = `http://192.168.1.5:8080`, mocked `fetch` and Tauri modules, signed in as `mia`). Post `p1` by `mia` has `hearts: 2`, `myHeart: false`, `replyCount: 2`, `locked: false`. Replies: `r1` by `leo` with the body `Nice! https://example.com/x`, and `r2` by `mia` answering `r1` (`replyTo` = leo). Assert:
-   - on `#/p/p1?reply=r1`: the heading reads `Replies (2)`; `#reply-r1` has `pf-post-reply--highlight` and is `document.activeElement`; its link `https://example.com/x` has `target="_blank"` and a `rel` containing `noopener` and `noreferrer`; `r2` shows the `Author` badge and `Replying to @leo`;
+   - on `#/p/p1?reply=r1`: the heading reads `Replies 2` (count in a muted span since F056); `#reply-r1` has `pf-post-reply--highlight` and is `document.activeElement`; its link `https://example.com/x` has `target="_blank"` and a `rel` containing `noopener` and `noreferrer`; `r2` shows the `Author` badge and `Replying to @leo`;
    - `Turn off replies` is shown (mia is the author), and pressing it sends `PUT http://192.168.1.5:8080/api/posts/p1/lock`;
    - a mocked `postReply` notification (`path: "/p/p1?reply=r1"`) renders on `#/notifications` as a link whose `href` is `#/p/p1?reply=r1`, with the text `Leo replied to your post`;
    - `osNotificationsFor([that item])[0].body` is `Leo replied to your post` (no reply text).
@@ -374,7 +374,7 @@ backend-dev and frontend-dev work in parallel against API § F031 (the frontend 
 - **`HeartButton.f031.test.tsx`**: `subject="post"` → `Heart post by Mia, 2 hearts`; `onToggle` is called instead of `setCommentHeart`, with optimistic update and rollback on failure.
 - **`PostCard.f031.test.tsx`**: Delete has the accessible name `Delete post by Mia` and Report has `Report post by Mia`, on both F030 and F031 fixtures; a `ReportButton` without `ariaLabel` renders no `aria-label`. Then the heart (interactive for others, static for the author and anonymous), the replies link texts, labels and `href`, the link hidden when `locked && replyCount === 0` and when `inThread`; an F030 fixture without the fields renders no heart and no link.
 - **`PostThread.test.tsx`**:
-  - loads with `{ page: 1, perPage: 200 }`; heading `Replies` / `Replies (2)`; loading, error (`Couldn't load replies.` + Retry) and `No replies yet.`;
+  - loads with `{ page: 1, perPage: 200 }`; heading `Replies` / `Replies 2` (muted count since F056); loading, error (`Couldn't load replies.` + Retry) and `No replies yet.`;
   - reply item: author link, `Author` badge, `Replying to @leo`, time link to `reply.path`, linkified body;
   - form: counter and `is-over`, disabled states, Ctrl+Enter, the 12-line message `Replies can have at most 12 lines.`, the request body `{ body, replyToId }`, success (append, clear, toast `Reply posted`, focus textarea, `onPostChange` with `replyCount + 1`), a 422 in the Alert, the lock 422 calls `onPostChange` with `locked: true`;
   - `Reply` on a reply sets `Replying to @leo` and focuses the textarea; `✕` clears it; replying to your own reply shows no "Replying to";

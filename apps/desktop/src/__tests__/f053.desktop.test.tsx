@@ -13,6 +13,9 @@
  *   `Post updated` appears and focus returns to `Edit your post`;
  * - `Edit your reply`, then `Escape` closes the editor with no request and focus on `Edit your reply`;
  * - a 409 shows the conflict sentence in the form's alert and the editor stays open.
+ *
+ * With F056 (`ItemMenu` exported), `Edit your post` / `Edit your reply` are items of the item's More actions menu
+ * (the test opens it first), and Save / Escape return focus to that `More actions for … by Mia` button instead.
  */
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -191,8 +194,20 @@ function expectAllOnServer() {
   for (const c of calls) expect(new URL(c.url).origin, c.url).toBe(SERVER);
 }
 
+/** True once the built @webgame/ui contains F056 (Edit moves into the item actions menu). */
+const HAS_F056_UI = "ItemMenu" in ui;
+const MORE_POST = "More actions for post by Mia";
+const MORE_REPLY = "More actions for reply by Mia";
+/** Opens the item's More actions menu when the built UI has F056; a no-op otherwise (the controls are inline). */
+async function openItemMenu(label: string, scope: ParentNode = document) {
+  const btn = scope.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  if (btn) await act(async () => btn.click());
+}
+
 async function openPostEditor() {
   await mount("#/p/p1");
+  await waitFor(() => byLabel(MORE_POST) ?? (!HAS_F056_UI && byLabel("Edit your post")), "post actions");
+  await openItemMenu(MORE_POST);
   const edit = await waitFor(() => byLabel("Edit your post"), "Edit your post");
   expect(text(edit)).toBe("Edit");
   await act(async () => edit.click());
@@ -242,7 +257,7 @@ describe.skipIf(!HAS_F053_UI)("F053 desktop: editing on the post page (needs the
     expect(JSON.parse(patches[0].body ?? "null")).toEqual({ body: "Hello world", baseEditedAt: null });
 
     await waitFor(() => !editForm("Edit post"), "post editor closed");
-    const card = await waitFor(() => byLabel("Edit your post")?.closest("article") ?? null, "post card");
+    const card = await waitFor(() => document.querySelector<HTMLElement>('article[data-post-id="p1"]'), "post card");
     expect(text(card)).toContain("Hello world");
     expect(text(card)).not.toContain("Helo world");
     const edited = card.querySelector<HTMLElement>(".pf-post__edited time");
@@ -250,13 +265,18 @@ describe.skipIf(!HAS_F053_UI)("F053 desktop: editing on the post page (needs the
     expect(text(edited)).toBe("Edited");
     expect(edited!.getAttribute("datetime")).toBe(EDITED_AT);
     await waitFor(() => text(document.body).includes("Post updated"), "Post updated toast");
-    await waitFor(() => document.activeElement === byLabel("Edit your post"), "focus on Edit your post");
+    if (HAS_F056_UI) {
+      await waitFor(() => document.activeElement === byLabel(MORE_POST, card), "focus on More actions for post by Mia");
+    } else {
+      await waitFor(() => document.activeElement === byLabel("Edit your post"), "focus on Edit your post");
+    }
     expectAllOnServer();
   });
 
   it("#/p/p1: Edit your reply, then Escape closes the editor with no request and focus on Edit your reply", async () => {
     await mount("#/p/p1");
     const reply = await waitFor(() => document.querySelector<HTMLElement>("article#reply-r1"), "reply r1");
+    await openItemMenu(MORE_REPLY, reply);
     const edit = await waitFor(() => byLabel("Edit your reply", reply), "Edit your reply");
     expect(text(edit)).toBe("Edit");
     const before = calls.length;
@@ -273,7 +293,14 @@ describe.skipIf(!HAS_F053_UI)("F053 desktop: editing on the post page (needs the
       area.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
     await waitFor(() => !editForm("Edit reply"), "reply editor closed");
-    await waitFor(() => document.activeElement === byLabel("Edit your reply"), "focus on Edit your reply");
+    if (HAS_F056_UI) {
+      await waitFor(
+        () => document.activeElement === byLabel(MORE_REPLY, document.querySelector("article#reply-r1") ?? document),
+        "focus on More actions for reply by Mia",
+      );
+    } else {
+      await waitFor(() => document.activeElement === byLabel("Edit your reply"), "focus on Edit your reply");
+    }
     expect(calls.slice(before).filter((c) => c.method !== "GET")).toEqual([]);
     expect(calls.filter((c) => new URL(c.url).pathname.startsWith("/api/post-replies/"))).toEqual([]);
     expect(text(document.querySelector("article#reply-r1"))).toContain(REPLY_BODY);

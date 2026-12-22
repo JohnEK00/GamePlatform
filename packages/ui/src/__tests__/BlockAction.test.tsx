@@ -9,6 +9,7 @@ import { miaUser } from "./postFixtures";
 import { renderWith } from "./postRender";
 import { kaiRef, leoRef, reply, socialPost } from "./postReplyFixtures";
 import { blockClient, samRef } from "./blockFixtures";
+import { chooseMenuItem, openItemMenu } from "./itemMenuHelpers";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -27,12 +28,21 @@ async function renderPermalink(post: Post, replies: PostReply[]) {
   return { ...b, unread };
 }
 
-/** Presses the reply's Block (focused first, as a browser click would). */
+/**
+ * F056: chooses Block @sam in the reply's More actions menu and returns the More actions button (the dialog's opener:
+ * choosing an item focuses it before the action).
+ */
 function pressBlock(replyId: string) {
-  const btn = within(document.getElementById(`reply-${replyId}`)!).getByRole("button", { name: "Block @sam" });
-  btn.focus();
-  fireEvent.click(btn);
-  return btn;
+  const scope = document.getElementById(`reply-${replyId}`)!;
+  const more = within(scope).getByRole("button", { name: /^More actions for reply by / });
+  chooseMenuItem(more.getAttribute("aria-label")!, "Block @sam", scope);
+  return more;
+}
+
+/** Whether the item's More actions menu offers Block @sam (opens it). */
+function offersBlock(scope: HTMLElement) {
+  const more = within(scope).getByRole("button", { name: /^More actions for / });
+  return !!within(openItemMenu(more.getAttribute("aria-label")!, scope)).queryByRole("menuitem", { name: "Block @sam" });
 }
 
 describe("BlockActionProvider (F042b)", () => {
@@ -42,7 +52,9 @@ describe("BlockActionProvider (F042b)", () => {
       reply("r2", { author: leoRef, body: "Leo one" }),
       reply("r3", { author: samRef, body: "Sam two" }),
     ]);
-    expect(screen.getAllByRole("button", { name: "Block @sam" })).toHaveLength(2);
+    expect(offersBlock(document.getElementById("reply-r1")!)).toBe(true);
+    expect(offersBlock(document.getElementById("reply-r2")!)).toBe(false);
+    expect(offersBlock(document.getElementById("reply-r3")!)).toBe(true);
     pressBlock("r3");
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     const dialog = screen.getByRole("dialog", { name: "Block @sam?" });
@@ -65,7 +77,9 @@ describe("BlockActionProvider (F042b)", () => {
     const target = document.querySelector('[data-blocked-item="reply:r3"] button');
     expect(target).not.toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(target));
-    expect(screen.queryByRole("button", { name: "Block @sam" })).toBeNull();
+    // Sam's items (and their More actions menus) are gone.
+    expect(screen.queryByRole("button", { name: "More actions for reply by Sam" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Block @sam" })).toBeNull();
   });
 
   it("when the item's placeholder is gone (the post's author on the permalink), focus goes to the first placeholder for the user", async () => {
@@ -74,7 +88,8 @@ describe("BlockActionProvider (F042b)", () => {
       reply("r2", { author: samRef, body: "Sam answers" }),
     ]);
     // The post card and the reply both offer Block @sam.
-    expect(screen.getAllByRole("button", { name: "Block @sam" })).toHaveLength(2);
+    expect(offersBlock(document.querySelector<HTMLElement>("article.pf-post")!)).toBe(true);
+    expect(offersBlock(document.getElementById("reply-r2")!)).toBe(true);
     pressBlock("r2");
     await act(async () => {
       fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Block" }));
@@ -86,7 +101,7 @@ describe("BlockActionProvider (F042b)", () => {
     await waitFor(() => expect(document.activeElement).toBe(within(ph).getByRole("button", { name: "Show post by @sam" })));
   });
 
-  it("Cancel and Escape close the dialog and return focus to the Block button that opened it", async () => {
+  it("Cancel and Escape close the dialog and return focus to the More actions button whose Block opened it (F056)", async () => {
     const { block } = await renderPermalink(socialPost("p1", { author: kaiRef, replyCount: 1 }), [reply("r1", { author: samRef })]);
     const btn = pressBlock("r1");
     const dialog = screen.getByRole("dialog");
@@ -140,9 +155,7 @@ describe("BlockActionProvider (F042b)", () => {
       "/games/g1",
       miaUser,
     );
-    const btn = within(document.getElementById("comment-c3")!).getByRole("button", { name: "Block @sam" });
-    btn.focus();
-    fireEvent.click(btn);
+    chooseMenuItem("More actions for comment by Sam", "Block @sam", document.getElementById("comment-c3")!);
     await act(async () => {
       fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Block" }));
     });

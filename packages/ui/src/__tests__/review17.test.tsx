@@ -21,6 +21,7 @@ import { WebGameProviders } from "../WebGameApp";
 import { notif } from "./notifFixtures";
 import { leoUser, miaUser, post } from "./postFixtures";
 import { makeClient, renderWith } from "./postRender";
+import { menuItem } from "./itemMenuHelpers";
 
 const API = "http://api.test";
 const FLAG = String.fromCodePoint(0x2691);
@@ -132,14 +133,15 @@ describe("D4: the Report dialog submit is the primary variant", () => {
   });
 });
 
-describe("PostCard Report: the flag glyph is aria-hidden", () => {
-  it("the accessible name has no glyph and the flag sits in an aria-hidden span", async () => {
+describe("PostCard Report: no glyph in the name (F056: a menu item without the flag)", () => {
+  it("the accessible name has no glyph, and the More actions item has no flag at all", async () => {
     const client = makeClient(leoUser);
     const { container } = await renderWith(client, <PostCard post={post("p1")} />, "/", leoUser);
-    const btn = within(container.querySelector<HTMLElement>("article.pf-post")!).getByRole("button", { name: /^Report post by / });
-    const hidden = btn.querySelector('span[aria-hidden="true"]')!;
-    expect(hidden.textContent).toBe(FLAG);
-    expect(btn.textContent).toBe(`${FLAG} Report`);
+    const btn = menuItem("More actions for post by Mia", /^Report post by /, container.querySelector<HTMLElement>("article.pf-post")!);
+    expect(btn.getAttribute("aria-label")).toBe("Report post by Mia");
+    expect(btn.querySelector('span[aria-hidden="true"]')).toBeNull();
+    expect(btn.textContent).toBe("Report post");
+    expect(btn.textContent).not.toContain(FLAG);
   });
 });
 

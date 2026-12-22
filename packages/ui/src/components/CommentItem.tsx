@@ -1,16 +1,22 @@
-import { Fragment, useMemo } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { commentPermalink } from "../api/comments";
 import type { Comment, UserRef } from "../api/types";
 import { linkifyMentions, mentionPath } from "../mentions";
 import { formatDate, timeAgo } from "../util";
-import { blockedItemKey } from "../blocks";
-import { BlockedItem, BlockItemButton, useBlockedCollapse } from "./Block";
+import { blockActionLabel, blockedItemKey } from "../blocks";
+import { COPY_LINK_TEXT, LINK_COPIED_TOAST, reportItemLabel, reportItemText } from "../itemMenu";
+import { appShareUrl } from "../share";
+import { BlockedItem, useBlockedCollapse, useBlockItemAction } from "./Block";
 import { Avatar } from "./common";
 import { HeartButton, type HeartState } from "./HeartButton";
-import { ReportButton } from "./Report";
-import { MuteThreadButton } from "./MuteThreadButton";
+import { ItemMenu, type ItemMenuEntry } from "./ItemMenu";
+import { muteToastText, useMuteToggle } from "./muteSupport";
+import { ReportDialog, useReportPrompt } from "./Report";
+import { useCopyLink } from "./useCopyLink";
+import { useConfig } from "../context/config";
 import { useNotifications } from "../context/notifications";
+import { useToast } from "../context/toast";
 
 export type CommentItemProps = {
   comment: Comment;
@@ -118,7 +124,89 @@ function CommentItemView({
   // F018 § 2.2: top-level only, signed in, server sends `threadMuted`, notifications supported.
   const notificationsSupported = useNotifications().supported;
   const canMute = !!viewerId && !isReply && !legacy && typeof c.threadMuted === "boolean" && notificationsSupported;
-  const className = `pf-comment${isReply ? " pf-comment--reply" : ""}${highlighted ? " pf-comment--highlight" : ""}`;
+  // F056 section 0.3: the toggle, the Report dialog and the Copy link fallback live here (the menu unmounts on close).
+  const { muted: muteState, toggle: toggleMute } = useMuteToggle("thread", c.id, c.threadMuted === true, {
+    muted: muteToastText.threadMuted,
+    unmuted: muteToastText.threadUnmuted,
+  });
+  const muted = muteState === true;
+  const config = useConfig();
+  const toast = useToast();
+  const [reportOpen, setReportOpen] = useState(false);
+  const reportPrompt = useReportPrompt();
+  const block = useBlockItemAction(c.author, "comment", c.id);
+  const copyLink = useCopyLink(appShareUrl(config, commentPermalink(gameId ?? c.gameId, c.id)));
+
+  const share: ItemMenuEntry[] = [
+    {
+      key: "copy",
+      text: COPY_LINK_TEXT,
+      onSelect: () => {
+        void copyLink.copy().then((ok) => {
+          if (ok) toast.success(LINK_COPIED_TOAST);
+        });
+      },
+    },
+  ];
+  const you: ItemMenuEntry[] = canMute
+    ? [
+        {
+          key: "mute",
+          text: muted ? "Unmute thread" : "Mute thread",
+          ariaLabel: `${muted ? "Unmute thread" : "Mute thread"} by ${name}`,
+          className: "pf-comment__mute",
+          id: `mute-btn-${c.id}`,
+          onSelect: () => void toggleMute(!muted),
+        },
+      ]
+    : [];
+  const moderate: ItemMenuEntry[] = [];
+  if (tools && onPin)
+    moderate.push({
+      key: "pin",
+      text: c.pinned ? "Unpin" : "Pin",
+      ariaLabel: `${c.pinned ? "Unpin" : "Pin"} comment by ${name}`,
+      className: "pf-comment__tool",
+      id: `pin-btn-${c.id}`,
+      busy: pinBusy,
+      onSelect: () => {
+        if (!pinBusy) onPin(c);
+      },
+    });
+  if (tools && onLock)
+    moderate.push({
+      key: "lock",
+      text: c.locked ? "Unlock replies" : "Lock replies",
+      ariaLabel: `${c.locked ? "Unlock" : "Lock"} replies to comment by ${name}`,
+      className: "pf-comment__tool",
+      id: `lock-btn-${c.id}`,
+      busy: lockBusy,
+      onSelect: () => {
+        if (!lockBusy) onLock(c);
+      },
+    });
+  const safety: ItemMenuEntry[] = [];
+  if (block)
+    safety.push({
+      key: "block",
+      text: blockActionLabel(c.author.username),
+      ariaLabel: blockActionLabel(c.author.username),
+      className: "pf-comment__block",
+      haspopup: "dialog",
+      onSelect: block,
+    });
+  // Section 0.1 item 4: "not yours", signed out included (the log-in toast).
+  if (!isAuthor)
+    safety.push({
+      key: "report",
+      text: reportItemText("comment"),
+      ariaLabel: reportItemLabel("comment", name),
+      className: "pf-comment__report",
+      haspopup: "dialog",
+      onSelect: () => reportPrompt(() => setReportOpen(true)),
+    });
+
+  const className =`pf-comment${isReply ? " pf-comment--reply" : ""}${highlighted ? " pf-comment--highlight" : ""}`;
   return (
     <article ref={rootRef} id={`comment-${c.id}`} className={className} aria-labelledby={authorId} tabIndex={-1}>
       <Link to={profile} className="pf-comment__avatar" tabIndex={-1} aria-hidden="true">
@@ -151,6 +239,10 @@ function CommentItemView({
         </div>
         <CommentBody body={c.body} mentions={c.mentions} />
         <div className="pf-comment__actions">
+          {/* F056 section 0.2 (M6): the heart first, then Reply. */}
+          {!legacy && (
+            <HeartButton comment={c} interactive={!!viewerId && !isAuthor} onChange={onHeartChange ? (next) => onHeartChange(c, next) : undefined} />
+          )}
           {viewerId && !legacy && onReply && !repliesLocked && (
             <button
               type="button"
@@ -164,10 +256,6 @@ function CommentItemView({
               Reply
             </button>
           )}
-          {!legacy && (
-            <HeartButton comment={c} interactive={!!viewerId && !isAuthor} onChange={onHeartChange ? (next) => onHeartChange(c, next) : undefined} />
-          )}
-          {canMute && <MuteThreadButton commentId={c.id} muted={c.threadMuted === true} authorName={name} />}
           {c.canDelete && onDelete && (
             <button
               type="button"
@@ -182,43 +270,11 @@ function CommentItemView({
               {deleting ? "Deleting…" : "Delete"}
             </button>
           )}
-          {tools && onPin && (
-            <button
-              type="button"
-              id={`pin-btn-${c.id}`}
-              className="pf-linkbtn pf-comment__tool"
-              aria-label={`${c.pinned ? "Unpin" : "Pin"} comment by ${name}`}
-              aria-busy={pinBusy || undefined}
-              onClick={() => {
-                if (!pinBusy) onPin(c);
-              }}
-            >
-              {c.pinned ? "Unpin" : "Pin"}
-            </button>
-          )}
-          {tools && onLock && (
-            <button
-              type="button"
-              id={`lock-btn-${c.id}`}
-              className="pf-linkbtn pf-comment__tool"
-              aria-label={`${c.locked ? "Unlock" : "Lock"} replies to comment by ${name}`}
-              aria-busy={lockBusy || undefined}
-              onClick={() => {
-                if (!lockBusy) onLock(c);
-              }}
-            >
-              {c.locked ? "Unlock" : "Lock"}
-            </button>
-          )}
-          {/* F042b (F040 spec section 0.10): after the owner tools and before Report. */}
-          <BlockItemButton user={c.author} kind="comment" id={c.id} variant="link" className="pf-comment__block" />
-          {viewerId && !isAuthor && (
-            <ReportButton targetType="comment" targetId={c.id} targetAuthor={name} ariaLabel={`Report comment by ${name}`} className="pf-linkbtn pf-comment__report">
-              Report
-            </ReportButton>
-          )}
+          <ItemMenu kind="comment" authorName={name} groups={[share, you, moderate, safety]} buttonId={`more-btn-${c.id}`} />
         </div>
+        {copyLink.fallback ? <div className="pf-itemmenu__fallback">{copyLink.fallback}</div> : null}
       </div>
+      <ReportDialog open={reportOpen} targetType="comment" targetId={c.id} targetAuthor={name} onClose={() => setReportOpen(false)} />
     </article>
   );
 }

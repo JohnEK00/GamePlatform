@@ -8,6 +8,7 @@ import { miaRef, miaUser } from "./postFixtures";
 import { renderWith } from "./postRender";
 import { deferred, reply, socialPost } from "./postReplyFixtures";
 import { blockClient, samRef } from "./blockFixtures";
+import { menuShape, openItemMenu } from "./itemMenuHelpers";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -82,33 +83,37 @@ describe("PostReplyItem F040: hearts", () => {
 });
 
 describe("PostReplyItem F042b: Block", () => {
-  it("order: heart, Reply, Delete, Block, Report; a link button with the label and haspopup", async () => {
+  it("order: heart, Reply, Delete, More (Copy link | Block, Report); a menu item with the label and haspopup", async () => {
     await setup([reply("r1", { author: samRef, hearts: 0, myHeart: false, canDelete: true })]);
-    const names = Array.from(row("r1").querySelectorAll<HTMLElement>(":scope > button")).map((b) =>
-      b.classList.contains("pf-heart") ? "heart" : b.textContent!.trim(),
+    const names = Array.from(row("r1").querySelectorAll<HTMLElement>(":scope > button, :scope > .pf-itemmenu")).map((b) =>
+      b.classList.contains("pf-heart") ? "heart" : b.classList.contains("pf-itemmenu") ? "more" : b.textContent!.trim(),
     );
-    expect(names).toEqual(["heart", "Reply", "Delete", "Block", "Report"]);
-    const b = screen.getByRole("button", { name: "Block @sam" });
-    expect(b.className).toBe("pf-linkbtn");
+    expect(names).toEqual(["heart", "Reply", "Delete", "more"]);
+    const menu = openItemMenu("More actions for reply by Sam", row("r1"));
+    expect(menuShape(menu)).toEqual(["Copy link", "|", "Block @sam", "Report reply"]);
+    const b = screen.getByRole("menuitem", { name: "Block @sam" });
+    expect(b.className).toBe("pf-post-reply__block");
     expect(b.getAttribute("aria-haspopup")).toBe("dialog");
   });
 
-  it("your own reply (F053): heart, Reply, Edit, Delete; no Block or Report", async () => {
+  it("your own reply (F053): heart, Reply, Delete, More (Copy link | Edit); no Block or Report", async () => {
     await setup([reply("r1", { author: miaRef, hearts: 2, myHeart: false, canDelete: true, canEdit: true })]);
-    const names = Array.from(row("r1").querySelectorAll<HTMLElement>(":scope > button, :scope > span.pf-heart")).map((b) =>
-      b.classList.contains("pf-heart") ? "heart" : b.textContent!.trim(),
+    const names = Array.from(row("r1").querySelectorAll<HTMLElement>(":scope > button, :scope > span.pf-heart, :scope > .pf-itemmenu")).map((b) =>
+      b.classList.contains("pf-heart") ? "heart" : b.classList.contains("pf-itemmenu") ? "more" : b.textContent!.trim(),
     );
-    expect(names).toEqual(["heart", "Reply", "Edit", "Delete"]);
+    expect(names).toEqual(["heart", "Reply", "Delete", "more"]);
+    expect(menuShape(openItemMenu("More actions for reply by Mia", row("r1")))).toEqual(["Copy link", "|", "Edit"]);
   });
 
   it("hidden on your own reply", async () => {
     await setup([reply("r1", { author: miaRef, canDelete: true })]);
     expect(row("r1").textContent).toContain("Delete");
-    expect(row("r1").textContent).not.toContain("Block");
+    expect(openItemMenu("More actions for reply by Mia", row("r1")).textContent).not.toContain("Block");
   });
 
   it("hidden signed out", async () => {
     await setup([reply("r1", { author: samRef })], null);
-    expect(screen.queryByRole("button", { name: "Block @sam" })).toBeNull();
+    expect(menuShape(openItemMenu("More actions for reply by Sam", row("r1")))).toEqual(["Copy link", "|", "Report reply"]);
+    expect(screen.queryByRole("menuitem", { name: "Block @sam" })).toBeNull();
   });
 });

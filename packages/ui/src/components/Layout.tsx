@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Link, NavLink, Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../context/auth";
@@ -11,6 +11,7 @@ import { MenuSheet } from "./MenuSheet";
 import { PageLoading } from "./PageStates";
 import { RouteFocusContext, useRouteFocusManager } from "./RouteFocus";
 import { SearchBox } from "./SearchBox";
+import { useMenuButton } from "./useMenuButton";
 import { routeOutletKey } from "../routeFocus";
 
 export function Logo() {
@@ -34,114 +35,19 @@ export function Logo() {
 /** F034 0.3: the account menu (wide only), APG menu-button keyboard pattern. */
 function UserMenu() {
   const { user, logout } = useAuth();
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const btnRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  // Which item to focus once the menu has rendered (keyboard opening only).
-  const pendingFocus = useRef<"first" | "last" | null>(null);
+  // F056 section 0.4: the keyboard, focus and close logic lives in the shared hook (pointer opening keeps focus on
+  // the button, the F034 behaviour).
+  const menu = useMenuButton({ menuId: "pf-usermenu" });
+  const { open, close, rootRef: ref, buttonRef: btnRef, menuRef } = menu;
   const location = useLocation();
   const collections = useCollectionsSupported();
-  useEffect(() => setOpen(false), [location.pathname]);
-
-  const items = () => Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
-  const focusItem = (which: "first" | "last" | number) => {
-    const list = items();
-    if (!list.length) return;
-    const i = which === "first" ? 0 : which === "last" ? list.length - 1 : ((which % list.length) + list.length) % list.length;
-    list[i].focus();
-  };
-
-  useEffect(() => {
-    if (!open || !pendingFocus.current) return;
-    const which = pendingFocus.current;
-    pendingFocus.current = null;
-    focusItem(which);
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDoc = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      setOpen(false);
-      btnRef.current?.focus();
-    };
-    document.addEventListener("mousedown", onDoc);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDoc);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
 
   if (!user) return null;
-
-  const openWith = (which: "first" | "last") => {
-    if (open) {
-      focusItem(which);
-      return;
-    }
-    pendingFocus.current = which;
-    setOpen(true);
-  };
-
-  const onButtonKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
-    switch (e.key) {
-      case "Enter":
-      case " ":
-        e.preventDefault();
-        if (open) setOpen(false);
-        else openWith("first");
-        break;
-      case "ArrowDown":
-        e.preventDefault();
-        openWith("first");
-        break;
-      case "ArrowUp":
-        e.preventDefault();
-        openWith("last");
-        break;
-      case "Tab":
-        setOpen(false);
-        break;
-    }
-  };
-
-  const onMenuKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    const list = items();
-    const i = list.indexOf(document.activeElement as HTMLElement);
-    switch (e.key) {
-      case "ArrowDown":
-        e.preventDefault();
-        focusItem(i + 1);
-        break;
-      case "ArrowUp":
-        e.preventDefault();
-        focusItem(i < 0 ? -1 : i - 1);
-        break;
-      case "Home":
-        e.preventDefault();
-        focusItem("first");
-        break;
-      case "End":
-        e.preventDefault();
-        focusItem("last");
-        break;
-      case "Tab":
-        // Let focus move on from the button (menu items are not Tab stops), then close.
-        btnRef.current?.focus();
-        setOpen(false);
-        break;
-    }
-  };
 
   const onLogout = () => {
     const btn = btnRef.current;
     flushSync(() => {
-      setOpen(false);
+      close();
       logout();
     });
     if (btn && btn.isConnected) btn.focus();
@@ -157,24 +63,20 @@ function UserMenu() {
         ref={btnRef}
         type="button"
         className="pf-usermenu__btn"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? "pf-usermenu" : undefined}
-        onClick={() => setOpen((o) => !o)}
-        onKeyDown={onButtonKeyDown}
+        {...menu.buttonProps}
       >
         <Avatar user={user} size={30} />
         <span className="pf-usermenu__name">{name}</span>
         <span aria-hidden="true">{"▾"}</span>
       </button>
       {open && (
-        <div id="pf-usermenu" className="pf-usermenu__menu" role="menu" ref={menuRef} onKeyDown={onMenuKeyDown}>
+        <div className="pf-usermenu__menu" ref={menuRef} {...menu.menuProps}>
           {visible.map((it) => {
             const current = accountLinkCurrent(it.id, location.pathname, user.username);
             // Review 13 L4: close on every choice, not only on a pathname change. For the current page the
             // pathname stays put, so also return focus to the button (the item is about to unmount).
             const onChoose = () => {
-              setOpen(false);
+              close();
               if (current) btnRef.current?.focus();
             };
             return (

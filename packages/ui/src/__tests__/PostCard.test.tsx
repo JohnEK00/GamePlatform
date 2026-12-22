@@ -6,6 +6,7 @@ import { PostCard } from "../components/PostCard";
 import { formatDate } from "../util";
 import { collectionAttachment, gameAttachment, leoUser, miaUser, post } from "./postFixtures";
 import { makeClient, renderWith } from "./postRender";
+import { chooseMenuItem, menuItem, menuItemTexts, openItemMenu } from "./itemMenuHelpers";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -121,25 +122,30 @@ describe("PostCard actions (F030 sections 0.13 and 0.14)", () => {
   it("anonymous: Report, no Delete; Report prompts to log in", async () => {
     const { article } = await show(post("p1"));
     expect(within(article).queryByRole("button", { name: /^Delete post by / })).toBeNull();
-    fireEvent.click(within(article).getByRole("button", { name: /^Report post by / }));
+    // F056: Report is in the More actions menu.
+    chooseMenuItem("More actions for post by Mia", /^Report post by /, article);
     expect(await screen.findByText("Log in to report content")).toBeTruthy();
   });
 
   it("another signed-in user: Report opens 'Report post by Mia' (UI-POLISH-2 section 4.2)", async () => {
     const { article } = await show(post("p1"), { me: leoUser });
-    fireEvent.click(within(article).getByRole("button", { name: /^Report post by / }));
+    chooseMenuItem("More actions for post by Mia", /^Report post by /, article);
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByRole("heading").textContent).toBe("Report post by Mia");
   });
 
-  it("the author without canDelete (stale data): neither action, so no actions row", async () => {
+  it("the author without canDelete (stale data): no Delete or Report; the row has only More actions (Copy link)", async () => {
     const { article } = await show(post("p1"), { me: miaUser });
-    expect(article.querySelector(".pf-post__actions")).toBeNull();
+    const row = article.querySelector<HTMLElement>(".pf-post__actions")!;
+    // F056 section 0.2: the row always has the More actions button (Copy link is always in the menu).
+    expect(within(row).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["More actions for post by Mia"]);
+    expect(menuItemTexts(openItemMenu("More actions for post by Mia", article))).toEqual(["Copy link"]);
   });
 
-  it("canDelete: Delete and no Report", async () => {
+  it("canDelete: Delete inline; a non-author admin also has Report in the menu (F056 section 0.1 item 4)", async () => {
     const { article } = await show(post("p1", { canDelete: true }), { me: leoUser });
     expect(within(article).queryByRole("button", { name: /^Report post by / })).toBeNull();
+    expect(menuItem("More actions for post by Mia", /^Report post by /, article).textContent).toBe("Report post");
     const del = within(article).getByRole("button", { name: /^Delete post by / });
     expect(del.getAttribute("aria-haspopup")).toBe("dialog");
     expect(del.className).toContain("pf-btn--danger-text");

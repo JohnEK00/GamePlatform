@@ -96,7 +96,7 @@ describe("blocks.ts (F042)", () => {
   it("Help entries", () => {
     expect(HELP_BLOCK_HOW).toEqual({
       q: "How do I block someone?",
-      a: `Open their profile and choose Block, or choose Block on one of their posts, replies or comments. You can see and unblock everyone you've blocked in Settings ${String.fromCharCode(0x2192)} Blocked users.`,
+      a: `Open their profile and choose Block, or choose Block in the More actions menu (${String.fromCodePoint(0x22ef)}) on one of their posts, replies or comments. You can see and unblock everyone you've blocked in Settings ${String.fromCharCode(0x2192)} Blocked users.`,
     });
     expect(HELP_BLOCK_WHAT.q).toBe("What happens when I block someone?");
     expect(HELP_BLOCK_WHAT.a).toBe(

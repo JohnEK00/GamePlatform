@@ -7,6 +7,8 @@ import { WebGameProviders } from "../WebGameApp";
 import { currentLocation, LocationProbe, makeClient } from "./postRender";
 
 let scrollSpy: ReturnType<typeof vi.fn>;
+/** F056 section 0.10: the More actions glyph (U+22EF) named in the Help answers. */
+const MORE = String.fromCodePoint(0x22ef);
 
 beforeEach(() => {
   scrollSpy = vi.fn();
@@ -83,7 +85,7 @@ describe("HelpPage (F037)", () => {
     await setup();
     const section = document.querySelector<HTMLElement>('section[aria-labelledby="help-reporting"]')!;
     const text = section.textContent!;
-    const how = `Open their profile and choose Block, or choose Block on one of their posts, replies or comments. You can see and unblock everyone you've blocked in Settings ${String.fromCharCode(0x2192)} Blocked users.`;
+    const how = `Open their profile and choose Block, or choose Block in the More actions menu (${MORE}) on one of their posts, replies or comments. You can see and unblock everyone you've blocked in Settings ${String.fromCharCode(0x2192)} Blocked users.`;
     const what =
       "You stop following each other, and neither of you can follow, reply to, heart or comment on the other's posts, replies, comments and games. Their posts, replies, comments and collections are hidden from you (you can still choose Show), and you won't get notifications from them. They aren't notified. Blocking doesn't remove anything they already posted; report it if it breaks the rules.";
     expect(within(section).getByText(how)).toBeTruthy();
@@ -115,7 +117,7 @@ describe("HelpPage (F037)", () => {
     expect(hs[at - 1].textContent).toBe("How do @mentions work?");
     expect(hs[at + 1].textContent).toBe("How do I stop notifications from one post?");
     expect(hs[at].nextElementSibling!.textContent).toBe(
-      "Yes, for 24 hours after posting. Choose Edit under your post or reply to change its text, or the descriptions of its images. Edited posts and replies show Edited. To change images or what's attached, delete the post and post it again. If you mention someone new, they get a notification; if you remove a mention they haven't seen yet, it disappears from their notifications.",
+      `Yes, for 24 hours after posting. Open the More actions menu (${MORE}) on your post or reply and choose Edit to change its text, or the descriptions of its images. Edited posts and replies show Edited. To change images or what's attached, delete the post and post it again. If you mention someone new, they get a notification; if you remove a mention they haven't seen yet, it disappears from their notifications.`,
     );
   });
 
@@ -128,7 +130,7 @@ describe("HelpPage (F037)", () => {
     expect(hs.slice(-2).map((h) => h.textContent)).toEqual([mute, heart]);
     const answerOf = (q: string) => hs.find((h) => h.textContent === q)!.nextElementSibling!.textContent;
     expect(answerOf(mute)).toBe(
-      "Open the post and choose Mute post, or choose Mute this post on one of its notifications. You won't get notifications about replies, hearts or mentions in that post. Unmute it on the post, or in Settings under Notifications, Muted.",
+      `Open the post and choose Mute post in its More actions menu (${MORE}), or choose Mute this post on one of its notifications. You won't get notifications about replies, hearts or mentions in that post. Unmute it the same way, or in Settings under Notifications, Muted.`,
     );
     expect(answerOf(heart)).toBe(
       "Yes. Press the heart under any reply that isn't yours. The person who wrote it gets a notification unless they've turned off Hearts on my posts.",
@@ -182,7 +184,11 @@ describe("HelpPage (F037)", () => {
       return h.nextElementSibling!.textContent!.replace(/\s+/g, " ").trim();
     };
     expect(answer("posts", "Can I keep a post at the top of my profile?")).toBe(
-      "Yes. In the Posts section of your profile, choose Pin to profile on one of your posts. It shows first on your profile with a Pinned label until you unpin it. You can pin one post at a time.",
+      `Yes. In the Posts section of your profile, open the More actions menu (${MORE}) on one of your posts and choose Pin to profile. It shows first on your profile with a Pinned label until you unpin it. You can pin one post at a time.`,
+    );
+    // F056 section 0.10: Report on posts, replies and comments is in the More actions menu.
+    expect(answer("reporting", "How do I report something?")).toBe(
+      `Use Report on the game, screenshot, collection or profile, or in the More actions menu (${MORE}) of a post, reply or comment. Reports are private: only moderators see them, and they review every one.`,
     );
     // F041: the link preview entry (directly after the pinned post one until F038 put its two entries between them).
     expect(answer("posts", "What shows when I share a link?")).toBe(
