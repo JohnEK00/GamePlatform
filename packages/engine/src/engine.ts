@@ -14,6 +14,7 @@ import {
 import { showErrorOverlay } from './overlay';
 import { ParticleEmitter } from './particles';
 import { NineSlice } from './nineslice';
+import { Net, NetInterpolator } from './net';
 import { Body, Physics } from './physics';
 import { Platform, Storage, defaultPoster, isRequestId, storageHandshake } from './platform';
 import { Renderer } from './renderer';
@@ -125,6 +126,8 @@ export class Engine {
   readonly GamepadButtons = GamepadButtons;
   /** F012: `new engine.NineSlice(texture, insets)`. */
   readonly NineSlice = NineSlice;
+  /** F060: snapshot buffer for remote entities (`new engine.NetInterpolator()`). */
+  readonly NetInterpolator = NetInterpolator;
   readonly math = { ...MathUtil, circlesOverlap, circleRectOverlap };
   readonly version = VERSION;
 
@@ -140,6 +143,8 @@ export class Engine {
   readonly scenes: SceneManager<Engine>;
   readonly storage: Storage;
   readonly platform: Platform;
+  /** F060 online multiplayer through the parent page (`unavailable` when standalone). */
+  readonly net: Net;
   readonly tweens = new TweenManager();
   /** F012: immediate-mode widgets (panel, label, button); call them from update. */
   readonly ui: Ui;
@@ -188,6 +193,7 @@ export class Engine {
     this.height = h;
     this.baseUrl = opts.baseUrl ?? (typeof location !== 'undefined' ? new URL('./', location.href).href : '');
     this.platform = new Platform();
+    this.net = new Net();
     this.renderer = new Renderer(canvas, w, h); // throws if WebGL2 is missing
     this.renderer.defaultSmooth = !!opts.smooth;
     if (opts.background !== undefined) this.renderer.background = opts.background;
@@ -352,6 +358,9 @@ export class Engine {
       case 'webgame:screenshot-request':
         this.onScreenshotRequest(d.requestId);
         break;
+      case 'webgame:net-recv': // F060: queued; applied at the start of the next frame, before update
+        this.net.receive((d as { msg?: unknown }).msg);
+        break;
       case 'webgame:controls': // F009/F016: replaces all previous key and gamepad overrides; applied at the next step
         // A present but invalid `gamepad` rejects the whole message (keys are not applied either).
         if (isOverridesObject(d.overrides) && (d.gamepad === undefined || isOverridesObject(d.gamepad)))
@@ -451,6 +460,8 @@ export class Engine {
       this.resize();
     }
     try {
+      // F060: incoming net messages are applied (and their events fired) before the first update step.
+      this.net.dispatch();
       if (this.state === 'loading') {
         this.renderLoading();
         return;
@@ -579,6 +590,7 @@ export class Engine {
     this.storage.flush();
     this.capturer.close();
     this.platform.cancelPending();
+    this.net.destroy();
     cancelAnimationFrame(this.raf);
     for (const f of this.cleanup.splice(0)) f();
     this.audio.stopAll();

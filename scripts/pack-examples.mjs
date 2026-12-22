@@ -70,6 +70,26 @@ function validateLeaderboard(lb) {
   return errs;
 }
 
+/**
+ * game.json "multiplayer" (optional, strict) — docs/features/F060-online-multiplayer.md. Mirrors the backend:
+ * mode "coop"|"pvp" (required), maxPlayers integer 2–8 (required), minPlayers integer 1–maxPlayers (default 1).
+ * Unknown keys inside the block are ignored.
+ */
+function validateMultiplayer(mp) {
+  if (mp === undefined) return [];
+  if (!mp || typeof mp !== 'object' || Array.isArray(mp)) return ['"multiplayer" must be an object'];
+  const errs = [];
+  if (mp.mode !== 'coop' && mp.mode !== 'pvp') errs.push('multiplayer.mode must be "coop" or "pvp"');
+  const maxOk = Number.isInteger(mp.maxPlayers) && mp.maxPlayers >= 2 && mp.maxPlayers <= 8;
+  if (!maxOk) errs.push('multiplayer.maxPlayers must be an integer 2–8');
+  if (mp.minPlayers !== undefined) {
+    const hi = maxOk ? mp.maxPlayers : 8;
+    if (!Number.isInteger(mp.minPlayers) || mp.minPlayers < 1 || mp.minPlayers > hi)
+      errs.push(`multiplayer.minPlayers must be an integer 1–${maxOk ? 'maxPlayers' : 8}`);
+  }
+  return errs;
+}
+
 // game.json "actions" (optional, strict) — docs/GAME_FORMAT.md "F009 additions". Mirrors the backend's
 // parse_actions so a packed example never gets a 422 on upload.
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
@@ -132,6 +152,7 @@ function validateMeta(meta, files, name) {
   errs.push(...validateAchievements(meta.achievements, files));
   errs.push(...validateLeaderboard(meta.leaderboard));
   errs.push(...validateActions(meta.actions));
+  errs.push(...validateMultiplayer(meta.multiplayer));
   // "controls" is lenient on the server (never a 422); here an over-long hint is a packing error, since
   // the server would silently cut it to 300 chars.
   if (typeof meta.controls === 'string' && meta.controls.trim().length > 300) errs.push('"controls" is longer than 300 chars');
@@ -164,7 +185,7 @@ async function pack(name) {
   mkdirSync(outDir, { recursive: true });
   const out = join(outDir, `${name}.zip`);
   writeFileSync(out, buf);
-  return { out, files: files.length, size: buf.length, title: meta.name, achievements: meta.achievements?.length ?? 0, actions: meta.actions?.length ?? 0, leaderboard: meta.leaderboard };
+  return { out, files: files.length, size: buf.length, title: meta.name, achievements: meta.achievements?.length ?? 0, actions: meta.actions?.length ?? 0, leaderboard: meta.leaderboard, multiplayer: meta.multiplayer };
 }
 
 const only = process.argv.slice(2);
@@ -178,7 +199,7 @@ for (const n of names) {
     const r = await pack(n);
     if (!r) continue;
     count++;
-    console.log(`packed ${r.title.padEnd(16)} → ${relative(root, r.out).split(sep).join('/')}  (${r.files} files, ${(r.size / 1024).toFixed(1)} KB, ${r.achievements} achievements, ${r.actions} actions, leaderboard ${r.leaderboard?.order ?? 'desc'}/${r.leaderboard?.format ?? 'number'}${r.leaderboard?.label ? ` "${r.leaderboard.label}"` : ''})`);
+    console.log(`packed ${r.title.padEnd(16)} → ${relative(root, r.out).split(sep).join('/')}  (${r.files} files, ${(r.size / 1024).toFixed(1)} KB, ${r.achievements} achievements, ${r.actions} actions, leaderboard ${r.leaderboard?.order ?? 'desc'}/${r.leaderboard?.format ?? 'number'}${r.leaderboard?.label ? ` "${r.leaderboard.label}"` : ''}${r.multiplayer ? `, online ${r.multiplayer.mode} ${r.multiplayer.minPlayers ?? 1}–${r.multiplayer.maxPlayers}` : ''})`);
   } catch (e) {
     failed = true;
     console.error(`✗ ${e.message}`);

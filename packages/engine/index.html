@@ -157,6 +157,11 @@
           log.textContent = `achievement: ${d.id}`;
           return;
         }
+        case 'webgame:ready': // F060: the playground has no relay server, so online play is unavailable
+          toGame({ type: 'webgame:net-recv', msg: { t: 'status', status: 'unavailable', reason: 'standalone' } });
+          log.textContent = 'ready';
+          return;
+        case 'webgame:net-send': log.textContent = `net-send ${d.msg?.t} (no relay in the playground)`; return;
         case 'webgame:error': log.textContent = `error: ${d.message}`; return;
         default: log.textContent = d.type;
       }
