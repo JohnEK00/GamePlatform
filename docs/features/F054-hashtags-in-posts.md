@@ -6,7 +6,7 @@ Status: **specced** (2026-12-22). Size: **M** (backend, frontend, desktop verifi
 
 Size breakdown:
 - **backend:**
-  - one migration, `0041_f054.sql`, with the tables `post_tags` and `backfills`;
+  - one migration, `0042_f054.sql`, with the tables `post_tags` and `backfills`;
   - one new module `src/hashtags.rs`: the grammar (shared vectors with the client), the write hook for create and edit, and a one-time startup backfill of existing posts;
   - `GET /api/tags/{tag}/posts` (cursor paging) and `GET /api/tag-suggestions` (from the tags snapshot), with `Limit::TagSuggest`;
   - one plan test and one ignored cost test.
@@ -21,7 +21,7 @@ Contracts: `docs/API.md` § F054 additions, `docs/ARCHITECTURE.md` § F054 addit
 
 Depends on: F030/F031/F038 (posts and replies), F036 (tag pages), F042a (collapsed posts), F046 (the mention grammar and autocomplete), F053 (post edits), F055 (`Post.saved`; the cursor page shape), F056 (the post card's menu). All shipped.
 
-**Migration: `0041_f054.sql`** (`0040` is the review-18 saved-posts cursor index). The next free number becomes `0042`.
+**Migration: `0042_f054.sql`** (`0040` is the review-18 saved-posts cursor index). The next free number becomes `0043`.
 
 **Not folded in:**
 - **#tags in game comments.** Comments are already scoped to one game, they never link URLs, and listing them on tag pages would put a game's conversation somewhere else. `CommentBody` and `CommentForm` are unchanged.
@@ -199,13 +199,13 @@ A new entry directly **after `How do @mentions work?`**, from constants in `hash
 
 ## 3. Contract changes (summary; normative text lives in docs/)
 - **API.md § F054 additions:** the grammar, linking, storage and edit rules; `TagPostsPage`, `TagSuggestions`; `GET /api/tags/{tag}/posts` and `GET /api/tag-suggestions` with check orders, messages and limits; `Limit::TagSuggest`; unchanged feed, search and previews; privacy.
-- **ARCHITECTURE.md § F054 additions:** migration `0041_f054.sql` (verbatim), the statements, the write hook in create and edit, the backfill, the snapshot prefix lookup, plan and cost tests, UI modules, ownership.
+- **ARCHITECTURE.md § F054 additions:** migration `0042_f054.sql` (verbatim), the statements, the write hook in create and edit, the backfill, the snapshot prefix lookup, plan and cost tests, UI modules, ownership.
 - **GAME_FORMAT.md:** none.
 
 ## 4. Per-area tasks
 
 ### backend-dev (`backend/**`)
-1. **Migration** `migrations/0041_f054.sql`: copy ARCHITECTURE § F054 "Migration" verbatim. Never edit `0001`–`0040`.
+1. **Migration** `migrations/0042_f054.sql`: copy ARCHITECTURE § F054 "Migration" verbatim. Never edit `0001`–`0041`.
 2. **`src/hashtags.rs`** (new; `pub mod hashtags;` in `lib.rs`), the shape of `mentions.rs`:
    - `pub const HASHTAGS_MAX: usize = 5;`, `TAG_MIN = 2`, `TAG_MAX = 24` (= `routes::games::TAG_LEN_MAX`; assert it in a unit test);
    - `pub fn tokens(body) -> Vec<(usize, usize, String)>` (`char` indices of the `#` and one past the name, the name as typed), `pub fn parse(body) -> Vec<String>` (§ 0.1, at most 5), `pub fn is_tag(tag) -> bool` (`parse(&format!("#{tag}")) == [tag]`);

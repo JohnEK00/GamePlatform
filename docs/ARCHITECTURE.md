@@ -3834,3 +3834,10 @@ There is one migration, `0041_f054.sql` (`0040` is the review-18 saved-posts cur
 - **Strictly increasing stamps:** `notifications::stamp_after(now, prev) = max(now, prev + 1 ms)` sets `editedAt` on posts, replies and comments and a save's `created_at` (against the user's newest save), inside the existing `BEGIN IMMEDIATE`. So `baseEditedAt` always detects a concurrent edit, and the saved list order equals save order.
 - **Concurrency tests:** `tests/review18.rs` (the f057 held-write-lock pattern): two saves at 999 (one passes the cap), two concurrent post / reply / comment edits (one 200, one 409).
 - **Follow-up noted:** the notifications cursor still encodes a global rowid (`"{updatedAt}|{rowid}"`); F054's tag-posts cursor should reuse the saved-posts encoder.
+
+
+## F060 additions
+Online multiplayer (spec: `docs/features/F060-online-multiplayer.md`).
+- **Relay, not game server.** The backend keeps rooms in memory (`backend/src/net/`) and relays JSON payloads between peers. Games are normally host-authoritative; the platform never runs game code. Rooms don't survive a restart and are single-process (a multi-instance deployment would need sticky routing per game, out of scope).
+- **Security model, extended.** The parent `GamePlayer` owns the WebSocket, authenticated by a single-use, 30 s ticket from `POST /api/games/{id}/net/ticket`, because browsers can't set an `Authorization` header on a WebSocket. It relays validated messages to and from the sandboxed iframe over `postMessage`. Only peer ids and sanitised display names cross into the iframe.
+- **Dev:** Vite proxies `/api` with `ws: true`. Desktop CSP `connect-src` allows `ws:`/`wss:`.

@@ -5,7 +5,9 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 
 **Direction (2026-11-17, set by the user):** new work should improve the **platform itself**: more pages, UI improvements, public profile pages, and letting people post. Platform items (profiles, posts, home and discovery, navigation and search, new pages) come first. Engine-only and notification-plumbing items (F025, F026) move to the bottom. Creation tools (F011, F014) and the desktop library (F010) sit in between.
 
-**Cycle plan (2026-12-22, fourth round):** F056, F055 and F057 shipped; review 18's fixes take migration `0040`. The next round is **F054** (#tags in posts) as one M round: backend, frontend and a desktop verification test ([spec](features/F054-hashtags-in-posts.md)), with migration `0041_f054.sql` (the next free number becomes `0042`). It can start once the review-18 fixes have merged (both touch `saved_posts.rs`: F054 only moves its post batch statement into `posts::posts_by_ids_sql()`).
+**Interjected (2026-12-22, set by the user): F060 online multiplayer** ([spec](features/F060-online-multiplayer.md)): an engine + platform relay for online co-op and PvP, plus two example games (Volt Arena, Lantern Link). It takes migration `0041`, so F054 moves to **`0042_f054.sql`** and the next free number becomes `0043`.
+
+**Cycle plan (2026-12-22, fourth round):** F056, F055 and F057 shipped; review 18's fixes take migration `0040`. The next round is **F054** (#tags in posts) as one M round: backend, frontend and a desktop verification test ([spec](features/F054-hashtags-in-posts.md)), with migration `0042_f054.sql` (renumbered: F060 took `0041`). It can start once the review-18 fixes have merged (both touch `saved_posts.rs`: F054 only moves its post batch statement into `posts::posts_by_ids_sql()`).
 - **Why now:** the standing direction is posts and pages. Tag pages (F036) show games and collections but none of the conversation, and posts reach only followers. F054 links the two: `#puzzle` in a post links to `/tags/puzzle`, which lists the posts. No new inline buttons, no new response fields.
 - **Decisions:**
   - **Grammar:** the F046 pattern for `#`: ASCII `[A-Za-z0-9_-]`, 2–24 characters with at least one letter (so `#1` and issue numbers stay text), trailing `-`/`_` dropped, lowercased, never in a URL, a run cut short by an accented Latin letter isn't a tag. Every hashtag is a valid F003 game tag. At most 5 per item. Non-ASCII tags are out of scope.
@@ -969,7 +971,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
   - **Storage:** `post_tags` keeps the post's `createdAt`, so an edit never bumps a post. A one-time startup backfill (`backfills` table) tags older posts, so linked tags always equal listed tags.
   - **List:** `GET /api/tags/{tag}/posts`: keyset cursor (`{createdAt}_{postId}`), no `total`, no rate limit. Tags that can't be hashtags get an empty page without a query.
   - **Suggestions:** `GET /api/tag-suggestions` from the tags snapshot (no SQL), with its own `Limit::TagSuggest` (120 per minute). Post-only tags aren't suggested or indexed.
-  - **Migration:** `0041_f054.sql`.
+  - **Migration:** `0042_f054.sql`.
 - **Pitch**:
   - `#tag` in post and reply bodies links to `/tags/{tag}`. The grammar mirrors F046: a left boundary, then `#` + 2–24 characters from the tag alphabet, lowercased; at most 5 per item; never inside a URL. A tag links whether or not a game carries it.
   - Tags are stored at write time (`post_tags`). Tag pages (F036) gain a **Posts** section, newest first, 5 at a time, with blocked authors collapsed (F042a).
