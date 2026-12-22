@@ -5,7 +5,17 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 
 **Direction (2026-11-17, set by the user):** new work should improve the **platform itself**: more pages, UI improvements, public profile pages, and letting people post. Platform items (profiles, posts, home and discovery, navigation and search, new pages) come first. Engine-only and notification-plumbing items (F025, F026) move to the bottom. Creation tools (F011, F014) and the desktop library (F010) sit in between.
 
-**Cycle plan (2026-12-22, third round):** F056 (item actions menu) is being implemented. The next round is **F055 + F057** (saved posts, and edit comments) as one M round, with one spec ([spec](features/F055-saved-posts-and-comment-edits.md)) and one migration (`0038_f055_f057.sql`). **It starts after F056 merges**: each item adds one entry to the F056 `⋯` menu, never an inline button.
+**Cycle plan (2026-12-22, fourth round):** F056, F055 and F057 shipped; review 18's fixes take migration `0040`. The next round is **F054** (#tags in posts) as one M round: backend, frontend and a desktop verification test ([spec](features/F054-hashtags-in-posts.md)), with migration `0041_f054.sql` (the next free number becomes `0042`). It can start once the review-18 fixes have merged (both touch `saved_posts.rs`: F054 only moves its post batch statement into `posts::posts_by_ids_sql()`).
+- **Why now:** the standing direction is posts and pages. Tag pages (F036) show games and collections but none of the conversation, and posts reach only followers. F054 links the two: `#puzzle` in a post links to `/tags/puzzle`, which lists the posts. No new inline buttons, no new response fields.
+- **Decisions:**
+  - **Grammar:** the F046 pattern for `#`: ASCII `[A-Za-z0-9_-]`, 2–24 characters with at least one letter (so `#1` and issue numbers stay text), trailing `-`/`_` dropped, lowercased, never in a URL, a run cut short by an accented Latin letter isn't a tag. Every hashtag is a valid F003 game tag. At most 5 per item. Non-ASCII tags are out of scope.
+  - **Linking:** any tag, whether or not a game carries it, in **posts and post replies**; computed by the client from the body (no response field). Comments are out.
+  - **Storage:** `post_tags` for **posts only**, written in the create and edit transactions (an edit replaces them; the row keeps the post's `createdAt`, so editing never bumps a post). A one-time startup backfill tags older posts.
+  - **Tag page:** `Posts with #{tag}` between the games and the collections, newest first, 5 at a time, keyset cursor, no count; blocked authors collapsed (not filtered); hidden for tags that can't be hashtags (`tower defense`).
+  - **Suggestions:** game tags from the tags snapshot after `#`, `Limit::TagSuggest`. Feed, search, the tags index and previews are unchanged.
+- **Next after this cycle:** **F051** (share a screenshot as a post, S) with **F047** (curated home picks, S), then **F059** (follow tags, M). F058 (post with a tag from the tag page, S) can join any round.
+
+**Earlier plan (2026-12-22, third round; shipped):** F056 (item actions menu) is being implemented. The next round is **F055 + F057** (saved posts, and edit comments) as one M round, with one spec ([spec](features/F055-saved-posts-and-comment-edits.md)) and one migration (`0038_f055_f057.sql`). **It starts after F056 merges**: each item adds one entry to the F056 `⋯` menu, never an inline button.
 - **Why now:** the standing direction is platform pages, posts and profiles. F055 adds a new personal page (`/me/saved`) built from existing post cards. F057 closes the last edit gap: comments are where most players talk, and F053 already covers posts and replies. The backend files don't overlap (post saves against comment edits), so one round fits.
 - **Decisions:**
   - **F055:**
@@ -329,9 +339,11 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F056 | Item actions menu: one `⋯` menu for Report, Block, Mute and Pin on posts, replies and comments | S | shipped |
 | F055 | Saved posts: bookmark posts privately and read them on a `/me/saved` page (one round with F057) | S | shipped |
 | F057 | Edit comments: the F053 edit window, label and mention diff for game comments and comment replies (one round with F055) | S | shipped |
-| F054 | #tags in posts: link `#tag` to tag pages, and a Posts section on tag pages | M | proposed |
+| F054 | #tags in posts: link `#tag` to tag pages, and a Posts section on tag pages | M | specced |
 | F051 | Share a screenshot as a post: pick one of your F015 screenshots in the composer (F038 follow-up) | S | proposed |
 | F047 | Curated home picks: admin-chosen Featured games on the home page | S | proposed |
+| F059 | Follow tags: follow `#puzzle` and get its new posts and games in your feed (F054 follow-up) | M | proposed |
+| F058 | Post with a tag: `Post with #{tag}` on tag pages opens the composer prefilled with the tag (F054 follow-up) | S | proposed |
 | F027 | Featured screenshots: owners pin up to 3 shots on the game page | S | proposed |
 | F011 | Studio sprite tools (sheet slicer and pixel editor) | M | proposed |
 | F014 | Desktop Studio: save to local folder and watch for changes | S | proposed |
@@ -950,7 +962,14 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **Areas**: backend (two endpoints, `edited_at` columns, mention diff), frontend (an `Edit` action on `PostCard` and the reply item, an inline editor reusing `PostComposer`'s field and autocomplete), desktop (verification). No engine changes.
 - **Depends on**: F030, F031, F038, F046.
 
-### F054: #tags in posts (M, proposed; added 2026-12-18)
+### F054: #tags in posts (M, specced → [spec](features/F054-hashtags-in-posts.md); added 2026-12-18)
+- **Specced 2026-12-22.** Changes from the pitch:
+  - **Grammar pinned:** `[A-Za-z0-9_-]`, 2–24 characters, at least one ASCII letter (`#1`, `#2048` stay text), trailing `-`/`_` dropped, and a run followed by an accented Latin letter isn't a tag (`#café` never links `#caf`). ASCII-only, so every hashtag is a valid game tag and look-alikes can't exist.
+  - **Linking is client-side** from the body (no `Post.tags` field). Replies link but aren't listed; comments are out.
+  - **Storage:** `post_tags` keeps the post's `createdAt`, so an edit never bumps a post. A one-time startup backfill (`backfills` table) tags older posts, so linked tags always equal listed tags.
+  - **List:** `GET /api/tags/{tag}/posts`: keyset cursor (`{createdAt}_{postId}`), no `total`, no rate limit. Tags that can't be hashtags get an empty page without a query.
+  - **Suggestions:** `GET /api/tag-suggestions` from the tags snapshot (no SQL), with its own `Limit::TagSuggest` (120 per minute). Post-only tags aren't suggested or indexed.
+  - **Migration:** `0041_f054.sql`.
 - **Pitch**:
   - `#tag` in post and reply bodies links to `/tags/{tag}`. The grammar mirrors F046: a left boundary, then `#` + 2–24 characters from the tag alphabet, lowercased; at most 5 per item; never inside a URL. A tag links whether or not a game carries it.
   - Tags are stored at write time (`post_tags`). Tag pages (F036) gain a **Posts** section, newest first, 5 at a time, with blocked authors collapsed (F042a).
@@ -1010,3 +1029,20 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **Areas**: backend (one endpoint, `comments.edited_at`, the mention diff for comments, plan test), frontend (`CommentItem` Edit and an inline editor on the F053 pattern), desktop (verification). No engine changes.
 - **Depends on**: F006, F017, F020, F046, F053, F056.
 - **Note (2026-12-22, F056):** `Edit` is the first entry of the comment's More actions menu (You group), as F056 does for posts and replies; the editor returns focus to `⋯`.
+
+### F058: Post with a tag (S, proposed; added 2026-12-22 as an F054 follow-up)
+- **Pitch**:
+  - Tag pages get a `Post with #{tag}` link (signed in; only for tags that can be hashtags) in the Posts section's head. It opens your profile's Posts section with the composer prefilled with `#{tag} ` and the caret after it, through a new `?text=` parameter that works like F030's `?attach=` (the draft rule: `?text=` wins over an empty field, never over typed text).
+  - The F054 empty text then gains the link, so an empty tag page invites the first post.
+- **User value**: joining a genre's conversation takes one click from where people browse it, instead of remembering the tag and finding the composer.
+- **Areas**: frontend (`TagPosts`, `PostComposer` `?text=`, `posts.ts` path helper), desktop (verification). No backend or engine changes.
+- **Depends on**: F030, F054.
+
+### F059: Follow tags (M, proposed; added 2026-12-22 as an F054 follow-up)
+- **Pitch**:
+  - A `Follow #{tag}` toggle in the tag page header (signed in; the F002 follow button's look). `PUT`/`DELETE /api/tags/{tag}/follow` with a cap (100 tags per user) and its own bucket; `GET /api/users/me/followed-tags` for a Settings → Followed tags list with `Unfollow`.
+  - The feed (`GET /api/feed`) gains posts that use a followed tag (from F054 `post_tags`) and newly published games carrying it, deduplicated against items already there from followed people. Blocked authors are left out, as for follows. A `kinds` filter value `tags` turns them off.
+  - Private: no follower counts on tags, nobody is notified.
+- **User value**: players get a feed about the genres they love, not only the people they know, and creators reach players who never followed them. It's the step that makes tag pages a reason to come back.
+- **Areas**: backend (one table, three endpoints, the feed source with plan and cost tests), frontend (toggle, Settings list, feed item labels), desktop (verification). No engine changes.
+- **Depends on**: F002, F036, F042a, F054.

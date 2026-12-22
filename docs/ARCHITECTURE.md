@@ -3727,3 +3727,104 @@ Editing game comments and comment replies for 24 hours, with the comment-specifi
 ### Reports page indexes (migration 0039, with F055/F057)
 - `0039_reports_page_order.sql` adds `idx_reports_status_created_at (status, created_at)` and `idx_reports_created_at (created_at)` and drops `idx_reports_status_created (status, created_at DESC)` (the `CREATE INDEX` lines in the F005/F008 sections above are historical). An index's implicit rowid is ascending, so only ascending indexes read backwards give `created_at DESC, rowid DESC` without a temp B-tree.
 - `reports::admin_reports_page_sql(by_status)` has two forms: with a status, `INDEXED BY idx_reports_status_created_at WHERE status = ?1`; without, `INDEXED BY idx_reports_created_at WHERE ?1 IS NULL`. Both keep `ORDER BY created_at DESC, rowid DESC LIMIT ?2 OFFSET ?3` and the same binds; `total` is split the same way. This replaces the single `(?1 IS NULL OR r.status = ?1)` page form described in F053. Admin list: 14 -> 1.35 ms at 60,000 reports.
+
+## F054 additions
+#tags in posts and post replies: client-side links to `/tags/{tag}`, stored tags for posts, a Posts section on tag pages, and `#` suggestions in composers. Spec: `docs/features/F054-hashtags-in-posts.md` (§ 0 is normative). Contract: API § F054 additions.
+
+There is one migration, `0041_f054.sql` (`0040` is the review-18 saved-posts cursor index), after which the next free number becomes `0042`. There is one new rate-limit bucket (`Limit::TagSuggest`), no response shape changes on existing endpoints, no new notification kind, no new crates, no engine changes, no desktop source changes and no Tauri capability changes.
+
+- **Migration `0041_f054.sql`** (verbatim, the whole file):
+  ```sql
+  -- F054: #tags in posts (docs/ARCHITECTURE.md § F054 additions).
+
+  -- 1. One row per (post, distinct tag) for the first 5 distinct #tags of the post's body (src/hashtags.rs parse). Written
+  --    in the post's create transaction, replaced in its edit transaction, and filled for older posts by the one-time
+  --    startup backfill; removed by cascade. created_at is a copy of the post's created_at, which never changes, so an
+  --    edit never moves a post on a tag page. Replies are never stored.
+  CREATE TABLE post_tags (
+      post_id    TEXT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+      tag        TEXT NOT NULL CHECK (length(tag) BETWEEN 2 AND 24 AND tag = lower(tag)),
+      created_at TEXT NOT NULL,                                       -- the post's created_at, RFC3339 millis Z
+      PRIMARY KEY (post_id, tag)                                      -- sqlite_autoindex_post_tags_1: edit clear, post-delete cascade
+  );
+  -- The tag page's Posts list (newest post first, read backwards), covering.
+  CREATE INDEX idx_post_tags_tag_created ON post_tags(tag, created_at, post_id);
+
+  -- 2. One-time startup jobs that have finished. F054 writes the row 'f054_post_tags'.
+  CREATE TABLE backfills (
+      name    TEXT PRIMARY KEY,
+      done_at TEXT NOT NULL                                           -- RFC3339 millis Z
+  );
+  ```
+  - No backfill in SQL: the grammar lives in Rust. The startup job below fills older posts.
+  - No trigger, no counter: lists never show a count.
+- **Grammar** (`src/hashtags.rs`, new): `tokens`, `parse` (at most `HASHTAGS_MAX = 5` candidates) and `is_tag`, the API § F054 rules, in `char` indices. The client's `hashtags.ts` implements the same rules in UTF-16 indices. Both test the spec § 0.1 vectors verbatim.
+- **Statements** (verbatim; `src/hashtags.rs`):
+  ```sql
+  -- POST_TAGS_INSERT_SQL (?1 post id, ?2 JSON array of 1-5 distinct tags): inside the post's create or edit transaction,
+  -- skipped when parse() is empty. Candidates are distinct, so the primary key can't conflict.
+  INSERT INTO post_tags (post_id, tag, created_at)
+  SELECT p.id, j.value, p.created_at
+  FROM json_each(?2) j
+  CROSS JOIN posts p INDEXED BY sqlite_autoindex_posts_1 ON p.id = ?1;
+
+  -- POST_TAGS_CLEAR_SQL (?1 post id): the edit transaction, before POST_TAGS_INSERT_SQL
+  DELETE FROM post_tags WHERE post_id = ?1;
+
+  -- TAG_POSTS_PAGE_SQL (?1 tag, ?2 cursor createdAt or '9999-12-31T23:59:59.999Z', ?3 cursor post id or '', ?4 limit + 1)
+  SELECT t.post_id, t.created_at
+  FROM post_tags t INDEXED BY idx_post_tags_tag_created
+  WHERE t.tag = ?1 AND t.created_at <= ?2 AND (t.created_at < ?2 OR t.post_id < ?3)
+  ORDER BY t.created_at DESC, t.post_id DESC
+  LIMIT ?4;
+
+  -- BACKFILL_DONE_SQL (?1 name)
+  SELECT 1 FROM backfills WHERE name = ?1;
+
+  -- BACKFILL_BATCH_SQL (?1 last post id seen, '' at the start, ?2 batch size = 200)
+  SELECT id, body FROM posts INDEXED BY sqlite_autoindex_posts_1
+  WHERE id > ?1
+  ORDER BY id
+  LIMIT ?2;
+
+  -- POST_TAGS_BACKFILL_SQL (?1 post id, ?2 JSON array of tags, ?3 the body they were parsed from): 0 rows when the body
+  -- changed since the batch read (the edit already wrote the right rows)
+  INSERT OR IGNORE INTO post_tags (post_id, tag, created_at)
+  SELECT p.id, j.value, p.created_at
+  FROM json_each(?2) j
+  CROSS JOIN posts p INDEXED BY sqlite_autoindex_posts_1 ON p.id = ?1
+  WHERE p.body = ?3;
+
+  -- BACKFILL_MARK_SQL (?1 name, ?2 now)
+  INSERT OR IGNORE INTO backfills (name, done_at) VALUES (?1, ?2);
+  ```
+  - `hashtags::store(tx, post_id, body)` binds `parse(body)` as JSON (names are `[a-z0-9_-]`, so serialising can't fail). `restore_for_edit(tx, post_id, body)` = `POST_TAGS_CLEAR_SQL`, then `store`.
+- **Write hook:**
+  - `create_post`: `hashtags::store` right after `mentions::store`, in the same `BEGIN IMMEDIATE` transaction (a failure rolls the post back).
+  - `edit_post`: when `body_changed`, `hashtags::restore_for_edit` right after `mentions::restore_for_edit`, in the edit transaction. Alt-only edits and no-ops don't run it. `post_replies.rs` is unchanged.
+- **Tag posts list** (`routes/tags.rs` `list_tag_posts`): `parse_tag_cursor` → `feed::parse_feed_limit` → `{tag}` trimmed and lowercased; `!hashtags::is_tag(tag)` → the empty page with no query → `TAG_POSTS_PAGE_SQL` with `limit + 1` → `posts::posts_by_ids_sql()` (`{POST_SELECT} WHERE p.id IN (SELECT value FROM json_each(?1))`, the string `saved_posts_batch_sql()` used, which now calls it) → `posts_for(viewer)` → page order, missing posts skipped → `nextCursor` = `{created_at}_{post_id}` of the `limit`th row when a `limit + 1`th row exists. No rate limit, no search permit.
+- **Tag suggestions** (`routes/tags.rs` `tag_suggestions`): auth → `Limit::TagSuggest` → `q` → `state.tags.read(...)` (the snapshot 503) → `TagsSnapshot::suggest(prefix, 8)`. `suggest` binary-searches `by_name` for the prefix range (`partition_point`), keeps `hashtags::is_tag` tags, sorts exact match first, then `count` desc, then `tag` asc, and takes 8. No SQL.
+- **Backfill** (`hashtags::backfill`, spawned from `main.rs` by `spawn_backfill`, the F009 pattern): `BACKFILL_DONE_SQL` (a row → return 0) → loop: `BACKFILL_BATCH_SQL` (read outside a transaction) → for the batch's bodies containing `#` with a non-empty `parse`, one `BEGIN IMMEDIATE` transaction running `POST_TAGS_BACKFILL_SQL` per post → commit → `tokio::task::yield_now()` → until a batch returns fewer than 200 rows → `BACKFILL_MARK_SQL`. Errors are logged at `warn` and the job stops; the next start walks again (idempotent). One `info` line with the number of posts tagged. Tests call `backfill` directly.
+- **Read path:** unchanged. `posts_for`, `POST_SELECT` and every existing page statement keep their statements and plans. Clients link tags from `body`.
+- **Rate limit:** `Limit::TagSuggest` = `(120, 60 s)`, per user (`user:{id}`).
+- **Routes** (`routes/mod.rs`): `.route("/tags/{tag}/posts", get(tags::list_tag_posts))` after `/tags/{tag}/collections`; `.route("/tag-suggestions", get(tags::tag_suggestions))` next to `/mention-suggestions`.
+- **Cost.** A post create or a body edit adds at most one delete and one insert of 5 rows. A tag posts page is one covering index range of `limit + 1` entries plus the `posts_for` batch. Suggestions are an in-memory range scan of the snapshot. The backfill holds the write lock for one 200-post batch at a time.
+- **Plan test** `tests/f054.rs` `f054_query_plans_with_statistics` (populate, `analyze_full`, connections opened before and after `ANALYZE`, real binds):
+  - `POST_TAGS_INSERT_SQL` and `POST_TAGS_BACKFILL_SQL`: `json_each` outer, then `p` by `sqlite_autoindex_posts_1 (id=?)`.
+  - `POST_TAGS_CLEAR_SQL` and `DELETE FROM post_tags WHERE post_id = ?1` (the cascade): `sqlite_autoindex_post_tags_1 (post_id=?)`.
+  - `TAG_POSTS_PAGE_SQL`: `COVERING INDEX idx_post_tags_tag_created (tag=? AND created_at<?)`, no `TEMP B-TREE`.
+  - `posts_by_ids_sql()`: `p` by `sqlite_autoindex_posts_1 (id=?)`. `BACKFILL_BATCH_SQL`: `sqlite_autoindex_posts_1 (id>?)`, no `TEMP B-TREE`.
+  - `user_posts_page_sql()`, `game_posts_page_sql()` and the feed's post batch keep their plans. No `SCAN` of `post_tags` or `posts`.
+- **Cost test** `f054_cost` (`#[ignore]`, `tests/f054/cost.rs`): the `f053_cost` scale plus about 240,000 `post_tags` rows (`puzzle` on 30,000 posts) and a 20,000-tag snapshot. The F049 method (`F054_BASELINE=1`). It asserts the spec § 6 **absolute** median budgets (no ratio-to-baseline budgets), the backfill's total and per-batch budgets, and every request stays under 1 s.
+- **UI** (`@webgame/ui`):
+  - `api/types.ts`, `api/client.ts`: `TagPostsPage`, `TagSuggestions`, `listTagPosts`, `tagSuggestions`.
+  - `hashtags.ts` (new, pure, ASCII-only): the grammar, `isHashtag`, the composer trigger and insert, texts, `isValidTagSuggestion`, Help texts.
+  - `posts.ts`: `linkifyPost` gains `tag` segments. `components/PostCard.tsx` `PostBody` renders them as router links (`.pf-hashtag`), which covers post replies in `PostThread`.
+  - `components/MentionAutocomplete.tsx`: the `tags` option (`#` trigger, `Suggested tags` list variant, second cap hint). `PostComposer`, `PostEditForm` and `PostThread` pass `tags: true`; `CommentForm` doesn't.
+  - `tags.ts`: `TAG_POSTS_PER_PAGE = 5` and the section texts. `components/TagPosts.tsx` (new) and `pages/TagPage.tsx` (the section before `TagCollections`).
+  - `pages/HelpPage.tsx`: one entry. `styles.css`: `.pf-hashtag` joins the `.pf-mention` rules; `.pf-tag-posts`; `.pf-mention-list__option--tag`.
+- **Desktop:** no source changes. `f054.desktop.test.tsx` (new) checks a tag link, the tag page's Posts request against the configured server, and `Show more posts`.
+- **Ownership:**
+  - backend-dev: `migrations/0041_f054.sql` (new), `src/hashtags.rs` (new), `src/lib.rs`, `src/main.rs`, `src/ratelimit.rs`, `src/tags_snapshot.rs`, `src/routes/tags.rs`, `src/routes/posts.rs`, `src/routes/saved_posts.rs` (refactor only), `src/routes/mod.rs`, `tests/f054.rs` and `tests/f054/cost.rs` (new), `backend/README.md`.
+  - frontend-dev: `api/types.ts`, `api/client.ts`, `hashtags.ts` (new), `posts.ts`, `tags.ts`, `components/PostCard.tsx`, `components/MentionAutocomplete.tsx`, `components/PostComposer.tsx`, `components/PostEditForm.tsx`, `components/PostThread.tsx`, `components/TagPosts.tsx` (new), `pages/TagPage.tsx`, `pages/HelpPage.tsx`, `styles.css`, `index.ts`, `packages/ui/README.md` and tests.
+  - desktop-dev: `src/__tests__/f054.desktop.test.tsx` (new).

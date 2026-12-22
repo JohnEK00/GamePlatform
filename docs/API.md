@@ -1906,7 +1906,7 @@ Checked after the body rules, in this order:
 
    Anyone's public collection may be attached, including an empty one.
 
-An attachment can't be changed after posting. Posts can't be edited.
+An attachment can't be changed after posting. (Since F053, the author can edit a post's text and image alt text for 24 hours; see § F053.)
 
 ### Endpoints
 | Method | Path | Body / Query | Response |
@@ -2870,7 +2870,7 @@ These apply only to a signed-in viewer A, for users A has blocked. Anonymous req
 - **`GET /api/creators`:** B is left out, and `total` is reduced by the number of left-out creators, so pages stay consistent.
 - **`GET /api/creators/spotlight`:** when the day's creator is B, the response is `{ day, creator: null, games: [] }` for A.
 - **`GET /api/users/{username}`:** gains `blocked`.
-- **Unchanged:** every post, reply, comment, screenshot, collection, tag and follower list. They return B's content to A as before, and clients collapse it (see "Web clients"). F041 link previews never depend on a viewer and are unchanged.
+- **Unchanged:** every post, reply, comment, screenshot, tag and follower list, and (until F040) collection lists. They return B's content to A as before (since F040, Explore collections and collection search leave out blocked curators; see § F040), and clients collapse it (see "Web clients"). F041 link previews never depend on a viewer and are unchanged.
 
 ### Rate limits
 - `PUT` and `DELETE /api/users/{username}/block`: **`Limit::Block`, 60 per 10 minutes, per user**, shared.
@@ -2964,7 +2964,7 @@ type MentionSuggestions = { items: MentionSuggestion[] }   // at most 8
   5. a block exists in either direction (F042);
   6. the recipient's `mentions` setting is off;
   7. (comment mentions only) the recipient muted the game or the thread (F018).
-- **Deleting the item** deletes its mention notifications, read or unread. Posts, replies and comments can't be edited, so a mention is evaluated once.
+- **Deleting the item** deletes its mention notifications, read or unread. Mentions are evaluated at create and, since F053/F057, re-resolved on every edit (see § F053 and § F057).
 - **Mutes:** `PUT /api/notifications/mutes/threads/{commentId}` (thread mute) also marks the recipient's unread `mention` notifications of that thread as read. Game mutes cover comment mentions on that game. Post and reply mentions can't be muted per post (F040).
 - **Client texts:**
   - `{actor} mentioned you in a post`;
@@ -3217,7 +3217,7 @@ A post deleted between step 3 and the write → 404. Any signed-in user can mute
 - The collection filters use only the viewer's own blocks (one direction), as people search does, and never reveal who blocked whom.
 
 ## F053 additions
-Editing posts and post replies. Spec: `docs/features/F053-edit-posts-and-replies.md`, whose § 0 settles every ambiguity. All earlier rules apply, including F030/F038 (body and alt rules), F031 (locks), F042 (blocks) and F046 (mentions). There are two new endpoints, new fields on `Post`, `PostReply` and `Report`, and one new rate-limit bucket. Game comments (F006) can't be edited.
+Editing posts and post replies. Spec: `docs/features/F053-edit-posts-and-replies.md`, whose § 0 settles every ambiguity. All earlier rules apply, including F030/F038 (body and alt rules), F031 (locks), F042 (blocks) and F046 (mentions). There are two new endpoints, new fields on `Post`, `PostReply` and `Report`, and one new rate-limit bucket. Game comments (F006) weren't editable in F053; F057 added comment editing (see § F057).
 
 ### Types
 ```ts
@@ -3475,3 +3475,87 @@ The F053 rules ("Mentions on edit") apply to comments. When the text changes, me
 ### Privacy
 - Earlier versions of a comment aren't stored, except the reported text in a report, which only admins see.
 - `editedAt` is public, like `createdAt`. `canEdit` describes only the caller.
+
+## F054 additions
+#tags in posts and post replies, and the posts that use a tag on its tag page. Spec: `docs/features/F054-hashtags-in-posts.md`, whose § 0 settles every ambiguity. All earlier rules apply, including F030/F031 (bodies), F036 (tag pages and the tag path rule), F042 (blocks), F046 (the mention grammar this mirrors) and F053 (post edits). There are two new endpoints and one new rate-limit bucket. **No request or response shape changes on existing endpoints:** tags are parsed from the existing `body`, and clients link them from the body.
+
+### Grammar (normative; clients implement the same rules)
+Tags are parsed from the **stored** body of a **post** or a **post reply**. Comments, alt text, bios, titles, descriptions and notes are never parsed. A token is `#` + a name, where:
+1. **Run:** the maximal run of `[A-Za-z0-9_-]` directly after the `#`.
+2. **Left boundary:** the `#` is at index 0, or follows U+0020, U+000A, U+00A0, U+3000, `(`, `[`, `{`, `<`, `"` or `'`.
+3. **Right boundary:** the character after the run, if any, isn't `#`, `@`, or a code point in U+00C0–U+024F other than U+00D7 and U+00F7.
+4. **Name:** the run with trailing `-` and `_` removed; 2–24 characters, with at least one ASCII letter.
+5. **Not in a URL:** the word containing the `#` (a maximal run of characters other than U+0020, U+000A, U+00A0 and U+3000) doesn't contain `://`.
+
+- **The tag** is the name in ASCII lowercase. Every such tag also satisfies the F003 game tag rules, so it names the same tag page (`/tags/{tag}`) as the game tag.
+- **Candidates:** the distinct tags in order of first appearance, **at most 5 per post or reply**. Later distinct tags are ignored.
+- **Never an error:** parsing never rejects or changes a body.
+- **Valid tag name:** a string `t` is a valid tag name when parsing `#` + `t` gives exactly `[t]`.
+
+### Linking (clients)
+- In post and post reply bodies, every token whose tag is one of the item's candidates links to `/tags/{encodeURIComponent(tag)}`, with the text as typed. Everything else stays text. Comments don't link tags.
+- Links are computed from the body; there is no response field. A tag links whether or not a game carries it.
+
+### Storage and edits (server side; no new client calls)
+- Each **post's** candidates are stored when the post is created, in its transaction. Replies' tags are never stored or listed.
+- When `PATCH /api/posts/{id}` changes the body, the post's tags are replaced with the new body's candidates in the edit transaction. Alt-only edits and no-op saves don't change them. Reply edits store nothing.
+- A post leaves every list when it is deleted (by its author, an admin, a report `delete`, or account deletion).
+- Posts written before F054 are tagged by a one-time background job at server start. Until it finishes, some older posts may be missing from tag lists.
+- Tags write no notifications, no feed items and no activity events.
+
+### Types
+```ts
+type TagPostsPage = {
+  items: Post[];                // as the caller sees them; newest post first
+  nextCursor: string | null;    // opaque; null when there are no more items
+}
+
+type TagSuggestions = {
+  items: TagCount[];            // at most 8; count = published games carrying the tag
+}
+```
+
+### Endpoints
+| Method | Path | Body / Query | Response |
+|---|---|---|---|
+| GET 🔓 | /api/tags/{tag}/posts | `cursor`, `limit` | 200 `TagPostsPage` |
+| GET 🔒 | /api/tag-suggestions | `q` | 200 `TagSuggestions` |
+
+**`GET /api/tags/{tag}/posts`** (posts that use a tag), checked in this order:
+1. `cursor`: absent or blank → the first page. Otherwise it must be exactly `{createdAt}_{postId}`: 24 characters of RFC3339 millis `Z` (`YYYY-MM-DDTHH:MM:SS.mmmZ`), `_`, then 1–64 characters of `[0-9A-Za-z-]`; else 400 `bad_request` `cursor is invalid`. Cursors are opaque; clients must not build or parse them.
+2. `limit`: 1–50, clamped, default 20; a non-integer → 400 `bad_request` `limit must be an integer`.
+3. `{tag}` is the percent-decoded path segment, trimmed and lowercased (the F036 rule). If it isn't a valid tag name (above), → 200 `{ "items": [], "nextCursor": null }`.
+4. 200 `TagPostsPage`: the posts whose stored tags include `{tag}`, ordered by the post's `createdAt` desc, then post id desc, strictly after `cursor`. `nextCursor` is set from the page's last row when more rows exist, else `null`.
+
+- **Editing a post never changes its position** (the order is by `createdAt`). A post deleted between the two reads of one request is skipped without changing `nextCursor`, so a page can be shorter than `limit`.
+- **Blocks don't filter the list** (as on every post list); clients collapse posts by users the caller blocked (F042).
+- `Post` fields that depend on the viewer (`canDelete`, `canEdit`, `myHeart`, `saved`, the attachment's visibility) follow their features. Anonymous requests are allowed.
+- **No `total`**, no rate limit and no search gate.
+
+**`GET /api/tag-suggestions`**, checked in this order:
+1. Auth → 401.
+2. `Limit::TagSuggest` → 429 `rate_limited` with `Retry-After`.
+3. `q`: one optional leading `#`, then 1–24 characters of `[A-Za-z0-9_-]`; missing or anything else → 400 `bad_request` `q must be 1-24 letters, digits, hyphens or underscores`.
+4. The tags snapshot was never built → 503 `unavailable` (the snapshot rule of review 14 M1).
+5. 200 `TagSuggestions`: tags of published games that start with lowercased `q` (without the `#`) and are valid tag names, at most 8. The exact match first, then `count` desc, then `tag` asc. Served from the tags snapshot, so up to `CREATORS_TTL_SECS` stale.
+
+### Unchanged
+- `GET /api/feed` and every other post list.
+- `GET /api/tags`, `GET /api/search/tags`, the tags count of `GET /api/search` and `GET /api/tags/{tag}/collections`: they still count and list tags of published games only. A tag used only in posts isn't in the tags index.
+- F041 link previews of `/tags/{tag}` (games only) and of posts (the text as typed).
+- Notification excerpts, mute-list excerpts and admin report quotes show the text as typed.
+
+### Rate limits
+- **`Limit::TagSuggest`: 120 per minute, per user,** for `GET /api/tag-suggestions`. Its own bucket, separate from `Limit::MentionSuggest` and `Limit::Search`; the endpoint doesn't use the search gate.
+- `GET /api/tags/{tag}/posts`: no limit, like `GET /api/games/{id}/posts`.
+
+### Web clients
+- **Links:** `#tags` in post and reply bodies link to the tag page (`.pf-hashtag`, styled like mentions).
+- **Tag pages** (`/tags/{tag}`) gain **`Posts with #{tag}`** between the game grid and the collections: 5 posts at a time with `Show more posts`, and `No posts with #{tag} yet. Add #{tag} to a post to show it here.` when there are none. It isn't shown for tags that aren't valid tag names (such as `tower defense`).
+- **Composers** (post, post edit, reply) suggest game tags after `#` + 1 character, with the F046 list behaviour (`Suggested tags`), inserting `#{tag} `, and the hint `Only the first 5 #tags are linked.` above 5 distinct tags. The comment form doesn't.
+- **Help:** one entry in the Posts topic, after the mentions entry.
+- **Desktop:** the same UI. No desktop-specific behaviour.
+
+### Privacy
+- Posts are public; a tag list shows only public posts and reveals nothing new about anyone.
+- No endpoint lists the tags of replies or comments. Logs never contain bodies or tags.
