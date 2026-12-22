@@ -3731,9 +3731,9 @@ Editing game comments and comment replies for 24 hours, with the comment-specifi
 ## F054 additions
 #tags in posts and post replies: client-side links to `/tags/{tag}`, stored tags for posts, a Posts section on tag pages, and `#` suggestions in composers. Spec: `docs/features/F054-hashtags-in-posts.md` (§ 0 is normative). Contract: API § F054 additions.
 
-There is one migration, `0041_f054.sql` (`0040` is the review-18 saved-posts cursor index), after which the next free number becomes `0042`. There is one new rate-limit bucket (`Limit::TagSuggest`), no response shape changes on existing endpoints, no new notification kind, no new crates, no engine changes, no desktop source changes and no Tauri capability changes.
+There is one migration, `0042_f054.sql` (`0040` is the review-18 saved-posts cursor index; F060 reserved `0041`), after which the next free number becomes `0043`. There is one new rate-limit bucket (`Limit::TagSuggest`), no response shape changes on existing endpoints, no new notification kind, no new crates, no engine changes, no desktop source changes and no Tauri capability changes.
 
-- **Migration `0041_f054.sql`** (verbatim, the whole file):
+- **Migration `0042_f054.sql`** (verbatim, the whole file):
   ```sql
   -- F054: #tags in posts (docs/ARCHITECTURE.md § F054 additions).
 
@@ -3825,7 +3825,7 @@ There is one migration, `0041_f054.sql` (`0040` is the review-18 saved-posts cur
   - `pages/HelpPage.tsx`: one entry. `styles.css`: `.pf-hashtag` joins the `.pf-mention` rules; `.pf-tag-posts`; `.pf-mention-list__option--tag`.
 - **Desktop:** no source changes. `f054.desktop.test.tsx` (new) checks a tag link, the tag page's Posts request against the configured server, and `Show more posts`.
 - **Ownership:**
-  - backend-dev: `migrations/0041_f054.sql` (new), `src/hashtags.rs` (new), `src/lib.rs`, `src/main.rs`, `src/ratelimit.rs`, `src/tags_snapshot.rs`, `src/routes/tags.rs`, `src/routes/posts.rs`, `src/routes/saved_posts.rs` (refactor only), `src/routes/mod.rs`, `tests/f054.rs` and `tests/f054/cost.rs` (new), `backend/README.md`.
+  - backend-dev: `migrations/0042_f054.sql` (new), `src/hashtags.rs` (new), `src/lib.rs`, `src/main.rs`, `src/ratelimit.rs`, `src/tags_snapshot.rs`, `src/routes/tags.rs`, `src/routes/posts.rs`, `src/routes/saved_posts.rs` (refactor only), `src/routes/mod.rs`, `tests/f054.rs` and `tests/f054/cost.rs` (new), `backend/README.md`.
   - frontend-dev: `api/types.ts`, `api/client.ts`, `hashtags.ts` (new), `posts.ts`, `tags.ts`, `components/PostCard.tsx`, `components/MentionAutocomplete.tsx`, `components/PostComposer.tsx`, `components/PostEditForm.tsx`, `components/PostThread.tsx`, `components/TagPosts.tsx` (new), `pages/TagPage.tsx`, `pages/HelpPage.tsx`, `styles.css`, `index.ts`, `packages/ui/README.md` and tests.
   - desktop-dev: `src/__tests__/f054.desktop.test.tsx` (new).
 
@@ -3834,3 +3834,10 @@ There is one migration, `0041_f054.sql` (`0040` is the review-18 saved-posts cur
 - **Strictly increasing stamps:** `notifications::stamp_after(now, prev) = max(now, prev + 1 ms)` sets `editedAt` on posts, replies and comments and a save's `created_at` (against the user's newest save), inside the existing `BEGIN IMMEDIATE`. So `baseEditedAt` always detects a concurrent edit, and the saved list order equals save order.
 - **Concurrency tests:** `tests/review18.rs` (the f057 held-write-lock pattern): two saves at 999 (one passes the cap), two concurrent post / reply / comment edits (one 200, one 409).
 - **Follow-up resolved (with F054):** the notifications cursor uses the shared `src/cursor.rs` encoder over the last row's own `(updatedAt, Notification.id)`, read by `notifications_page_sql()` with a row-value keyset `(n.updated_at, n.id) < (?3, ?4)` on `idx_notifications_recipient_updated` (plan `(recipient_id=? AND updated_at<?)`; deep pages no longer filter every newer row). No migration; old cursors were already this format and still decode. The remaining global-sequence exposure is `Notification.id` itself (an AUTOINCREMENT rowid in the API); removing it needs an API change (ROADMAP follow-up).
+
+
+## F060 additions
+Online multiplayer (spec: `docs/features/F060-online-multiplayer.md`).
+- **Relay, not game server.** The backend keeps rooms in memory (`backend/src/net/`) and relays JSON payloads between peers. Games are normally host-authoritative; the platform never runs game code. Rooms don't survive a restart and are single-process (a multi-instance deployment would need sticky routing per game, out of scope).
+- **Security model, extended.** The parent `GamePlayer` owns the WebSocket, authenticated by a single-use, 30 s ticket from `POST /api/games/{id}/net/ticket`, because browsers can't set an `Authorization` header on a WebSocket. It relays validated messages to and from the sandboxed iframe over `postMessage`. Only peer ids and sanitised display names cross into the iframe.
+- **Dev:** Vite proxies `/api` with `ws: true`. Desktop CSP `connect-src` allows `ws:`/`wss:`.

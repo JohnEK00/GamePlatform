@@ -117,7 +117,10 @@
           log.textContent = 'studio-ready -> studio-load';
           return;
         case 'webgame:hello': toGame({ type: 'webgame:load', data: null }); controls.afterLoad(); return; // studio sessions start fresh
-        case 'webgame:ready': log.textContent = 'running from in-memory files'; return;
+        case 'webgame:ready': // F060: like the platform's Studio preview, online play is unavailable
+          toGame({ type: 'webgame:net-recv', msg: { t: 'status', status: 'unavailable', reason: 'studio' } });
+          log.textContent = 'running from in-memory files'; return;
+        case 'webgame:net-send': return;
         case 'webgame:save': log.textContent = 'save (not persisted in studio)'; return;
         case 'webgame:score':
           toast(`Would submit score: ${d.score}`);

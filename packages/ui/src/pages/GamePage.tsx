@@ -8,6 +8,7 @@ import { Comments } from "../components/Comments";
 import { ConfirmDialog, ProgressBar, Skeleton, Spinner, TagChip, UserLink } from "../components/common";
 import { PageError } from "../components/PageStates";
 import { useRouteFocusOptOut } from "../components/RouteFocus";
+import { MultiplayerBadge, multiplayerOf } from "../components/MultiplayerBadge";
 import { clearGameSave, discardPendingCloudSave, GamePlayer, hasGameSave } from "../components/GamePlayer";
 import { GameAchievements } from "../components/Achievements";
 import { FavoriteButton } from "../components/Favorite";
@@ -428,6 +429,11 @@ export function GamePage() {
         <div className="pf-gamepage__header">
           <div>
             <h1 className="pf-gamepage__title">{game.title}</h1>
+            {multiplayerOf(game) && (
+              <div className="pf-gamepage__badges">
+                <MultiplayerBadge game={game} />
+              </div>
+            )}
             <div className="pf-gamepage__byline">
               <UserLink user={game.owner} />
               <OwnerFollow game={game} />

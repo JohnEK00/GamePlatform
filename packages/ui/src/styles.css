@@ -9074,3 +9074,92 @@ a.pf-tag-tile:focus-visible {
   color: var(--pf-muted);
   margin-inline: -6px;
 }
+
+/* ---------- F060: online multiplayer ---------- */
+
+/* Badges: co-op is a success (green) tint, PvP the heart pink (DESIGN.md 4.3, text 8:1 or better). */
+.pf-badge--mp-coop {
+  background: rgba(47, 217, 166, 0.14);
+  color: var(--pf-success);
+}
+.pf-badge--mp-pvp {
+  background: rgba(255, 79, 139, 0.16);
+  color: #ff9fbf;
+}
+.pf-badge--mp {
+  white-space: nowrap;
+}
+.pf-gamepage__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--pf-space-2);
+  margin: 0 0 var(--pf-space-2);
+}
+/* On a thumbnail: top right, on a near-opaque dark fill so it stays legible over any image (like "Updated"). */
+.pf-card__badge.pf-card__badge--end {
+  left: auto;
+  right: 10px;
+  max-width: calc(100% - 20px);
+  background: rgba(10, 11, 19, 0.86);
+}
+
+/* Net chip in the player toolbar while in a room: a pill with a live dot, the room and the player count. */
+.pf-player__title {
+  min-width: 0;
+}
+.pf-netchip {
+  display: flex;
+  align-items: center;
+  gap: var(--pf-space-2);
+  min-width: 0;
+  margin-left: auto;
+}
+.pf-netchip__text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--pf-radius-pill);
+  background: rgba(47, 217, 166, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(47, 217, 166, 0.35);
+  color: var(--pf-text);
+  font-size: var(--pf-fs-small);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.pf-netchip__dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--pf-success);
+  box-shadow: 0 0 0 3px rgba(47, 217, 166, 0.22);
+}
+.pf-netchip__copy {
+  flex: none;
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pf-netchip__dot {
+    animation: pf-netchip-pulse 2.4s ease-in-out infinite;
+  }
+}
+@keyframes pf-netchip-pulse {
+  50% {
+    box-shadow: 0 0 0 5px rgba(47, 217, 166, 0.08);
+  }
+}
+@media (max-width: 640px) {
+  /* The chip wins the bar's space over the title; the copy button keeps a full hit area. */
+  .pf-player__bar:has(.pf-netchip) .pf-player__title {
+    display: none;
+  }
+  .pf-netchip__copy {
+    min-height: var(--pf-hit);
+  }
+}

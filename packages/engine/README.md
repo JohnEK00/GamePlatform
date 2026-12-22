@@ -114,18 +114,19 @@ paths such as `"assets/ship.png"`; `./`, a leading `/`, `..` segments and query 
 | `files` | the in-memory bundle files (`boot` option `files`) |
 | `captureFrame({ maxSize? })` | PNG Blob of the next frame, or `null` (see Screenshots) |
 | `renderer`, `assets`, `input`, `audio`, `scenes`, `tweens`, `storage`, `platform`, `random` | systems (below) |
+| `net` | online multiplayer through the parent page (see [Netcode](#netcode-f060)) |
 | `ui` | immediate-mode widgets: `panel`, `label`, `button` (see [UI widgets](#ui-widgets-f012)) |
-| `Vec2`, `Rect`, `Color`, `Random`, `Tilemap`, `Physics`, `Body`, `ParticleEmitter`, `Tween`, `Easing`, `SpriteSheet`, `Animation`, `Texture`, `Sound`, `Camera`, `GamepadButtons`, `NineSlice` | classes and constants |
+| `Vec2`, `Rect`, `Color`, `Random`, `Tilemap`, `Physics`, `Body`, `ParticleEmitter`, `Tween`, `Easing`, `SpriteSheet`, `Animation`, `Texture`, `Sound`, `Camera`, `GamepadButtons`, `NineSlice`, `NetInterpolator` | classes and constants |
 | `math` | `clamp, lerp, invLerp, remap, approach, wrap, degToRad, radToDeg, damp, circlesOverlap, circleRectOverlap` |
 
-**Each frame, in order:** each fixed step runs `game.update` → top scene(s) `update` → tweens → timers →
+**Each frame, in order:** queued `engine.net` messages are applied and their events fired (F060), then each fixed step runs `game.update` → top scene(s) `update` → tweens → timers →
 camera shake. Then a render pass clears to `background` and runs `game.render` → scenes `render` (bottom to top)
 → the `engine.ui` layer (screen space) → batch flush → screenshot capture point → F3 debug overlay → host "PAUSED" overlay.
 
 **Automatic behavior:**
 * **Visibility:** the game pauses while the tab or iframe is hidden.
 * **Audio unlock:** audio is unlocked on the first pointer or key gesture.
-* **Host messages:** the engine handles `webgame:pause`, `webgame:resume`, `webgame:mute {muted}`, `webgame:screenshot-request {requestId}` and `webgame:controls {overrides, gamepad?}` from the parent window.
+* **Host messages:** the engine handles `webgame:pause`, `webgame:resume`, `webgame:mute {muted}`, `webgame:screenshot-request {requestId}`, `webgame:controls {overrides, gamepad?}` and `webgame:net-recv {msg}` (F060) from the parent window.
 * **Crashes:** if `update` or `render` throws, the loop stops, an error overlay appears, and `webgame:error` is posted. Uncaught errors and rejections are also posted.
 
 ## Debug overlay
@@ -714,6 +715,124 @@ stays on the field). It is a 10×5 grid: digits, `QWERTYUIOP`, `ASDFGHJKL'`, `ZX
   field needs a physical keyboard. For small pixel-art games set `ui.theme.font = "pixel"` so the labels fit.
 * It uses the panel, button, `focusColor` and text theme fields (no new ones), draws on top of all widgets and is in
   screenshots. With `autoDraw = false` and no `ui.draw()` it still works but is invisible, like other widgets.
+
+## Netcode (F060)
+
+Contract: `docs/features/F060-online-multiplayer.md`. Online play goes through the **parent page**: it owns the
+WebSocket to the relay server, and the game only exchanges `{ type: 'webgame:net-send', msg }` /
+`{ type: 'webgame:net-recv', msg }` messages with it. The server is a relay and runs no game code, so one peer (the
+**host**) is normally authoritative. Declare the game as multiplayer in `game.json` (checked on upload and by
+`scripts/pack-examples.mjs`):
+
+```json
+"multiplayer": { "mode": "coop", "minPlayers": 1, "maxPlayers": 4 }
+```
+`mode` is `"coop"` or `"pvp"` (required), `maxPlayers` an integer 2–8 (required), `minPlayers` an integer
+1–`maxPlayers` (default 1, informational: the game decides when to start).
+
+### `engine.net`
+
+| member | description |
+|---|---|
+| `status` | `'idle' \| 'connecting' \| 'online' \| 'offline' \| 'unavailable'`. `'unavailable'` immediately when standalone (no parent window) |
+| `reason` | `'signin' \| 'unsupported' \| 'studio' \| 'standalone' \| 'failed' \| 'disconnected'` or a server error code, or `null` |
+| `available` | `status !== 'unavailable'` |
+| `room` | `{ code, public, locked, maxPlayers, players } \| null`; a new object after every change |
+| `me`, `host`, `isHost` | my peer id, the host's peer id (`null` outside a room), whether I am the host |
+| `players` | `NetPlayer[]` (`{ peer, name, isMe, isHost }`) in id order, `[]` outside a room |
+| `invite` | room code from an invite link (`?room=CODE` on the game page), set once. The game decides whether to join |
+| `rtt` | smoothed round-trip time in ms (pings every 2 s while online, EMA α 0.25), or `null` |
+| `lastError` | last error code: `busy`, `invalid`, `timeout`, `in_room`, `unavailable`, `cancelled`, a server code (`not_found`, `full`, `locked`, ...) |
+| `connect()`, `disconnect()` | open / close the parent's socket. Room ops connect by themselves |
+| `createRoom({ public? })` | `Promise<NetRoom \| null>`; private unless `public: true`; you are the host |
+| `joinRoom(code)` | `Promise<NetRoom \| null>`; the code is trimmed and uppercased; not 6 characters of `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` → `null`, `lastError = 'invalid'` (nothing posted) |
+| `quickMatch()` | `Promise<NetRoom \| null>`; joins the oldest open public room of the game, or creates one |
+| `leave()` | leave the room (`left` follows); also cancels a pending room op |
+| `send(data, to?)` | relay `data` to peer `to`, or to every other peer. `false` when not in a room, `to` isn't another peer, or `data` isn't JSON-serialisable or is over 4096 bytes (UTF-8) serialised |
+| `lock(locked)`, `kick(peer)` | host only (no-op otherwise). Locked rooms refuse joins and quick match |
+| `on(event, cb)` | subscribe; returns an unsubscribe function |
+
+Events: `'message' (from, data)`, `'join' (player)`, `'leave' (player, reason)`, `'host' (peer)`,
+`'room' (room | null)` (any change to `room`: joined, left, lock, players, host), `'status' (status, reason)`,
+`'left' (reason: 'left' | 'kicked' | 'disconnected')`, `'error' (code)`, `'invite' (code)`. A handler that
+throws is logged with `console.error` and doesn't stop the others.
+
+**Delivery:** messages from the parent are queued and applied at the **start of the next frame, before the first
+fixed `update` step**. State (`room`, `players`, `status`, ...) changes then, not on arrival, so handlers can change
+game state safely. Messages from one peer arrive in the order it sent them.
+
+**Room ops** (`createRoom`, `joinRoom`, `quickMatch`): one at a time (a second call resolves `null`,
+`lastError = 'busy'`). Each resolves with the room on its `joined`, or `null` on a matching server `error`
+(`lastError` = the code), after 10 s (`timeout`), when the status becomes `offline` / `unavailable` (or `idle`
+after a `disconnect()`), when already in a room (`in_room`: call `leave()` first), on `leave()` (`cancelled`), or on
+engine destroy. If the server's `joined` arrives after the op already resolved `null`, the engine leaves that room
+by itself. Losing the connection clears `room` and fires `left` with `'disconnected'`.
+
+`destroy()` posts `disconnect`, stops pings, drops all handlers and resolves a pending op with `null`.
+
+**Offline mode:** always handle `status === 'unavailable'` (standalone, signed out (`signin`), a game without the
+`multiplayer` block (`unsupported`), the Studio preview (`studio`)) and `offline` (`failed`, `disconnected`,
+`server_full`, `too_many_connections`). Show the reason and offer local play.
+
+### `NetInterpolator`
+
+`new engine.NetInterpolator(opts?)` (also a named export) buffers timestamped snapshots of a remote entity:
+* `push(time, state)`: add a snapshot (seconds; out-of-order pushes are sorted, the same time replaces). At most 32 are kept.
+* `sample(renderTime)`: numeric fields of the two snapshots around `renderTime` are linearly interpolated, the
+  rest come from the newer one. Before the oldest it returns the oldest; at or after the newest it returns the
+  newest (no extrapolation). Always a new object; `null` when empty.
+* `latest`, `newestTime`, `size`, `clear()`; option `angles: ['aim']` interpolates those keys (radians) along the shortest arc.
+* The usual `renderTime` is `engine.time - 0.1` (a 100 ms delay), with snapshots pushed at `engine.time` on arrival.
+
+### Recommended pattern: host-authoritative, 20 Hz, 100 ms interpolation
+
+* The **host** owns shared state (scores, health, pickups, doors, the round timer...). It simulates the world and
+  broadcasts a snapshot at **20 Hz** (every 3rd fixed step).
+* Every **client** simulates its own character locally for instant response and sends its input/position at
+  **20 Hz**. The host validates it (clamp implausible moves: max speed × elapsed + tolerance).
+* Remote characters are drawn through a `NetInterpolator` at `engine.time - 0.1`.
+* On `host`, the new host carries on from the last snapshot it has. On `join`, the host sends the full state to the
+  newcomer (`send(state, player.peer)`).
+* Keep payloads small (short keys, rounded numbers): the relay limits each socket to 60 messages/s (burst 120),
+  and each payload to 4096 bytes.
+
+```js
+const remotes = new Map(); // peer → NetInterpolator
+
+export default {
+  load(engine) {
+    const net = engine.net;
+    if (!net.available) showOffline(net.reason); // 'standalone', 'signin', 'studio', ...
+    net.on('invite', (code) => offerJoin(code));
+    net.on('message', (from, d) => {
+      if (d.k === 'pos') {
+        if (!remotes.has(from)) remotes.set(from, new engine.NetInterpolator());
+        remotes.get(from).push(engine.time, d.s);
+      } else if (d.k === 'world' && from === net.host) applyWorld(d.w);
+    });
+    net.on('join', (p) => { if (net.isHost) net.send({ k: 'world', w: worldState() }, p.peer); });
+    net.on('leave', (p) => remotes.delete(p.peer));
+    net.on('left', (reason) => backToLobby(reason));
+  },
+  async quickMatch(engine) {
+    const room = await engine.net.quickMatch();
+    if (!room) showError(engine.net.lastError);
+  },
+  update(engine, dt) {
+    moveLocalPlayer(engine, dt);
+    if (engine.net.room && engine.frame % 3 === 0) {               // 20 Hz
+      engine.net.send({ k: 'pos', s: { x: me.x, y: me.y, aim: me.aim } });
+      if (engine.net.isHost) engine.net.send({ k: 'world', w: worldState() });
+    }
+  },
+  render(engine) {
+    for (const [peer, buf] of remotes) {
+      const s = buf.sample(engine.time - 0.1);                        // 100 ms interpolation delay
+      if (s) drawPlayer(engine, peer, s);
+    }
+  },
+};
+```
 
 ## Examples
 

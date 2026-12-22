@@ -1,5 +1,6 @@
 /** Bridge to the hosting page (parent window) + per-game storage. */
 import type { CaptureResult, ScreenshotError, ShareScreenshotOptions } from './capture';
+import type { NetClientMessage } from './net';
 
 /** Leaderboard window: UTC day, ISO week (Monday 00:00 UTC) or all time. */
 export type LeaderboardPeriod = 'day' | 'week' | 'all';
@@ -34,6 +35,7 @@ export type PlatformMessage =
   | { type: 'webgame:hello' }
   | { type: 'webgame:fullscreen' }
   | { type: 'webgame:achievement'; id: string }
+  | { type: 'webgame:net-send'; msg: NetClientMessage }
   | {
       type: 'webgame:screenshot'; requestId: string; source: 'player' | 'game';
       image: Blob; width: number; height: number; caption?: string;

@@ -1097,3 +1097,11 @@ None. @mentions are platform-only: there are no engine, message, game.json, bund
 
 ## F049 additions
 None. The search indexes, the tag collections snapshot and the feed and comments changes are server-side only. There are no engine, message, game.json, bundle or player page changes. A game's `title`, `description` and tags are searched exactly as before, and how they are stored and served doesn't change.
+
+
+## F060 additions
+Online multiplayer (spec: `docs/features/F060-online-multiplayer.md`, normative). Summary:
+- Optional, strict `multiplayer` block in game.json: `{ "mode": "coop"|"pvp", "minPlayers"?: 1–max (default 1), "maxPlayers": 2–8 }`. Invalid → 422.
+- New messages: game → parent `{ type: "webgame:net-send", msg }`, parent → game `{ type: "webgame:net-recv", msg }`. The parent owns the WebSocket and relays; the iframe never opens a socket. The `/play/*` CSP is unchanged.
+- New engine API `engine.net` (rooms, peers, `send`, events dispatched before the next `update`) and the `NetInterpolator` helper.
+- Studio preview: `engine.net.status` is always `unavailable` (reason `studio`).

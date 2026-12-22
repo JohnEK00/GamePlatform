@@ -74,7 +74,24 @@ export type GameSummary = {
    * Older servers omit it; treat a missing value as null.
    */
   lastUpdatedAt?: string | null;
+  /**
+   * F060: online multiplayer from game.json; null without the block. Documented on `Game`; list endpoints may carry it
+   * too (cards show the badge when present). Older servers omit it: treat as null.
+   */
+  multiplayer?: GameMultiplayer | null;
 };
+
+/** F060: `Game.multiplayer` (game.json `multiplayer`, normalised). */
+export type GameMultiplayer = {
+  mode: "coop" | "pvp";
+  /** 1..maxPlayers (informational; games decide when to start). */
+  minPlayers: number;
+  /** 2..8 */
+  maxPlayers: number;
+};
+
+/** F060: `POST /api/games/{id}/net/ticket`. Single use, valid for 30 s. */
+export type NetTicketResponse = { ticket: string; expiresAt: string };
 
 /** F003: an item of `GET /api/games/{id}/related`. */
 export type RelatedGame = GameSummary & {

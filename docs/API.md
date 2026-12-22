@@ -3559,3 +3559,11 @@ type TagSuggestions = {
 ### Privacy
 - Posts are public; a tag list shows only public posts and reveals nothing new about anyone.
 - No endpoint lists the tags of replies or comments. Logs never contain bodies or tags.
+
+
+## F060 additions
+Online multiplayer (spec: `docs/features/F060-online-multiplayer.md`, normative for the wire protocol and limits).
+- `Game.multiplayer: { mode: "coop"|"pvp", minPlayers: number, maxPlayers: number } | null`.
+- `POST /api/games/{id}/net/ticket` (auth): returns `{ ticket, expiresAt }`. The ticket is single-use and lasts 30 s. Returns 404 if the game isn't visible to you, 409 if it has no `multiplayer` block, and 429 past `Limit::NetTicket` (30/min).
+- `GET /api/games/{id}/net?ticket=…`: WebSocket relay of JSON text frames (at most 8 KiB each) with in-memory rooms. Returns 401 for a bad ticket.
+- Migration `0041_f060.sql` (`games.mp_mode`, `mp_min`, `mp_max`).

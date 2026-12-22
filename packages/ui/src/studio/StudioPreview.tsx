@@ -10,6 +10,7 @@ import { controlsMessage, emptyBindings, hasControls, normalizeActions, normaliz
 import { ScreenshotTray } from "../components/ScreenshotTray";
 import { useScreenshotCapture } from "../components/useScreenshotCapture";
 import { asManifest, leaderboardOf, manifestForBundle, type StudioProject } from "./project";
+import { netRecv, netStatusMsg } from "../net/NetRelay";
 import { isRequestId, parseLeaderboardRequest, sampleLeaderboardView } from "../leaderboard";
 
 export type StudioConsoleLevel = "info" | "success" | "warn" | "error";
@@ -150,7 +151,12 @@ export function StudioPreview({ project, runId, onLog, className = "" }: StudioP
           if (d && typeof d === "object" && !Array.isArray(d)) save.current = d as Record<string, unknown>;
           return;
         }
+        case "webgame:net-send":
+          // F060: online play never runs in the Studio preview (no ticket, no socket).
+          source.postMessage(netRecv(netStatusMsg("unavailable", "studio")), "*");
+          return;
         case "webgame:ready":
+          source.postMessage(netRecv(netStatusMsg("unavailable", "studio")), "*");
           setReady(true);
           log({ level: "info", message: "Game loaded and running." });
           return;

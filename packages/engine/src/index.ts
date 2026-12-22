@@ -40,6 +40,13 @@ export {
 export type { Point, RectLike, ColorLike } from './math';
 export { ParticleEmitter } from './particles';
 export type { EmitterConfig, Range } from './particles';
+export {
+  Net, NetInterpolator, normalizeRoomCode, payloadSize, ROOM_CODE_ALPHABET, ROOM_CODE_RE, NET_OP_TIMEOUT_MS,
+  NET_PING_INTERVAL_MS, NET_RTT_ALPHA, NET_MAX_PAYLOAD_BYTES, NET_MAX_QUEUE,
+} from './net';
+export type {
+  NetStatus, NetPlayer, NetRoom, NetEvents, NetEvent, NetClientMessage, NetOptions, NetSnapshot, NetInterpolatorOptions,
+} from './net';
 export { Physics, Body } from './physics';
 export type { BodyOptions, PhysicsOptions, Side } from './physics';
 export {
