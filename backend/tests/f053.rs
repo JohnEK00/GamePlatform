@@ -718,7 +718,8 @@ async fn post_edit_optimistic_check() {
     .await;
     assert_eq!(v["body"], "three");
     let e2 = s(&v["editedAt"]);
-    assert!(e2 >= e1);
+    // Strictly increasing (review 18 L2), so the stale `e1` below always conflicts.
+    assert!(e2 > e1, "{e1} {e2}");
     assert_error(
         &patch_post(
             &t,

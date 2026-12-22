@@ -3280,7 +3280,7 @@ type Report = {
    2. the stored `editedAt` differs from `baseEditedAt` → 409 `conflict` `This post was changed somewhere else. Close the editor and try again.`;
    3. an entry's `id` isn't one of this post's images → 422 `Image {k} isn't part of this post` (k = its 1-based index in `images`);
    4. **no change** (the normalised body equals the stored body, and every listed alt equals the stored alt) → 200 with the post as stored; `editedAt` is unchanged and nothing else happens;
-   5. otherwise the body and the listed alts are written, `editedAt` = now, and (when the body changed) mentions are re-resolved (below).
+   5. otherwise the body and the listed alts are written, `editedAt` = now, or 1 ms after the stored `editedAt` if that is later (review 18: it always increases), and (when the body changed) mentions are re-resolved (below).
 10. 200 `Post`.
 
 Images can't be added, removed or reordered, and the attachment can't change. A post's lock, pin, hearts, replies, mutes and `createdAt` are unchanged.
@@ -3295,7 +3295,7 @@ Images can't be added, removed or reordered, and the attachment can't change. A 
 7. A block in either direction between the caller and the post's author or the `replyTo` user → 403 `forbidden` `You can't interact with this user` (F042).
 8. The post is locked and the caller is neither the post's author nor an admin → 422 `Replies are turned off for this post`.
 9. Body rules (F030, never empty) → 422.
-10. In one transaction: gone → 404; window → 422 (step 6); lock → 422 (step 8); `baseEditedAt` mismatch → 409 `conflict` `This reply was changed somewhere else. Close the editor and try again.`; no change → 200 as stored; otherwise the body is written, `editedAt` = now, and mentions are re-resolved.
+10. In one transaction: gone → 404; window → 422 (step 6); lock → 422 (step 8); `baseEditedAt` mismatch → 409 `conflict` `This reply was changed somewhere else. Close the editor and try again.`; no change → 200 as stored; otherwise the body is written, `editedAt` = now (or 1 ms after the stored `editedAt` if that is later, review 18), and mentions are re-resolved.
 11. 200 `PostReply` (`myHeart: false`).
 
 ### Mentions on edit (F046, changed)
@@ -3366,7 +3366,7 @@ type SavedPostsPage = {
    1. already saved → 200 `{ saved: true }`, and nothing changes (the save keeps its place in the list);
    2. the caller already has **1,000** saves → 422 `validation` `You can save at most 1000 posts`;
    3. the post was deleted meanwhile → 404 `Post not found`;
-   4. otherwise the save is stored with `savedAt` = now.
+   4. otherwise the save is stored with `savedAt` = now, or 1 ms after the caller's newest save if that is later (review 18), so the list order is the save order. The list is ordered by `savedAt` newest first; equal `savedAt` by post id.
 5. 200 `{ saved: true }`.
 
 It is never refused by a block in either direction (API § F042 "Never refused by a block" gains post saves). It is allowed on your own posts. It writes no notification, no feed or activity event, and no counter.
@@ -3379,7 +3379,7 @@ It is never refused by a block in either direction (API § F042 "Never refused b
 
 **`GET /api/users/me/saved-posts`**, checked in this order:
 1. Auth → 401.
-2. `cursor`: absent or blank → the first page; otherwise a positive decimal integer, else 400 `bad_request` `cursor must be a positive integer`. Cursors are opaque; clients must not build or parse them.
+2. `cursor`: absent or blank → the first page; otherwise a cursor from an earlier `nextCursor`, else 400 `bad_request` `cursor is invalid` (since review 18 the cursor is a per-user keyset holding only the caller's own `savedAt` and post id; old integer cursors are invalid). Cursors are opaque; clients must not build or parse them.
 3. `limit`: 1–50, clamped, default 20; a non-integer → 400 `bad_request` `limit must be an integer`.
 4. 200 `SavedPostsPage`: the caller's saves, **newest save first** (unsaving and saving again moves a post to the top), strictly after `cursor`. `nextCursor` is set from the page's last row when more rows exist, else `null`.
 
@@ -3447,7 +3447,7 @@ type Report = {
     1. the comment is gone → 404 `Comment not found`; the window closed meanwhile → 422 (step 6); the thread was locked meanwhile → 422 (step 9);
     2. the stored `editedAt` differs from `baseEditedAt` → 409 `conflict` `This comment was changed somewhere else. Close the editor and try again.`;
     3. **no change** (the trimmed body equals the stored body) → 200 with the comment as stored; `editedAt` is unchanged and nothing else happens;
-    4. otherwise the body is written, `editedAt` = now, and mentions are re-resolved (below).
+    4. otherwise the body is written, `editedAt` = now, or 1 ms after the stored `editedAt` if that is later (review 18), and mentions are re-resolved (below).
 12. 200 `Comment`.
 
 - **Slow mode** (F020) doesn't apply to edits: they neither wait nor restart the interval, and `waitSecs` is unaffected.

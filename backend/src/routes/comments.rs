@@ -1077,7 +1077,7 @@ async fn edit_comment_row(
 /// with the game's owner or, for a reply, the thread root's author or the `replyTo` user (403)
 /// → mode `off` unless exempt (422) → thread lock unless exempt (422) → body rules (422) → one
 /// `BEGIN IMMEDIATE` transaction: row re-read (404 / window / lock) → `baseEditedAt` (409) →
-/// no-op (200 as stored, rolled back) → body written, `edited_at` = now, mentions re-resolved →
+/// no-op (200 as stored, rolled back) → body written, `edited_at` = max(now, stored + 1 ms), mentions re-resolved →
 /// commit. After the commit: the mention diff (the F046 create skip list). Slow mode
 /// (`comment_post_times`) and `Limit::Comment` are never touched; pins, locks, hearts and
 /// notifications other than mentions are unchanged.
@@ -1156,7 +1156,8 @@ pub async fn edit_comment(
         sqlx::query(UPDATE_COMMENT_SQL)
             .bind(&id)
             .bind(text)
-            .bind(fmt_time(now))
+            // Strictly after the stored stamp (an editor holding it always conflicts).
+            .bind(notif::stamp_after(now, stored.edited_at.as_deref()))
             .execute(&mut *tx)
             .await?;
         let diff = mentions::restore_for_edit(&mut tx, MentionItem::Comment(&id), text).await?;

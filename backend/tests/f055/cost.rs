@@ -1,7 +1,8 @@
-//! `f055_cost` (spec § 6): the `f053_cost` scale plus about 200,000 saves. Uses only
-//! `tests/common`, the router and the `f040_cost` / `f053_cost` helpers (no F055 item), so the
-//! same file runs as the baseline on the pre-F055 code (there the saves and the F055 rows are
-//! skipped; `F055_BASELINE=1` prints without asserting).
+//! `f055_cost` (spec § 6): the `f053_cost` scale plus about 200,000 saves. Uses
+//! `tests/common`, the router and the `f040_cost` / `f053_cost` helpers; since review 18 it also
+//! uses `saved_posts::encode_cursor` (the opaque list cursor), so it no longer compiles on the
+//! pre-F055 code (that baseline was recorded with the F055 round; `F055_BASELINE=1` still
+//! prints without asserting).
 
 use std::time::{Duration, Instant};
 
@@ -234,13 +235,17 @@ async fn f055_cost() {
             998
         );
 
-        let deep: i64 = sqlx::query_scalar(
-            "SELECT id FROM post_saves WHERE user_id = ? ORDER BY id DESC LIMIT 1 OFFSET 979",
+        // Review 18 L1: the cursor is the opaque (savedAt, postId) of the 980th row in the
+        // per-user keyset order.
+        let (deep_at, deep_post): (String, String) = sqlx::query_as(
+            "SELECT created_at, post_id FROM post_saves WHERE user_id = ? \
+             ORDER BY created_at DESC, post_id DESC LIMIT 1 OFFSET 979",
         )
         .bind(MIA)
         .fetch_one(db)
         .await
         .unwrap();
+        let deep = webgame_server::routes::saved_posts::encode_cursor(&deep_at, &deep_post);
         let lists: [(&str, String, usize, bool); 3] = [
             (
                 "saved posts first page (1,000 saves)",

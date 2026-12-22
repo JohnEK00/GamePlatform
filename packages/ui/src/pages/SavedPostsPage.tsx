@@ -51,8 +51,14 @@ type State = {
 
 const INITIAL: State = { items: [], unreadable: false, nextCursor: null, loading: true, error: null, moreLoading: false, moreError: null };
 
-/** Where focus goes after a removal or an Undo (section 0.9): a card position, or a post's card. */
-type PendingFocus = { kind: "index"; index: number } | { kind: "post"; id: string };
+/**
+ * Where focus goes after a removal or an Undo (section 0.9): a card position, or a post's card. "empty": the empty
+ * state's heading (review 18 M1: a refill after the last visible card went found nothing more).
+ */
+type PendingFocus = { kind: "index"; index: number } | { kind: "post"; id: string } | { kind: "empty" };
+
+/** Review 18 M1: the list ran empty but the server still had a cursor, and the pages fetched since never advanced it. */
+const STALLED = new Error("The saved posts list stopped advancing.");
 
 const PRIMARY = "article.pf-post";
 
@@ -87,6 +93,13 @@ export function SavedPostsPage() {
   const removed = useRef(new Map<string, number>());
   const pendingFocus = useRef<PendingFocus | null>(null);
   const moreFocus = useRef<LoadMoreFocus | null>(null);
+  /**
+   * Review 18 M1: cursors requested while no card was listed (the automatic refill). A refill stops when the server
+   * hands back one of these again (the cursor did not advance), so repeated empty pages can't loop.
+   */
+  const refillCursors = useRef(new Set<string>());
+  /** The user removed the last visible card and a refill is under way: move focus when it settles. */
+  const refillFocus = useRef(false);
 
   const reload = useCallback(() => setTick((t) => t + 1), []);
 
@@ -95,6 +108,8 @@ export function SavedPostsPage() {
     if (authLoading) return;
     const g = ++gen.current;
     removed.current = new Map();
+    refillCursors.current = new Set();
+    refillFocus.current = false;
     setSt({ ...INITIAL });
     api.listSavedPosts({ limit: SAVED_POSTS_PER_PAGE }).then(
       (r) => {
@@ -120,10 +135,16 @@ export function SavedPostsPage() {
     const cur = stRef.current;
     if (cur.moreLoading || cur.nextCursor === null) return;
     const g = gen.current;
+    const cursor = cur.nextCursor;
+    const refilling = cur.items.length === 0;
+    if (refilling) refillCursors.current.add(cursor);
+    else refillCursors.current.clear();
     // A Retry unmounts with the error text: hand its focus to the Load more button that replaces it.
     if (retryRef.current && document.activeElement === retryRef.current) moreFocus.current = { kind: "more" };
+    // Mark the load as in flight right away, so the refill effect can't start a second request before the render.
+    stRef.current = { ...cur, moreLoading: true, moreError: null };
     setSt((s) => ({ ...s, moreLoading: true, moreError: null }));
-    api.listSavedPosts({ cursor: cur.nextCursor, limit: SAVED_POSTS_PER_PAGE }).then(
+    api.listSavedPosts({ cursor, limit: SAVED_POSTS_PER_PAGE }).then(
       (r) => {
         if (g !== gen.current) return;
         const hadFocus = loadMoreHasFocus(moreRef.current);
@@ -137,19 +158,53 @@ export function SavedPostsPage() {
               seen.add(x.post.id);
               items.push(x);
             }
-          // If the focused Load more button goes away, focus the first new card (else the last one).
-          if (hadFocus) moreFocus.current = { kind: "item", index: before };
-          return { ...s, items, nextCursor: next, moreLoading: false, moreError: null };
+          let nextCursor = next;
+          let moreError: unknown = null;
+          if (items.length > 0) {
+            refillCursors.current.clear();
+            if (refillFocus.current) {
+              // Review 18 M1: the last visible card was removed; the refill brought more, so focus the first new card.
+              refillFocus.current = false;
+              pendingFocus.current = { kind: "index", index: before };
+            } else if (hadFocus) {
+              // If the focused Load more button goes away, focus the first new card (else the last one).
+              moreFocus.current = { kind: "item", index: before };
+            }
+          } else if (next === null) {
+            // Truly empty: the empty state shows; a refill after the last removal focuses its heading.
+            if (refillFocus.current) pendingFocus.current = { kind: "empty" };
+            refillFocus.current = false;
+          } else if (refillCursors.current.has(next)) {
+            // The cursor didn't advance: stop refilling and offer Retry instead of looping.
+            nextCursor = cursor;
+            moreError = STALLED;
+          }
+          // else: still nothing to show, but the cursor advanced; the refill effect asks for the next page.
+          const out = { ...s, items, nextCursor, moreLoading: false, moreError };
+          stRef.current = out;
+          return out;
         });
       },
       (e: unknown) => {
         if (g !== gen.current) return;
         // The Load more button is replaced by the error and its Retry: move a keyboard user's focus there.
-        if (loadMoreHasFocus(moreRef.current)) moreFocus.current = { kind: "retry" };
+        if (loadMoreHasFocus(moreRef.current) || (refillFocus.current && stRef.current.items.length === 0)) {
+          moreFocus.current = { kind: "retry" };
+          refillFocus.current = false;
+        }
         setSt((s) => ({ ...s, moreLoading: false, moreError: e }));
       },
     );
   };
+
+  // Review 18 M1: no card is listed but the server has more (every loaded card was unsaved, or a page came back empty
+  // with a cursor): fetch the next page instead of showing the empty state. Stops on a failure or a stalled cursor.
+  useEffect(() => {
+    if (st.loading || st.error || st.unreadable || st.items.length > 0) return;
+    if (st.nextCursor === null || st.moreLoading || st.moreError) return;
+    loadMore();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [st]);
 
   /** Removes a post's card (a confirmed unsave or a delete). `undoable`: remember its place for Undo. */
   const removeItem = (post: Post, undoable: boolean) => {
@@ -159,6 +214,9 @@ export function SavedPostsPage() {
     pendingFocus.current = { kind: "index", index };
     setSt((s) => {
       const items = s.items.filter((x) => x.post.id !== post.id);
+      // Review 18 M1: the last visible card went but more are saved; the refill moves focus when it settles (the h1
+      // holds it meanwhile).
+      if (items.length === 0 && s.nextCursor !== null) refillFocus.current = true;
       const next = { ...s, items };
       stRef.current = next;
       return next;
@@ -172,6 +230,7 @@ export function SavedPostsPage() {
     removed.current.delete(post.id);
     if (stRef.current.items.some((x) => x.post.id === post.id)) return;
     pendingFocus.current = { kind: "post", id: post.id };
+    refillFocus.current = false;
     setSt((s) => {
       if (s.items.some((x) => x.post.id === post.id)) return s;
       const items = [...s.items];
@@ -198,7 +257,11 @@ export function SavedPostsPage() {
     pendingFocus.current = null;
     const buttons = menuButtons(listRef.current);
     let target: HTMLElement | null | undefined;
-    if (f.kind === "index") {
+    if (f.kind === "empty") {
+      const h = document.querySelector<HTMLElement>(".pf-saved-page .pf-empty h2");
+      if (h) h.tabIndex = -1;
+      target = h;
+    } else if (f.kind === "index") {
       target = buttons[f.index] ?? buttons[f.index - 1] ?? buttons[buttons.length - 1];
     } else {
       const i = st.items.findIndex((x) => x.post.id === f.id);
@@ -238,21 +301,35 @@ export function SavedPostsPage() {
         </div>
       </>
     );
-  } else if (items.length > 0) {
+  } else if (items.length > 0 || (nextCursor !== null && !unreadable)) {
+    // Review 18 M1: with no card listed but a cursor left, the refill effect is fetching the next page.
+    const refilling = items.length === 0;
     body = (
       <>
-        <div className="pf-saved-page__list" ref={listRef}>
-          {items.map((it) => (
-            <PostCard key={it.post.id} post={it.post} onDeleted={onDeleted} onSavedChange={onSavedChange} />
-          ))}
-        </div>
+        {/* Mounted with the list too, so a refill's polite "Loading saved posts" is announced when it starts. */}
+        <p className="pf-sr-only" role="status">
+          {refilling && !moreError ? SAVED_POSTS_LOADING : ""}
+        </p>
+        {refilling ? (
+          !moreError && (
+            <div className="pf-saved-page__list" aria-busy="true">
+              <PostCardSkeleton />
+            </div>
+          )
+        ) : (
+          <div className="pf-saved-page__list" ref={listRef}>
+            {items.map((it) => (
+              <PostCard key={it.post.id} post={it.post} onDeleted={onDeleted} onSavedChange={onSavedChange} />
+            ))}
+          </div>
+        )}
         {/* Always mounted while there are cards, so its text is announced when set (review 14, L1). */}
         <LoadMoreStatus
           message={moreError ? SAVED_POSTS_LOAD_MORE_ERROR : ""}
           onRetry={moreError ? loadMore : undefined}
           retryRef={retryRef}
         />
-        {nextCursor !== null && !moreError && (
+        {!refilling && nextCursor !== null && !moreError && (
           <div className="pf-saved-page__more">
             <button
               type="button"

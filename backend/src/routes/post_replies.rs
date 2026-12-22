@@ -574,7 +574,7 @@ type EditReplyRow = (
 /// `Limit::PostEdit` (429) → window (422) → a block either way with the post's author or the
 /// `replyTo` user (403) → lock unless the caller is the post's author or an admin (422) → body
 /// rules (422) → one `BEGIN IMMEDIATE` transaction: row re-read (404 / window / lock) →
-/// `baseEditedAt` (409) → no-op (200 as stored) → body written, `edited_at` = now, mentions
+/// `baseEditedAt` (409) → no-op (200 as stored) → body written, `edited_at` = max(now, stored + 1 ms), mentions
 /// re-resolved → commit. After the commit: the mention diff (never the post's author or the
 /// `replyTo` user), the preview cache cleared.
 pub async fn edit_post_reply(
@@ -636,7 +636,8 @@ pub async fn edit_post_reply(
         sqlx::query(UPDATE_REPLY_SQL)
             .bind(&id)
             .bind(&body)
-            .bind(notif::stamp(now))
+            // Strictly after the stored stamp (an editor holding it always conflicts).
+            .bind(notif::stamp_after(now, edited_at.as_deref()))
             .execute(&mut *tx)
             .await?;
         let diff = mentions::restore_for_edit(&mut tx, MentionItem::Reply(&id), &body).await?;

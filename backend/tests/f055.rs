@@ -19,7 +19,8 @@ use axum::http::{Method, StatusCode};
 use common::*;
 use serde_json::{Value, json};
 
-const BAD_CURSOR: &str = "cursor must be a positive integer";
+/// Review 18 L1: the cursor is an opaque per-user keyset, no longer an integer.
+const BAD_CURSOR: &str = "cursor is invalid";
 const BAD_LIMIT: &str = "limit must be an integer";
 const CAP: &str = "You can save at most 1000 posts";
 
@@ -455,7 +456,9 @@ async fn saved_posts_list_order_paging_and_cursor() {
     let p2 = list(&t, &mia, &format!("?limit=2&cursor={c1}")).await;
     assert_eq!(item_ids(&p2), order[2..4]);
     let c2 = s(&p2["nextCursor"]);
-    assert!(c2.parse::<i64>().unwrap() < c1.parse::<i64>().unwrap());
+    assert_ne!(c1, c2);
+    // No integer (no global row id) in the cursor.
+    assert!(c1.parse::<i64>().is_err() && c2.parse::<i64>().is_err());
     let p3 = list(&t, &mia, &format!("?limit=2&cursor={c2}")).await;
     assert_eq!(item_ids(&p3), order[4..]);
     assert_eq!(p3["nextCursor"], Value::Null);
@@ -473,6 +476,8 @@ async fn saved_posts_list_order_paging_and_cursor() {
         ("?cursor=0", BAD_CURSOR),
         ("?cursor=-1", BAD_CURSOR),
         ("?cursor=x", BAD_CURSOR),
+        // An old (pre-review-18) integer cursor.
+        ("?cursor=42", BAD_CURSOR),
         ("?limit=x", BAD_LIMIT),
     ] {
         let r = t
@@ -488,6 +493,109 @@ async fn saved_posts_list_order_paging_and_cursor() {
     // Only the caller's saves.
     let empty_page = list(&t, &kai, "").await;
     assert_eq!(empty_page, json!({ "items": [], "nextCursor": null }));
+}
+
+/// Review 18 L1: rows with equal `savedAt` page by post id (descending), each exactly once, at
+/// every page size, and a cursor taken inside a tie resumes inside it.
+#[tokio::test]
+async fn equal_saved_at_ties_page_correctly() {
+    let t = setup().await;
+    let (mia, mia_id) = t.register("mia").await;
+    let (_, kai_id) = t.register("kai").await;
+    // 7 posts; saves in three timestamp groups: {t1: p0 p1 p2 p3}, {t2: p4 p5}, {t3: p6}.
+    exec(
+        &t,
+        "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 6) \
+         INSERT INTO posts (id, author_id, body, created_at) \
+         SELECT 'tie' || i, ?1, 'post ' || i, '2026-04-01T00:00:00.000Z' FROM n",
+        &[&kai_id],
+    )
+    .await;
+    exec(
+        &t,
+        "INSERT INTO post_saves (user_id, post_id, created_at) \
+         SELECT ?1, id, CASE WHEN id IN ('tie0', 'tie1', 'tie2', 'tie3') \
+           THEN '2026-05-01T00:00:00.001Z' \
+           WHEN id IN ('tie4', 'tie5') THEN '2026-05-01T00:00:00.002Z' \
+           ELSE '2026-05-01T00:00:00.003Z' END FROM posts ORDER BY id DESC",
+        &[&mia_id],
+    )
+    .await;
+    let want = ["tie6", "tie5", "tie4", "tie3", "tie2", "tie1", "tie0"];
+    assert_eq!(item_ids(&list(&t, &mia, "").await), want);
+    for limit in 1..=7 {
+        let mut got = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut pages = 0;
+        loop {
+            let q = match &cursor {
+                Some(c) => format!("?limit={limit}&cursor={c}"),
+                None => format!("?limit={limit}"),
+            };
+            let page = list(&t, &mia, &q).await;
+            let ids = item_ids(&page);
+            assert!(ids.len() <= limit, "limit {limit}: {page}");
+            got.extend(ids);
+            pages += 1;
+            match &page["nextCursor"] {
+                Value::Null => break,
+                c => cursor = Some(s(c)),
+            }
+            assert!(pages <= 7, "limit {limit}: no progress");
+        }
+        assert_eq!(got, want, "limit {limit}");
+        assert_eq!(pages, want.len().div_ceil(limit), "limit {limit}");
+    }
+    // A cursor inside the big tie (after tie3) skips nothing when tie2 is unsaved meanwhile,
+    // and still works after the cursor's own row (tie3) is unsaved.
+    let p1 = list(&t, &mia, "?limit=4").await;
+    assert_eq!(item_ids(&p1), want[..4]);
+    let c = s(&p1["nextCursor"]);
+    saved_is(&unsave(&t, Some(&mia), "tie3").await, false);
+    saved_is(&unsave(&t, Some(&mia), "tie2").await, false);
+    let p2 = list(&t, &mia, &format!("?limit=4&cursor={c}")).await;
+    assert_eq!(item_ids(&p2), ["tie1", "tie0"]);
+    assert_eq!(p2["nextCursor"], Value::Null);
+}
+
+/// Review 18 L1: saves in quick succession get strictly increasing `savedAt`, so the list
+/// order is the save order; and a user's cursors don't change with anyone else's save volume.
+#[tokio::test]
+async fn saved_at_is_increasing_and_cursors_reveal_nothing_global() {
+    let t = setup().await;
+    let (mia, mia_id) = t.register("mia").await;
+    let (kai, _) = t.register("kai").await;
+    let mut ids = Vec::new();
+    for i in 0..6 {
+        ids.push(post(&t, &kai, &format!("post {i}")).await);
+    }
+    for id in &ids[..3] {
+        saved_is(&save(&t, Some(&mia), id).await, true);
+    }
+    let ats: Vec<String> =
+        sqlx::query_scalar("SELECT created_at FROM post_saves WHERE user_id = ? ORDER BY id")
+            .bind(&mia_id)
+            .fetch_all(&t.state.db)
+            .await
+            .unwrap();
+    assert!(ats.windows(2).all(|w| w[0] < w[1]), "{ats:?}");
+    let before = list(&t, &mia, "?limit=1").await;
+    // Kai saves (and unsaves) a lot; Mia's pages and cursors are unchanged.
+    for _ in 0..3 {
+        for id in &ids {
+            saved_is(&save(&t, Some(&kai), id).await, true);
+        }
+        for id in &ids {
+            saved_is(&unsave(&t, Some(&kai), id).await, false);
+        }
+    }
+    let after = list(&t, &mia, "?limit=1").await;
+    assert_eq!(before, after);
+    let c = s(&after["nextCursor"]);
+    assert_eq!(
+        item_ids(&list(&t, &mia, &format!("?limit=5&cursor={c}")).await),
+        [ids[1].clone(), ids[0].clone()]
+    );
 }
 
 #[tokio::test]
@@ -583,9 +691,10 @@ async fn a_post_deleted_between_the_reads_is_skipped() {
             .execute(&mut *conn)
             .await
             .unwrap();
+        // The ghost ties with `a` on savedAt; `ghost` > any UUID, so it sorts before `a`.
         sqlx::query(
             "INSERT INTO post_saves (user_id, post_id, created_at) \
-             VALUES (?, 'ghost', '2026-01-01T00:00:00.000Z')",
+             SELECT user_id, 'ghost', created_at FROM post_saves WHERE user_id = ?",
         )
         .bind(&mia_id)
         .execute(&mut *conn)
@@ -600,8 +709,17 @@ async fn a_post_deleted_between_the_reads_is_skipped() {
     // Rows newest first: b, ghost, a. Page 1 of 2 holds b and the ghost (skipped).
     let p1 = list(&t, &mia, "?limit=2").await;
     assert_eq!(item_ids(&p1), [b]);
-    let rows = save_rows(&t, &mia_id).await;
-    assert_eq!(s(&p1["nextCursor"]), rows[1].0.to_string());
+    let ghost_at: String = sqlx::query_scalar(
+        "SELECT created_at FROM post_saves WHERE user_id = ? AND post_id = 'ghost'",
+    )
+    .bind(&mia_id)
+    .fetch_one(&t.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        s(&p1["nextCursor"]),
+        webgame_server::routes::saved_posts::encode_cursor(&ghost_at, "ghost")
+    );
     let p2 = list(
         &t,
         &mia,
@@ -708,7 +826,7 @@ fn position(plan: &[String], pred: impl Fn(&str) -> bool, label: &str) -> usize 
 async fn f055_query_plans_with_statistics() {
     use webgame_server::routes::posts::{MY_SAVES_SQL, POST_SELECT, user_posts_page_sql};
     use webgame_server::routes::saved_posts::{
-        SAVE_COUNT_SQL, SAVE_EXISTS_SQL, SAVE_INSERT_SQL, SAVED_PAGE_SQL, UNSAVE_SQL,
+        FIRST_PAGE, SAVE_COUNT_SQL, SAVE_EXISTS_SQL, SAVE_INSERT_SQL, SAVED_PAGE_SQL, UNSAVE_SQL,
         saved_posts_batch_sql,
     };
 
@@ -769,7 +887,7 @@ async fn f055_query_plans_with_statistics() {
             let plan = plan_of(conn, SAVE_COUNT_SQL, &[B::S(user)]).await;
             contains(
                 &plan,
-                "COVERING INDEX idx_post_saves_user_id (user_id=?)",
+                "COVERING INDEX idx_post_saves_user_created (user_id=?)",
                 &label,
             );
             no_scan(&plan, &[], &label);
@@ -800,15 +918,25 @@ async fn f055_query_plans_with_statistics() {
             assert!(j < s_probe, "{label}: {plan:?}");
             no_scan(&plan, &["s"], &label);
 
-            // The list page: an index range in id order, no sort.
-            for cursor in [i64::MAX, 59500, 1] {
-                let plan =
-                    plan_of(conn, SAVED_PAGE_SQL, &[B::S(user), B::I(cursor), B::I(21)]).await;
+            // The list page: a range of the per-user keyset index, no sort.
+            for (at, after) in [
+                FIRST_PAGE,
+                ("2026-06-01T00:10:00.000Z", "p170"),
+                ("2026-05-01T00:00:00.000Z", "p0"),
+            ] {
+                let plan = plan_of(
+                    conn,
+                    SAVED_PAGE_SQL,
+                    &[B::S(user), B::S(at), B::S(after), B::I(21)],
+                )
+                .await;
                 assert!(
-                    has(&plan, |d| d
-                        .contains("idx_post_saves_user_id (user_id=? AND rowid<?)")
-                        || d.contains("idx_post_saves_user_id (user_id=? AND id<?)")),
-                    "{label} cursor {cursor}: {plan:?}"
+                    has(&plan, |d| {
+                        d.contains(
+                        "COVERING INDEX idx_post_saves_user_created (user_id=? AND (created_at,post_id)<(?,?))"
+                    )
+                    }),
+                    "{label} cursor {at} {after}: {plan:?}"
                 );
                 assert!(
                     !has(&plan, |d| d.contains("TEMP B-TREE")),

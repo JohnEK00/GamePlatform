@@ -972,7 +972,7 @@ type EditPostRow = (String, String, String, Option<String>);
 /// (422; empty allowed when the post has images) → image list rules (422) → one
 /// `BEGIN IMMEDIATE` transaction: row re-read (404 / window 422) → `baseEditedAt` (409) → listed
 /// ids among the post's images (422) → no-op (200 as stored, rolled back) → body and changed
-/// alts written, `edited_at` = now, mentions re-resolved when the body changed → commit. After
+/// alts written, `edited_at` = max(now, stored + 1 ms), mentions re-resolved when the body changed → commit. After
 /// the commit: the mention diff's notifications and withdrawals, the preview cache cleared.
 pub async fn edit_post(
     State(state): State<AppState>,
@@ -1056,10 +1056,12 @@ pub async fn edit_post(
         drop(tx);
         return Ok(Json(load_post(&state, &id, Some(&user.id)).await?));
     }
+    // Strictly after the stored stamp, so an editor holding the previous `editedAt` always
+    // conflicts, even for two edits in one millisecond.
     sqlx::query(UPDATE_POST_SQL)
         .bind(&id)
         .bind(&body)
-        .bind(notif::stamp(now))
+        .bind(notif::stamp_after(now, edited_at.as_deref()))
         .execute(&mut *tx)
         .await?;
     for (image_id, alt) in &changed_alts {

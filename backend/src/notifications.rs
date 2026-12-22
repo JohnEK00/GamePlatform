@@ -182,6 +182,20 @@ pub fn stamp(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
+/// [`stamp`] of `max(now, prev + 1 ms)`: a stamp strictly after `prev` (a stored [`stamp`]), so
+/// two writes in one millisecond, or a write whose `now` was read before it waited for the write
+/// lock, still get increasing stamps. Used for `editedAt` (posts, replies, comments) and a
+/// save's `savedAt`. An unparsable `prev` is ignored.
+pub fn stamp_after(now: DateTime<Utc>, prev: Option<&str>) -> String {
+    let next = prev
+        .and_then(|p| DateTime::parse_from_rfc3339(p).ok())
+        .map(|p| p.with_timezone(&Utc) + Duration::milliseconds(1));
+    match next {
+        Some(next) if next > now => stamp(next),
+        _ => stamp(now),
+    }
+}
+
 /// How [`notify`] deduplicates (ARCHITECTURE § F018 "Write path").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dedupe {
@@ -1356,7 +1370,8 @@ pub fn parse_positive_id(s: &str) -> Option<i64> {
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-fn b64url_encode(data: &[u8]) -> String {
+/// Base64url without padding (the opaque cursor encoding; also F055 saved posts).
+pub fn b64url_encode(data: &[u8]) -> String {
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for chunk in data.chunks(3) {
         let b = [
@@ -1373,7 +1388,8 @@ fn b64url_encode(data: &[u8]) -> String {
     out
 }
 
-fn b64url_decode(s: &str) -> Option<Vec<u8>> {
+/// The inverse of [`b64url_encode`]; `None` when malformed, empty or over 256 characters.
+pub fn b64url_decode(s: &str) -> Option<Vec<u8>> {
     if s.is_empty() || s.len() % 4 == 1 || s.len() > 256 {
         return None;
     }
@@ -2027,6 +2043,35 @@ pub async fn list_page(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stamp_after_is_strictly_after_the_previous_stamp() {
+        let at = |s: &str| DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc);
+        let now = at("2026-12-22T10:00:00.500Z");
+        // No previous stamp, an older one, or garbage: now.
+        for prev in [None, Some("2026-12-22T09:00:00.000Z"), Some("nope")] {
+            assert_eq!(
+                stamp_after(now, prev),
+                "2026-12-22T10:00:00.500Z",
+                "{prev:?}"
+            );
+        }
+        // Same millisecond, or a clock behind the stored stamp: previous + 1 ms.
+        assert_eq!(
+            stamp_after(now, Some("2026-12-22T10:00:00.500Z")),
+            "2026-12-22T10:00:00.501Z"
+        );
+        assert_eq!(
+            stamp_after(now, Some("2026-12-22T10:00:01.999Z")),
+            "2026-12-22T10:00:02.000Z"
+        );
+        // Sub-millisecond `now` truncates like `stamp`, and is still after `prev`.
+        let fine = at("2026-12-22T10:00:00.501900Z");
+        assert_eq!(
+            stamp_after(fine, Some("2026-12-22T10:00:00.500Z")),
+            "2026-12-22T10:00:00.501Z"
+        );
+    }
 
     #[test]
     fn base64url_round_trip() {

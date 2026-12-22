@@ -151,6 +151,96 @@ describe("SavedPostsPage: Load more", () => {
   });
 });
 
+describe("SavedPostsPage: refill when no card is left (review 18 M1)", () => {
+  const ids = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, k) => `p${from + k}`);
+
+  async function unsave(id: string) {
+    const btn = moreOf(id)!;
+    fireEvent.click(btn);
+    const menu = document.getElementById(btn.getAttribute("aria-controls")!)!;
+    await act(async () => {
+      fireEvent.click(within(menu).getByRole("menuitem", { name: "Unsave post by Kai" }));
+    });
+  }
+
+  it("25 saves: unsaving all 20 loaded cards shows the remaining 5 without a reload; focus on the first new card", async () => {
+    const { list } = await setup([pageOf(ids(1, 20).map((id) => item(id)), "c1"), pageOf(ids(21, 25).map((id) => item(id)), null)]);
+    expect(cardIds()).toEqual(ids(1, 20));
+    for (const id of ids(1, 20)) await unsave(id);
+    await waitFor(() => expect(cardIds()).toEqual(ids(21, 25)));
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(list.mock.calls[1][0]).toEqual({ cursor: "c1", limit: 20 });
+    expect(screen.queryByRole("heading", { level: 2, name: "No saved posts yet" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(moreOf("p21")));
+  });
+
+  it("while the refill loads: a polite Loading saved posts status, no empty state and no Load more", async () => {
+    const d = deferred<Page>();
+    await setup([pageOf([item("p1")], "c1"), d.promise]);
+    await unsave("p1");
+    expect(screen.getByText("Loading saved posts").getAttribute("role")).toBe("status");
+    expect(screen.queryByRole("heading", { level: 2, name: "No saved posts yet" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+    expect(document.activeElement).toBe(h1());
+    await act(async () => d.resolve(pageOf([item("p2")], "c2")));
+    expect(cardIds()).toEqual(["p2"]);
+    expect(document.activeElement).toBe(moreOf("p2"));
+    expect(screen.getByRole("button", { name: "Load more" })).toBeTruthy();
+  });
+
+  it("the refill finds nothing more: the empty state, with focus on its heading", async () => {
+    const { list } = await setup([pageOf([item("p1")], "c1"), pageOf([], null)]);
+    await unsave("p1");
+    const h2 = await screen.findByRole("heading", { level: 2, name: "No saved posts yet" });
+    expect(list).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(document.activeElement).toBe(h2));
+  });
+
+  it("a first page that is empty but has a cursor: the next page is shown", async () => {
+    const { list } = await setup([pageOf([], "c1"), pageOf([item("p1"), item("p2")], null)]);
+    await waitFor(() => expect(cardIds()).toEqual(["p1", "p2"]));
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(list.mock.calls[1][0]).toEqual({ cursor: "c1", limit: 20 });
+    expect(screen.queryByRole("heading", { level: 2, name: "No saved posts yet" })).toBeNull();
+  });
+
+  it("empty pages keep being skipped while the cursor advances", async () => {
+    const { list } = await setup([pageOf([], "c1"), pageOf([], "c2"), pageOf([item("p1")], null)]);
+    await waitFor(() => expect(cardIds()).toEqual(["p1"]));
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(list.mock.calls[2][0]).toEqual({ cursor: "c2", limit: 20 });
+  });
+
+  it("a cursor that doesn't advance stops the refill and offers Retry (no loop)", async () => {
+    const { list } = await setup([pageOf([], "c1"), pageOf([], "c1")]);
+    await screen.findByText("Couldn't load more posts.");
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("heading", { level: 2, name: "No saved posts yet" })).toBeNull();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it("a refill failure shows Retry, which loads the page", async () => {
+    const { list } = await setup([pageOf([], "c1"), new ApiError("internal", "Boom", 500), pageOf([item("p1")], null)]);
+    await screen.findByText("Couldn't load more posts.");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    });
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(list.mock.calls[2][0]).toEqual({ cursor: "c1", limit: 20 });
+    expect(cardIds()).toEqual(["p1"]);
+  });
+
+  it("truly empty (no cursor): the empty state and a single request", async () => {
+    const { list } = await setup([pageOf([], null)]);
+    expect(screen.getByRole("heading", { level: 2, name: "No saved posts yet" })).toBeTruthy();
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("SavedPostsPage: removing and Undo", () => {
   const three = () => pageOf([item("p1", { author: kaiRef }), item("p2", { author: kaiRef }), item("p3", { author: kaiRef })]);
 
