@@ -59,8 +59,11 @@ export type AttachDialogProps = {
 
 type SearchState<T> = { q: string; items: T[] | null; error: unknown; loading: boolean };
 
-/** A debounced search: 300 ms after the last change, earlier requests aborted. An empty query does nothing. */
-function usePickerSearch<T>(q: string, run: (q: string, signal: AbortSignal) => Promise<Page<T>>): SearchState<T> & { retry: () => void } {
+/**
+ * A debounced search: 300 ms after the last change, earlier requests aborted. An empty query does nothing.
+ * Also used by the F047 Home picks page.
+ */
+export function usePickerSearch<T>(q: string, run: (q: string, signal: AbortSignal) => Promise<Page<T>>): SearchState<T> & { retry: () => void } {
   const [state, setState] = useState<SearchState<T>>({ q: "", items: null, error: null, loading: false });
   const [tick, setTick] = useState(0);
   const runRef = useRef(run);

@@ -4,6 +4,7 @@ import type { Game, Screenshot } from "../api/types";
 import { useApi } from "../context/config";
 import { useAuth } from "../context/auth";
 import { useToast } from "../context/toast";
+import { postShareScreenshotPath, SHARE_AS_POST_LABEL } from "../screenshotShare";
 import { errorMessage, formatDate, gameScreenshotsPath, timeAgo } from "../util";
 import { ConfirmDialog, UserLink } from "./common";
 import { ReportButton } from "./Report";
@@ -137,6 +138,12 @@ export function ScreenshotLightbox<T extends Screenshot = Screenshot>({
           {showGameLink && (
             <Link className="pf-btn pf-btn--sm" to={gameScreenshotsPath(s.gameId)}>
               View on game page
+            </Link>
+          )}
+          {/* F051 section 0.7: the author only; the navigation unmounts the lightbox with its page. */}
+          {user && user.id === s.author.id && (
+            <Link className="pf-btn pf-btn--sm" to={postShareScreenshotPath(user.username, s.id)}>
+              {SHARE_AS_POST_LABEL}
             </Link>
           )}
           <a className="pf-btn pf-btn--sm" href={fullUrl} target="_blank" rel="noopener">

@@ -77,6 +77,11 @@ import type {
   TagCount,
   TagPostsPage,
   TagSuggestions,
+  ShareScreenshotRequest,
+  ScreenshotPostImage,
+  HomeFeatured,
+  AdminHomePicks,
+  HomePicksRequest,
   UpdateGameRequest,
   UpdateMeRequest,
   UploadProgress,
@@ -1059,6 +1064,31 @@ export class ApiClient {
   /** Signed in. Up to 8 game tags starting with `q` (an optional leading `#`, then 1-24 of `[A-Za-z0-9_-]`). */
   tagSuggestions(q: string, signal?: AbortSignal): Promise<TagSuggestions> {
     return this.request(`/api/tag-suggestions?q=${encodeURIComponent(q)}`, { signal });
+  }
+
+  // ---------- F051: share a screenshot as a post ----------
+  /**
+   * Signed in. Copies one of the caller's own screenshots into a pending post image (the F038 rules: 24 h, the
+   * pending cap, `Limit::PostImage`). 201 `ScreenshotPostImage`; 404 `Screenshot not found`; 422; 429; 503 busy.
+   */
+  postImageFromScreenshot(screenshotId: string, signal?: AbortSignal): Promise<ScreenshotPostImage> {
+    const body: ShareScreenshotRequest = { screenshotId };
+    return this.request("/api/post-images/from-screenshot", { method: "POST", json: body, signal });
+  }
+
+  // ---------- F047: curated home picks ----------
+  /** Public. The home Featured block: visible picks in place order, then top-rated games (0-4 items). */
+  homeFeatured(signal?: AbortSignal): Promise<HomeFeatured> {
+    return this.request("/api/home/featured", { signal });
+  }
+  /** Admin. Every saved pick in position order, hidden (unpublished) ones included. */
+  adminHomePicks(signal?: AbortSignal): Promise<AdminHomePicks> {
+    return this.request("/api/admin/home-picks", { signal });
+  }
+  /** Admin. Replaces the picks (0-4 game ids, in display order; `[]` clears). 200 with the saved list. */
+  putAdminHomePicks(gameIds: string[]): Promise<AdminHomePicks> {
+    const body: HomePicksRequest = { gameIds };
+    return this.request("/api/admin/home-picks", { method: "PUT", json: body });
   }
 }
 

@@ -1395,3 +1395,54 @@ export type TagPostsPage = {
 
 /** F054: `GET /api/tag-suggestions?q=` (at most 8 items; `count` = published games carrying the tag). */
 export type TagSuggestions = { items: TagCount[] };
+
+// ---------- F051: share a screenshot as a post ----------
+
+/** F051: `POST /api/post-images/from-screenshot` body. */
+export type ShareScreenshotRequest = {
+  /** 1-100 characters; one of the caller's own screenshots. */
+  screenshotId: string;
+};
+
+/** F051: 201 of `POST /api/post-images/from-screenshot`: a pending post image copied from a screenshot. */
+export type ScreenshotPostImage = PostImageUpload & {
+  /** The screenshot's caption when it passes the F038 alt rules, else "". Not stored: send it in `CreatePostImageRef.alt`. */
+  alt: string;
+  /** The screenshot's game when it is published now, else null. */
+  gameId: string | null;
+};
+
+// ---------- F047: curated home picks ----------
+
+/** F047: "pick" = chosen by an admin; "topRated" = filled from the sort=top order. */
+export type HomeFeaturedSource = "pick" | "topRated";
+
+/** F047: one item of the home Featured block. */
+export type HomeFeaturedItem = {
+  /** Always a published game. */
+  game: GameSummary;
+  source: HomeFeaturedSource;
+};
+
+/** F047: `GET /api/home/featured` (0-4 items: visible picks in place order, then top-rated games). */
+export type HomeFeatured = { items: HomeFeaturedItem[] };
+
+/** F047: one saved pick (admins only). */
+export type HomePick = {
+  /** Published or not. */
+  game: GameSummary;
+  /** 0-3, the place on the home page (0 = first). */
+  position: number;
+  /** False while the game is unpublished (hidden from the home page, kept). */
+  visible: boolean;
+  /** RFC3339 millis Z; kept when the list is reordered. */
+  pickedAt: string;
+  /** The admin who added it; null after that account is deleted. */
+  pickedBy: UserRef | null;
+};
+
+/** F047: `GET`/`PUT /api/admin/home-picks` (0-4 items, in position order). */
+export type AdminHomePicks = { items: HomePick[] };
+
+/** F047: `PUT /api/admin/home-picks` body: 0-4 game ids in display order; `[]` clears every pick. */
+export type HomePicksRequest = { gameIds: string[] };

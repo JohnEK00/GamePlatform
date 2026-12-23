@@ -13,6 +13,7 @@ pub mod files;
 pub mod follows;
 pub mod games;
 pub mod history;
+pub mod home;
 pub mod mentions;
 pub mod notifications;
 pub mod play;
@@ -128,6 +129,12 @@ pub fn api_router() -> Router<AppState> {
         .route(
             "/post-images",
             post(post_images::upload_post_image).layer(image_limit),
+        )
+        // F051: share one of your screenshots as a pending post image (JSON, no multipart
+        // layer); static, so it wins over `/post-images/{id}`.
+        .route(
+            "/post-images/from-screenshot",
+            post(post_images::share_screenshot),
         )
         .route("/post-images/{id}", delete(post_images::delete_post_image))
         .route(
@@ -348,6 +355,11 @@ pub fn api_router() -> Router<AppState> {
             "/admin/reports/{id}/resolve",
             post(reports::admin_resolve_report),
         )
+        // F047 curated home picks (admin, no rate limit)
+        .route(
+            "/admin/home-picks",
+            get(home::admin_get_home_picks).put(home::admin_put_home_picks),
+        )
         .route("/tags", get(tags::list_tags))
         // F036 tag pages: public collections featuring a tag's games (public; the shared
         // `Limit::Search` bucket and the search gate, like search).
@@ -363,6 +375,9 @@ pub fn api_router() -> Router<AppState> {
         .route("/creators", get(creators::list_creators))
         // F032 creator of the day (public, no rate limit)
         .route("/creators/spotlight", get(creators::get_spotlight))
+        // F047 the home page's Featured block: staff picks, then top-rated (public, no rate
+        // limit)
+        .route("/home/featured", get(home::get_home_featured))
         .fallback(api_not_found)
 }
 

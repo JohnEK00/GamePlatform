@@ -8,6 +8,7 @@ import { useAuth } from "../context/auth";
 import { useToast } from "../context/toast";
 import { ConfirmDialog, EmptyState, ErrorState, Pagination, Skeleton, UserLink } from "../components/common";
 import { PageHeader } from "../components/PageHeader";
+import { HOME_PICKS_PATH, HOME_PICKS_TITLE } from "../homePicks";
 import { REPORT_REASONS } from "../components/Report";
 import { postPath, postReplyPath } from "../posts";
 import { TabPanel, Tabs } from "../components/Tabs";
@@ -310,6 +311,11 @@ export function AdminPage() {
         className="pf-pagehead--row"
         title="Moderation"
         description="Review reported games, comments, screenshots, collections and profiles."
+        actions={
+          <Link className="pf-btn pf-btn--ghost pf-btn--sm" to={HOME_PICKS_PATH}>
+            {HOME_PICKS_TITLE}
+          </Link>
+        }
       />
       <Tabs
         id={STATUS_TABS_ID}

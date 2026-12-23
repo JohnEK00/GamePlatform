@@ -17,7 +17,7 @@ import {
 } from "react";
 import { useSearchParams } from "react-router-dom";
 import { isApiError, type ApiClient } from "../api/client";
-import type { CreatePostRequest, Post, PostAttachment, PostImageUpload } from "../api/types";
+import type { CreatePostRequest, Post, PostAttachment, PostImageUpload, ScreenshotPostImage } from "../api/types";
 import { useAuth } from "../context/auth";
 import { useApi } from "../context/config";
 import { useToast } from "../context/toast";
@@ -44,12 +44,14 @@ import {
   validatePostBody,
   type PostAttachRef,
 } from "../posts";
+import { FROM_SCREENSHOTS_LABEL, SCREENSHOT_PARAM, SHOT_TILE_ADDING } from "../screenshotShare";
 import { errorMessage, scrollBehavior } from "../util";
 import { AltTextDialog } from "./AltTextDialog";
 import { AttachDialog, type Attached } from "./AttachDialog";
 import { Alert, Spinner } from "./common";
 import { describedBy, useMentionAutocomplete } from "./MentionAutocomplete";
 import { PostAttachmentCard } from "./PostAttachmentCard";
+import { ScreenshotPickerDialog, type PickedScreenshot } from "./ScreenshotPickerDialog";
 
 /** Re-exported for compatibility (the text lives in `posts.ts` since F038). */
 export { POST_COMPOSER_HINT };
@@ -60,6 +62,7 @@ const DOT = String.fromCodePoint(0xb7);
 const CROSS = String.fromCodePoint(0x2715);
 const FRAME = String.fromCodePoint(0x1f5bc);
 const CLIP = String.fromCodePoint(0x1f4ce);
+const CAMERA = String.fromCodePoint(0x1f4f7);
 const NBSP = String.fromCodePoint(0xa0);
 
 /** Draft save delay after the last change (ms). */
@@ -76,6 +79,11 @@ export type PostComposerProps = {
   onPosted?: (post: Post) => void;
   /** F030 section 0.12: an attachment from `?attach=`; the composer loads the target itself. Null = none. */
   initialAttach?: PostAttachRef | null;
+  /**
+   * F051 section 0.7: a screenshot id from `?screenshot=`: added as an image once the signed-in user is known, then
+   * the parameter is removed from the URL. Null = none.
+   */
+  initialScreenshot?: string | null;
   /** The textarea (e.g. a focus target after the last post was deleted). */
   textareaRef?: Ref<HTMLTextAreaElement>;
 };
@@ -90,10 +98,16 @@ function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
 
 export type PostImageTileState = "queued" | "uploading" | "ready" | "failed";
 
+/** F051 section 0.6: where a tile's image comes from: a local file (uploaded) or one of your screenshots (copied by the server). */
+export type PostImageTileSource = { kind: "file"; file: File } | { kind: "screenshot"; screenshotId: string; thumbUrl: string | null };
+
 /** One image of the composer (spec section 0.11 "Tiles"). */
 export type PostImageTile = {
   key: string;
-  file: File;
+  /** The file of a file tile; null for a screenshot tile (F051). New code reads `source`. */
+  file: File | null;
+  /** F051: the tile's source. */
+  source: PostImageTileSource;
   state: PostImageTileState;
   /** 0-100 while uploading. */
   progress: number;
@@ -111,6 +125,11 @@ export type PostImageUploads = {
   tiles: PostImageTile[];
   /** Adds files in order; returns the first problem message (the files that fit are still added), or null. */
   add: (files: File[]) => string | null;
+  /**
+   * F051 section 0.6: adds screenshot tiles in order (the server copies each one). Returns `POST_IMAGES_FULL_MESSAGE`
+   * when some don't fit (the ones that fit are still added), or null.
+   */
+  addScreenshots: (items: { id: string; thumbUrl: string | null }[]) => string | null;
   /** Removes a tile; a `ready` one is deleted on the server, an `uploading` one once its upload resolves. */
   remove: (key: string) => void;
   retry: (key: string) => void;
@@ -152,6 +171,9 @@ function createObjectUrl(file: Blob): string | null {
   }
 }
 
+/** A fresh object URL for a file tile's preview (screenshot tiles have none). */
+const tileObjectUrl = (t: PostImageTile): string | null => t.objectUrl ?? (t.source.kind === "file" ? createObjectUrl(t.source.file) : null);
+
 function revokeObjectUrl(url: string | null) {
   if (!url) return;
   try {
@@ -172,7 +194,12 @@ function revokeObjectUrl(url: string | null) {
  */
 export function usePostImageUploads(
   api: ApiClient,
-  events: { onUploaded?: (k: number) => void; onFailed?: (k: number, message: string) => void } = {},
+  events: {
+    onUploaded?: (k: number) => void;
+    onFailed?: (k: number, message: string) => void;
+    /** F051: a screenshot tile is ready (`res` is the server's answer). */
+    onShared?: (screenshotId: string, res: ScreenshotPostImage) => void;
+  } = {},
   opts: { userId?: string } = {},
 ): PostImageUploads {
   const [tiles, setTiles] = useState<PostImageTile[]>([]);
@@ -298,7 +325,7 @@ export function usePostImageUploads(
       setTiles((list) =>
         list.map((t) =>
           keys.has(t.key) && t.upload
-            ? { ...t, state: "queued", progress: 0, upload: null, error: "", objectUrl: t.objectUrl ?? createObjectUrl(t.file) }
+            ? { ...t, state: "queued", progress: 0, upload: null, error: "", objectUrl: tileObjectUrl(t) }
             : t,
         ),
       );
@@ -320,13 +347,17 @@ export function usePostImageUploads(
     running.current = key;
     update(key, { state: "uploading", progress: 0, error: "" });
     const position = () => tilesRef.current.findIndex((t) => t.key === key) + 1;
-    api
-      .uploadPostImage(next.file, (p) => {
-        if (removed.current.has(key) || !mounted.current) return;
-        const pct = Math.max(0, Math.min(100, Math.round((Number(p?.fraction) || 0) * 100)));
-        update(key, { progress: pct });
-      })
-      .then(
+    const source = next.source;
+    // F051 section 0.6: both kinds share the queue; a screenshot tile asks the server to copy it (no progress).
+    const request: Promise<PostImageUpload> =
+      source.kind === "screenshot"
+        ? api.postImageFromScreenshot(source.screenshotId)
+        : api.uploadPostImage(source.file, (p) => {
+            if (removed.current.has(key) || !mounted.current) return;
+            const pct = Math.max(0, Math.min(100, Math.round((Number(p?.fraction) || 0) * 100)));
+            update(key, { progress: pct });
+          });
+    request.then(
         (res) => {
           running.current = null;
           const id = res && typeof res.id === "string" ? res.id : null;
@@ -339,8 +370,23 @@ export function usePostImageUploads(
           if (id) heldIds.add(id);
           const tile = tilesRef.current.find((t) => t.key === key);
           revokeObjectUrl(tile?.objectUrl ?? null);
-          update(key, { state: "ready", progress: 100, upload: res, objectUrl: null });
-          eventsRef.current.onUploaded?.(position());
+          if (source.kind === "screenshot") {
+            const raw = res as Partial<ScreenshotPostImage>;
+            const shared: ScreenshotPostImage = {
+              ...res,
+              alt: typeof raw.alt === "string" ? raw.alt : "",
+              gameId: typeof raw.gameId === "string" && raw.gameId ? raw.gameId : null,
+            };
+            // The caption is the default description; one typed earlier (before an expiry and Retry) wins.
+            setTiles((list) =>
+              list.map((t) => (t.key === key ? { ...t, state: "ready", progress: 100, upload: res, objectUrl: null, alt: t.alt || shared.alt } : t)),
+            );
+            eventsRef.current.onUploaded?.(position());
+            eventsRef.current.onShared?.(source.screenshotId, shared);
+          } else {
+            update(key, { state: "ready", progress: 100, upload: res, objectUrl: null });
+            eventsRef.current.onUploaded?.(position());
+          }
           // Finished while the page was hidden: treat it as the pagehide would have.
           if (id && hidden.current) {
             requeue.current.add(key);
@@ -379,7 +425,48 @@ export function usePostImageUploads(
       }
       room--;
       tileSeq += 1;
-      accepted.push({ key: `t${tileSeq}`, file, state: "queued", progress: 0, objectUrl: createObjectUrl(file), upload: null, error: "", alt: "" });
+      accepted.push({
+        key: `t${tileSeq}`,
+        file,
+        source: { kind: "file", file },
+        state: "queued",
+        progress: 0,
+        objectUrl: createObjectUrl(file),
+        upload: null,
+        error: "",
+        alt: "",
+      });
+    }
+    if (accepted.length) {
+      tilesRef.current = [...tilesRef.current, ...accepted];
+      setTiles((list) => [...list, ...accepted]);
+    }
+    return problem;
+  }, []);
+
+  const addScreenshots = useCallback((items: { id: string; thumbUrl: string | null }[]): string | null => {
+    let problem: string | null = null;
+    const accepted: PostImageTile[] = [];
+    let room = POST_IMAGES_MAX - tilesRef.current.length;
+    for (const item of items) {
+      if (!item || typeof item.id !== "string" || !item.id) continue;
+      if (room <= 0) {
+        problem ??= POST_IMAGES_FULL_MESSAGE;
+        continue;
+      }
+      room--;
+      tileSeq += 1;
+      accepted.push({
+        key: `t${tileSeq}`,
+        file: null,
+        source: { kind: "screenshot", screenshotId: item.id, thumbUrl: typeof item.thumbUrl === "string" && item.thumbUrl ? item.thumbUrl : null },
+        state: "queued",
+        progress: 0,
+        objectUrl: null,
+        upload: null,
+        error: "",
+        alt: "",
+      });
     }
     if (accepted.length) {
       tilesRef.current = [...tilesRef.current, ...accepted];
@@ -445,18 +532,18 @@ export function usePostImageUploads(
       const tile = tilesRef.current.find((t) => t.key === key);
       if (!tile) return;
       if (tile.upload) dropServer(tile.upload.id);
-      update(key, { state: "failed", error: message, progress: 0, upload: null, objectUrl: tile.objectUrl ?? createObjectUrl(tile.file) });
+      update(key, { state: "failed", error: message, progress: 0, upload: null, objectUrl: tileObjectUrl(tile) });
     },
     [dropServer, update],
   );
 
-  return { tiles, add, remove, retry, setAlt, clear, track, expire };
+  return { tiles, add, addScreenshots, remove, retry, setAlt, clear, track, expire };
 }
 
 // ---------- The composer ----------
 
 /** F030 section 0.11 + F038 sections 0.11-0.14: the "New post" form on your own Posts section. */
-export function PostComposer({ onPosted, initialAttach = null, textareaRef }: PostComposerProps) {
+export function PostComposer({ onPosted, initialAttach = null, initialScreenshot = null, textareaRef }: PostComposerProps) {
   const api = useApi();
   const toast = useToast();
   const { user } = useAuth();
@@ -470,6 +557,7 @@ export function PostComposer({ onPosted, initialAttach = null, textareaRef }: Po
   const [error, setError] = useState<string | null>(null);
   const [draftShown, setDraftShown] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
+  const [shotsOpen, setShotsOpen] = useState(false);
   const [altFor, setAltFor] = useState<string | null>(null);
   const [status, setStatus] = useState({ text: "", seq: 0 });
   const formRef = useRef<HTMLFormElement>(null);
@@ -480,6 +568,10 @@ export function PostComposer({ onPosted, initialAttach = null, textareaRef }: Po
   const removedAt = useRef<number | null>(null);
   /** Bumped by every attachment change, so a late load can't overwrite a newer choice. */
   const attachSeq = useRef(0);
+  /** F051 section 0.4: the `?screenshot=` id whose game may be attached once its tile is ready (null = none). */
+  const shareAttachFor = useRef<string | null>(null);
+  const attachingRef = useRef(false);
+  attachingRef.current = attaching;
 
   const announce = (t: string) => setStatus((s) => ({ text: t, seq: s.seq + 1 }));
   const images = usePostImageUploads(
@@ -487,6 +579,13 @@ export function PostComposer({ onPosted, initialAttach = null, textareaRef }: Po
     {
       onUploaded: (k) => announce(`Image ${k} uploaded.`),
       onFailed: (k, message) => announce(`Image ${k} didn't upload: ${message}`),
+      onShared: (screenshotId, res) => {
+        if (shareAttachFor.current !== screenshotId) return;
+        shareAttachFor.current = null;
+        // Only with no attachment (picked, restored or loading); `?attach=` was checked when the id arrived.
+        if (!res.gameId || latest.current.attached || attachingRef.current) return;
+        loadAttach({ type: "game", id: res.gameId }, "share");
+      },
     },
     { userId },
   );
@@ -561,10 +660,12 @@ export function PostComposer({ onPosted, initialAttach = null, textareaRef }: Po
   const focusInput = () => inputRef.current?.focus();
 
   /**
-   * Loads an attachment target. `silent` (a restored draft): no message, no focus or scroll, and a failure drops the
-   * attachment and saves the draft without it. Otherwise (`?attach=`): F030 section 0.12.
+   * Loads an attachment target. `"draft"` (a restored draft): no message, no focus or scroll, and a failure drops the
+   * attachment and saves the draft without it. `"share"` (F051 section 0.4, the game of a `?screenshot=` image): no
+   * message, no focus or scroll; a failure attaches nothing. `"param"` (`?attach=`): F030 section 0.12.
    */
-  const loadAttach = (ref: PostAttachRef, silent: boolean): (() => void) => {
+  const loadAttach = (ref: PostAttachRef, mode: "draft" | "param" | "share"): (() => void) => {
+    const silent = mode !== "param";
     let alive = true;
     const seq = ++attachSeq.current;
     const current = () => alive && seq === attachSeq.current;
@@ -574,6 +675,7 @@ export function PostComposer({ onPosted, initialAttach = null, textareaRef }: Po
     if (!silent) setError(null);
     const fail = (message: string) => {
       setAttaching(false);
+      if (mode === "share") return;
       if (silent) {
         latest.current = { ...latest.current, attached: null };
         saveNow();
@@ -585,9 +687,10 @@ export function PostComposer({ onPosted, initialAttach = null, textareaRef }: Po
     const done = (a: Attached) => {
       setAttaching(false);
       setAttached(a);
-      if (silent) return;
+      if (mode === "draft") return;
       latest.current = { ...latest.current, attached: a };
       scheduleSave();
+      if (mode === "share") return;
       focusInput();
       const form = formRef.current;
       if (form && typeof form.scrollIntoView === "function") form.scrollIntoView({ block: "nearest", behavior: scrollBehavior() });
@@ -633,7 +736,7 @@ export function PostComposer({ onPosted, initialAttach = null, textareaRef }: Po
       setDraftShown(true);
     }
     const d = restored.current;
-    if (d && d.attach && !initialAttach && !latest.current.attached) return loadAttach(d.attach, true);
+    if (d && d.attach && !initialAttach && !latest.current.attached) return loadAttach(d.attach, "draft");
     // Once per user (a user switch remounts the profile page).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
@@ -642,9 +745,41 @@ export function PostComposer({ onPosted, initialAttach = null, textareaRef }: Po
   const attachKey = initialAttach ? `${initialAttach.type}:${initialAttach.id}` : null;
   useEffect(() => {
     if (!initialAttach) return;
-    return loadAttach(initialAttach, false);
+    return loadAttach(initialAttach, "param");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, attachKey]);
+
+  // F051 section 0.7: `?screenshot=` adds that screenshot once the signed-in user is known, then leaves the URL
+  // (replace), so a reload or Back doesn't add it twice. Once per id (a StrictMode re-run does nothing).
+  const shotHandled = useRef<string | null>(null);
+  useEffect(() => {
+    if (!initialScreenshot) {
+      shotHandled.current = null;
+      return;
+    }
+    if (!userId || shotHandled.current === initialScreenshot) return;
+    shotHandled.current = initialScreenshot;
+    if (images.tiles.length >= POST_IMAGES_MAX) setError(POST_IMAGES_FULL_MESSAGE);
+    else {
+      const problem = images.addScreenshots([{ id: initialScreenshot, thumbUrl: null }]);
+      if (problem) setError(problem);
+      // Section 0.4: `?attach=` wins over the screenshot's game.
+      shareAttachFor.current = initialAttach ? null : initialScreenshot;
+    }
+    setParams(
+      (prev) => {
+        if (!prev.has(SCREENSHOT_PARAM)) return prev;
+        const next = new URLSearchParams(prev);
+        next.delete(SCREENSHOT_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
+    focusInput();
+    const form = formRef.current;
+    if (form && typeof form.scrollIntoView === "function") form.scrollIntoView({ block: "nearest", behavior: scrollBehavior() });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, initialScreenshot]);
 
   // Focus after a tile was removed: the remove button now at that position, else the previous one, else Add images.
   useLayoutEffect(() => {
@@ -752,6 +887,20 @@ export function PostComposer({ onPosted, initialAttach = null, textareaRef }: Po
     fileRef.current?.click();
   };
 
+  // F051 section 0.5: the `Add images` rule for `From screenshots`.
+  const onFromScreenshots = () => {
+    if (full) {
+      setError(POST_IMAGES_FULL_MESSAGE);
+      return;
+    }
+    setShotsOpen(true);
+  };
+
+  const onScreenshotsPicked = (items: PickedScreenshot[]) => {
+    if (!items.length) return;
+    setError(images.addScreenshots(items));
+  };
+
   const removeTile = (key: string) => {
     const at = tiles.findIndex((t) => t.key === key);
     if (at < 0) return;
@@ -793,7 +942,13 @@ export function PostComposer({ onPosted, initialAttach = null, textareaRef }: Po
 
   const altTile = altFor ? tiles.find((t) => t.key === altFor) : undefined;
   const altIndex = altTile ? tiles.indexOf(altTile) + 1 : 0;
-  const previewOf = (t: PostImageTile) => (t.upload ? api.url(t.upload.thumbUrl) : t.objectUrl);
+  const previewOf = (t: PostImageTile) => {
+    if (t.upload) return api.url(t.upload.thumbUrl);
+    // F051: a screenshot tile shows the screenshot's thumbnail until ready (none from `?screenshot=`).
+    if (t.source.kind === "screenshot") return t.source.thumbUrl ? api.url(t.source.thumbUrl) : null;
+    return t.objectUrl;
+  };
+  const sharedIds = tiles.flatMap((t) => (t.source.kind === "screenshot" ? [t.source.screenshotId] : []));
 
   const form = (
     <form className="pf-panel pf-post-composer" aria-label="New post" onSubmit={onSubmit} ref={formRef} noValidate>
@@ -843,7 +998,8 @@ export function PostComposer({ onPosted, initialAttach = null, textareaRef }: Po
                 <span className="pf-post-composer__media">
                   {src ? <img src={src} alt="" /> : null}
                   {t.state === "queued" && <span className="pf-post-composer__state">{`Waiting${ELLIPSIS}`}</span>}
-                  {t.state === "uploading" && (
+                  {t.state === "uploading" && t.source.kind === "screenshot" && <span className="pf-post-composer__state">{SHOT_TILE_ADDING}</span>}
+                  {t.state === "uploading" && t.source.kind === "file" && (
                     <span className="pf-post-composer__state">
                       {`Uploading${ELLIPSIS} ${t.progress}%`}
                       <span className="pf-post-composer__progress" style={{ width: `${t.progress}%` }} aria-hidden="true" />
@@ -910,6 +1066,15 @@ export function PostComposer({ onPosted, initialAttach = null, textareaRef }: Po
           <button type="button" className="pf-btn pf-btn--ghost pf-btn--sm" aria-haspopup="dialog" onClick={() => setAttachOpen(true)}>
             <span aria-hidden="true">{CLIP}</span> {attached ? "Change attachment" : "Attach"}
           </button>
+          <button
+            type="button"
+            className="pf-btn pf-btn--ghost pf-btn--sm"
+            aria-haspopup="dialog"
+            aria-disabled={full ? "true" : undefined}
+            onClick={onFromScreenshots}
+          >
+            <span aria-hidden="true">{CAMERA}</span> {FROM_SCREENSHOTS_LABEL}
+          </button>
           <input
             ref={fileRef}
             type="file"
@@ -940,6 +1105,14 @@ export function PostComposer({ onPosted, initialAttach = null, textareaRef }: Po
       {form}
       {attachOpen && (
         <AttachDialog current={attached} onAttach={onAttachPicked} onClose={() => setAttachOpen(false)} attachedFocus={() => inputRef.current} />
+      )}
+      {shotsOpen && (
+        <ScreenshotPickerDialog
+          room={POST_IMAGES_MAX - tiles.length}
+          addedIds={sharedIds}
+          onAdd={onScreenshotsPicked}
+          onClose={() => setShotsOpen(false)}
+        />
       )}
       {altTile && (
         <AltTextDialog

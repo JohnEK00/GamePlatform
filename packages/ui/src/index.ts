@@ -849,6 +849,79 @@ export { TagPosts, TAG_POSTS_STALLED } from "./components/TagPosts";
 export type { TagPostsProps } from "./components/TagPosts";
 export type { TagPostsPage, TagSuggestions } from "./api/types";
 
+// F051: share a screenshot as a post (ScreenshotPostImage, ShareScreenshotRequest come from "./api/types")
+export {
+  SHOT_PICKER_PER_PAGE,
+  SCREENSHOT_PARAM,
+  SCREENSHOT_ID_MAX,
+  parseScreenshotParam,
+  postShareScreenshotPath,
+  isValidScreenshotPostImage,
+  isPickableScreenshot,
+  shotPickerRoomText,
+  shotPickerAddLabel,
+  shotPickerItemLabel,
+  FROM_SCREENSHOTS_LABEL,
+  SHOT_PICKER_TITLE,
+  SHOT_PICKER_LOADING,
+  SHOT_PICKER_EMPTY,
+  SHOT_PICKER_ERROR,
+  SHOT_PICKER_ADDED,
+  SHOT_TILE_ADDING,
+  SHARE_AS_POST_LABEL,
+  SCREENSHOT_SHARE_HELP_QUESTION,
+  SCREENSHOT_SHARE_HELP_ANSWER,
+} from "./screenshotShare";
+export { ScreenshotPickerDialog } from "./components/ScreenshotPickerDialog";
+export type { ScreenshotPickerDialogProps, PickedScreenshot } from "./components/ScreenshotPickerDialog";
+export type { PostImageTileSource } from "./components/PostComposer";
+export type { ScreenshotPostImage, ShareScreenshotRequest } from "./api/types";
+
+// F047: curated home picks (HomeFeatured*, HomePick, AdminHomePicks, HomePicksRequest come from "./api/types")
+export {
+  HOME_PICKS_MAX,
+  HOME_PICKS_PATH,
+  isValidHomeFeaturedItem,
+  isValidHomePick,
+  homePicksOf,
+  featuredBadge,
+  STAFF_PICK_LABEL,
+  TOP_RATED_HERO_LABEL,
+  HOME_PICKS_TITLE,
+  HOME_PICKS_DESCRIPTION,
+  HOME_PICKS_LIST_TITLE,
+  HOME_PICKS_EMPTY,
+  HOME_PICKS_ADD_TITLE,
+  HOME_PICKS_SEARCH_LABEL,
+  HOME_PICKS_FULL_TEXT,
+  HOME_PICK_HIDDEN_BADGE,
+  HOME_PICKS_SAVE_ERROR,
+  HOME_PICKS_ADMINS_ONLY,
+  homePicksCountText,
+  homePickedText,
+  homePicksMoveUpLabel,
+  homePicksMoveDownLabel,
+  homePicksRemoveLabel,
+  homePicksAddLabel,
+  homePicksAddedLabel,
+  homePicksMovedText,
+  homePicksRemovedText,
+  homePicksAddedText,
+  HOME_PICK_PANEL_TITLE,
+  FEATURE_ON_HOME_LABEL,
+  REMOVE_FROM_HOME_LABEL,
+  HOME_PICKS_FULL_PANEL,
+  MANAGE_HOME_PICKS_LABEL,
+  FEATURED_ON_HOME_TOAST,
+  REMOVED_FROM_HOME_TOAST,
+  homePickPlaceText,
+} from "./homePicks";
+export { HomePicksPage } from "./pages/HomePicksPage";
+export { HomePickPanel } from "./components/HomePickPanel";
+export type { HomePickPanelProps } from "./components/HomePickPanel";
+export { loadHomeFeatured } from "./pages/HomePage";
+export type { HomeFeatured, HomeFeaturedItem, HomeFeaturedSource, HomePick, AdminHomePicks, HomePicksRequest } from "./api/types";
+
 // F057: editing comments (EditCommentRequest comes from "./api/types")
 export { COMMENT_UPDATED_TOAST } from "./api/comments";
 export { CommentEditForm } from "./components/CommentEditForm";

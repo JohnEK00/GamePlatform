@@ -44,13 +44,17 @@ describe("PostComposer (F030 section 0.11)", () => {
     expect(count().textContent).toBe("0 / 500");
   });
 
-  it("F038: the footer holds the tools (Add images, Attach), then the counter, then Post", async () => {
+  it("F038: the footer holds the tools (Add images, Attach, F051 From screenshots), then the counter, then Post", async () => {
     const { form, count, submit } = await setup();
     const foot = form.querySelector<HTMLElement>(".pf-post-composer__foot")!;
     const kids = Array.from(foot.children);
     expect(kids.map((k) => k.className)).toEqual(["pf-post-composer__tools", count().className, submit.className]);
     const tools = Array.from(kids[0].querySelectorAll("button")).map((b) => b.textContent);
-    expect(tools).toEqual([`${String.fromCodePoint(0x1f5bc)} Add images`, `${String.fromCodePoint(0x1f4ce)} Attach`]);
+    expect(tools).toEqual([
+      `${String.fromCodePoint(0x1f5bc)} Add images`,
+      `${String.fromCodePoint(0x1f4ce)} Attach`,
+      `${String.fromCodePoint(0x1f4f7)} From screenshots`,
+    ]);
     const file = kids[0].querySelector<HTMLInputElement>('input[type="file"]')!;
     expect(file.getAttribute("accept")).toBe("image/png,image/jpeg,image/webp");
     expect(file.multiple).toBe(true);

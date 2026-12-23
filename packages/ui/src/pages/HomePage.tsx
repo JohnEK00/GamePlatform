@@ -1,6 +1,8 @@
 import { useCallback, useState } from "react";
 import { Link, Navigate, useLocation } from "react-router-dom";
-import type { GameSummary, Page } from "../api/types";
+import { isApiError, type ApiClient } from "../api/client";
+import type { GameSummary, HomeFeaturedItem, Page } from "../api/types";
+import { featuredBadge, HOME_PICKS_MAX, isValidHomeFeaturedItem } from "../homePicks";
 import { useApi } from "../context/config";
 import { useAuth } from "../context/auth";
 import { EmptyState, Skeleton, StarsDisplay, Thumbnail } from "../components/common";
@@ -17,17 +19,45 @@ const JOYSTICK = String.fromCodePoint(0x1f579);
 /** F003: only items with weekly plays (older servers omit playsWeek: treat it as 0). */
 const hasWeeklyPlays = (g: GameSummary) => (g.playsWeek ?? 0) > 0;
 
+/**
+ * F047 section 0.13: the Featured items from `GET /api/home/featured` (invalid items dropped). A 404 (an older server)
+ * falls back to the top-rated games, every one `topRated`; other errors reject (the block hides).
+ */
+export async function loadHomeFeatured(api: ApiClient): Promise<HomeFeaturedItem[]> {
+  try {
+    const res = await api.homeFeatured();
+    const items = Array.isArray(res?.items) ? res.items : [];
+    return items.filter(isValidHomeFeaturedItem).slice(0, HOME_PICKS_MAX);
+  } catch (e) {
+    if (!(isApiError(e) && e.status === 404)) throw e;
+    const page = await api.listGames({ sort: "top", perPage: 4 });
+    const games = Array.isArray(page?.items) ? page.items : [];
+    return games.map((game): HomeFeaturedItem => ({ game, source: "topRated" })).filter(isValidHomeFeaturedItem);
+  }
+}
+
+function FeaturedBadge({ item, index, className }: { item: HomeFeaturedItem; index: number; className?: string }) {
+  const label = featuredBadge(item, index);
+  if (!label) return null;
+  const cls = ["pf-badge", item.source === "pick" ? "pf-badge--pick" : "", className ?? ""].filter(Boolean).join(" ");
+  return <span className={cls}>{label}</span>;
+}
+
+const ownerName = (g: GameSummary) => (g.owner ? g.owner.displayName || g.owner.username : "");
+
 function Featured() {
   const api = useApi();
-  const { data, loading } = useAsync(() => api.listGames({ sort: "top", perPage: 4 }), [api]);
-  if (!loading && (!data || data.items.length === 0)) return null;
-  const [hero, ...rest] = data?.items ?? [];
+  const { data, loading } = useAsync(() => loadHomeFeatured(api), [api]);
+  if (!loading && (!data || data.length === 0)) return null;
+  const [heroItem, ...restItems] = data ?? [];
+  const hero = heroItem?.game;
+  const description = typeof hero?.description === "string" ? hero.description : "";
   return (
     <section className="pf-featured" aria-labelledby="pf-featured-title">
       <h2 id="pf-featured-title" className="pf-section-title">
         Featured
       </h2>
-      {loading || !hero ? (
+      {loading || !heroItem || !hero ? (
         <div className="pf-featured__grid">
           <Skeleton className="pf-featured__hero" height={260} />
           <div className="pf-featured__side">
@@ -41,11 +71,11 @@ function Featured() {
           <Link to={`/games/${hero.id}`} className="pf-featured__hero">
             <Thumbnail src={hero.thumbnailUrl} seed={hero.id} alt="" />
             <div className="pf-featured__info">
-              <span className="pf-badge">#1 top rated</span>
+              <FeaturedBadge item={heroItem} index={0} />
               <h3>{hero.title}</h3>
               <p>
-                {hero.description.slice(0, 140)}
-                {hero.description.length > 140 ? ELLIPSIS : ""}
+                {description.slice(0, 140)}
+                {description.length > 140 ? ELLIPSIS : ""}
               </p>
               <div className="pf-featured__meta">
                 <StarsDisplay value={hero.ratingAvg} count={hero.ratingCount} />
@@ -56,16 +86,20 @@ function Featured() {
             </div>
           </Link>
           <div className="pf-featured__side">
-            {rest.map((g) => (
-              <Link key={g.id} to={`/games/${g.id}`} className="pf-featured__item">
-                <Thumbnail src={g.thumbnailUrl} seed={g.id} alt="" />
-                <div>
-                  <strong>{g.title}</strong>
-                  <span className="pf-muted pf-small">by {g.owner.displayName || g.owner.username}</span>
-                  <StarsDisplay value={g.ratingAvg} count={g.ratingCount} />
-                </div>
-              </Link>
-            ))}
+            {restItems.map((item, i) => {
+              const g = item.game;
+              return (
+                <Link key={g.id} to={`/games/${g.id}`} className="pf-featured__item">
+                  <Thumbnail src={g.thumbnailUrl} seed={g.id} alt="" />
+                  <div>
+                    <FeaturedBadge item={item} index={i + 1} className="pf-featured__badge" />
+                    <strong>{g.title}</strong>
+                    <span className="pf-muted pf-small">by {ownerName(g)}</span>
+                    <StarsDisplay value={g.ratingAvg} count={g.ratingCount} />
+                  </div>
+                </Link>
+              );
+            })}
           </div>
         </div>
       )}

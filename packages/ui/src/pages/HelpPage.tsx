@@ -9,6 +9,7 @@ import { MENTION_HELP_ANSWER, MENTION_HELP_QUESTION } from "../mentions";
 import { helpPath, isHelpTopicId, type HelpTopicId } from "../nav";
 import { EDIT_HELP_ANSWER, EDIT_HELP_QUESTION } from "../posts";
 import { SAVED_HELP_ANSWER, SAVED_HELP_QUESTION } from "../savedPosts";
+import { SCREENSHOT_SHARE_HELP_ANSWER, SCREENSHOT_SHARE_HELP_QUESTION } from "../screenshotShare";
 import { scrollBehavior, useDocumentTitle } from "../util";
 
 export type HelpEntry = { q: string; a: ReactNode };
@@ -131,6 +132,7 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
         q: "How do I take a screenshot?",
         a: "Press \u{1F4F7} under the player (or Ctrl+Shift+S in the desktop app). You can download it, copy it or post it to the game page.",
       },
+      { q: SCREENSHOT_SHARE_HELP_QUESTION, a: SCREENSHOT_SHARE_HELP_ANSWER },
     ],
   },
   {

@@ -8,19 +8,23 @@
 //! image (review 16 M1) instead of failing. There is no background task: every upload sweeps up
 //! to [`EXPIRED_SWEEP_BATCH`] expired images, and the startup sweep removes the rest.
 
+use std::path::PathBuf;
+
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use chrono::{Duration, SecondsFormat, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use sqlx::Row;
 
 use crate::AppState;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
-use crate::extract::{ApiMultipart, ApiPath};
+use crate::extract::{ApiJson, ApiMultipart, ApiPath};
 use crate::ratelimit::Limit;
 use crate::routes::games::limit_user;
+use crate::routes::posts::validate_alt;
 use crate::routes::screenshots::busy;
 use crate::screenshots::{
     Processed, post_image_url, post_thumb_url, process_post_image, remove_image_set,
@@ -155,6 +159,115 @@ async fn insert_evicting(
     Ok(evicted)
 }
 
+/// Where the shared tail ([`finish_pending_image`]) gets the bytes to decode.
+enum ImageInput {
+    /// An uploaded file, already size- and type-checked.
+    Upload(axum::body::Bytes),
+    /// F051: a stored screenshot file, read after the slot is taken. `path` is built from the
+    /// row's id and CHECK-constrained ext, never from the request; `screenshot_id` is for logs.
+    Screenshot {
+        path: PathBuf,
+        screenshot_id: String,
+    },
+}
+
+/// How the shared tail ended without a stored image.
+enum TailError {
+    /// Both image slots busy: 503 `Retry-After: 5` (the token is already refunded).
+    Busy,
+    /// Any other error (the refund rule already applied).
+    App(AppError),
+}
+
+/// The upload/share shared tail (ARCHITECTURE § F051 + F047 additions), so the two handlers
+/// can't drift: image slot (busy → refund + 503) → read the input (F051: an unreadable
+/// screenshot file → refund + 404) → `process_post_image` off the runtime (422 kept, 5xx
+/// refunded) → files (5xx refunded) → review-16 `insert_evicting` (5xx refunded, files removed)
+/// → the evicted images' files removed. Returns the new id, the processed image and the time
+/// it was stored.
+async fn finish_pending_image(
+    state: &AppState,
+    user_id: &str,
+    input: ImageInput,
+) -> Result<(String, Processed, chrono::DateTime<Utc>), TailError> {
+    let refund = || {
+        state
+            .limiter
+            .refund(Limit::PostImage, &format!("user:{user_id}"))
+    };
+    let Ok(permit) = state.image_slots.clone().try_acquire_owned() else {
+        refund();
+        return Err(TailError::Busy);
+    };
+    let bytes = match input {
+        ImageInput::Upload(bytes) => bytes,
+        ImageInput::Screenshot {
+            path,
+            screenshot_id,
+        } => match tokio::fs::read(&path).await {
+            Ok(bytes) => axum::body::Bytes::from(bytes),
+            Err(e) => {
+                tracing::warn!(screenshot_id, error = %e, "stored screenshot file unreadable");
+                refund();
+                return Err(TailError::App(AppError::not_found("Screenshot")));
+            }
+        },
+    };
+    let processed = match tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        process_post_image(&bytes)
+    })
+    .await
+    {
+        Ok(Ok(p)) => p,
+        Ok(Err(e)) => {
+            if e.status().is_server_error() {
+                refund();
+            }
+            return Err(TailError::App(e));
+        }
+        Err(e) => {
+            refund();
+            return Err(TailError::App(e.into()));
+        }
+    };
+
+    // Files.
+    let id = uuid::Uuid::new_v4().to_string();
+    let dir = state.storage.post_images_dir();
+    if let Err(e) = write_image_set(&dir, &id, &processed).await {
+        refund();
+        return Err(TailError::App(e.into()));
+    }
+
+    // Evict and insert under the write lock, so two uploads can't both keep 8 others.
+    let now = Utc::now();
+    let evicted = match insert_evicting(state, user_id, &id, &processed, now).await {
+        Ok(evicted) => evicted,
+        Err(e) => {
+            remove_image_set(&dir, &id).await;
+            refund();
+            return Err(TailError::App(e));
+        }
+    };
+    // The evicted rows are gone; their files follow (best effort, like `remove_post`).
+    for old in &evicted {
+        remove_image_set(&dir, old).await;
+    }
+    Ok((id, processed, now))
+}
+
+fn upload_body(id: String, processed: &Processed, now: chrono::DateTime<Utc>) -> PostImageUpload {
+    PostImageUpload {
+        image_url: post_image_url(&id, processed.ext),
+        thumb_url: post_thumb_url(&id),
+        width: processed.width,
+        height: processed.height,
+        expires_at: rfc3339(now + Duration::hours(PENDING_TTL_HOURS)),
+        id,
+    }
+}
+
 /// `POST /api/post-images` (🔒), spec § 4 backend-dev 5: auth → `Limit::PostImage` (429) →
 /// multipart field `image` (422) → size and type (413 / 422) → sweep 20 expired → image slot
 /// (503, refunded) → decode and re-encode (422 charged, 5xx refunded) → files (5xx refunded) →
@@ -190,67 +303,127 @@ pub async fn upload_post_image(
         tracing::warn!(error = %e, "post image expiry sweep failed");
     }
 
-    // 6-7: a decode slot, then decode and re-encode off the async runtime. The token is
-    // refunded on a busy 503 and on any server-side failure; a 422 stays charged.
-    let refund = || {
-        state
-            .limiter
-            .refund(Limit::PostImage, &format!("user:{}", user.id))
-    };
-    let Ok(permit) = state.image_slots.clone().try_acquire_owned() else {
-        refund();
-        return Ok(busy());
-    };
-    let processed = match tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        process_post_image(&bytes)
-    })
-    .await
-    {
-        Ok(Ok(p)) => p,
-        Ok(Err(e)) => {
-            if e.status().is_server_error() {
-                refund();
-            }
-            return Err(e);
-        }
-        Err(e) => {
-            refund();
-            return Err(e.into());
-        }
-    };
-
-    // 8: files.
-    let id = uuid::Uuid::new_v4().to_string();
-    let dir = state.storage.post_images_dir();
-    if let Err(e) = write_image_set(&dir, &id, &processed).await {
-        refund();
-        return Err(e.into());
-    }
-
-    // 9: evict and insert under the write lock, so two uploads can't both keep 8 others.
-    let now = Utc::now();
-    let evicted = match insert_evicting(&state, &user.id, &id, &processed, now).await {
-        Ok(evicted) => evicted,
-        Err(e) => {
-            remove_image_set(&dir, &id).await;
-            refund();
-            return Err(e);
-        }
-    };
-    // 10: the evicted rows are gone; their files follow (best effort, like `remove_post`).
-    for old in &evicted {
-        remove_image_set(&dir, old).await;
-    }
+    // 6-10: the shared tail.
+    let (id, processed, now) =
+        match finish_pending_image(&state, &user.id, ImageInput::Upload(bytes)).await {
+            Ok(done) => done,
+            Err(TailError::Busy) => return Ok(busy()),
+            Err(TailError::App(e)) => return Err(e),
+        };
 
     // 11.
-    let body = PostImageUpload {
-        image_url: post_image_url(&id, processed.ext),
-        thumb_url: post_thumb_url(&id),
-        width: processed.width,
-        height: processed.height,
-        expires_at: rfc3339(now + Duration::hours(PENDING_TTL_HOURS)),
-        id,
+    let body = upload_body(id, &processed, now);
+    Ok((StatusCode::CREATED, Json(body)).into_response())
+}
+
+/// F051 `SCREENSHOT_SHARE_SQL` (`?1` screenshot id, `?2` caller id): the caller's own
+/// screenshot whose game is published or theirs (ARCHITECTURE § F051 + F047 additions).
+pub const SCREENSHOT_SHARE_SQL: &str = "\
+SELECT s.id, s.ext, s.caption, s.game_id, g.published
+FROM screenshots s INDEXED BY sqlite_autoindex_screenshots_1
+CROSS JOIN games g INDEXED BY sqlite_autoindex_games_1 ON g.id = s.game_id
+WHERE s.id = ?1 AND s.author_id = ?2 AND (g.published = 1 OR g.owner_id = ?2)";
+
+/// Longest accepted `screenshotId` (characters).
+pub const SCREENSHOT_ID_MAX: usize = 100;
+
+/// F051 `ShareScreenshotRequest`. `screenshotId` is read as any JSON value so a missing or
+/// non-string value gets the § 0.3 step 3 message rather than the extractor's.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareScreenshotBody {
+    #[serde(default)]
+    pub screenshot_id: Option<serde_json::Value>,
+}
+
+/// F051 `ScreenshotPostImage`: a `PostImageUpload` plus the default alt and the game to attach.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenshotPostImage {
+    #[serde(flatten)]
+    pub upload: PostImageUpload,
+    /// The screenshot's caption when it passes the F038 alt rules, else `""` (not stored).
+    pub alt: String,
+    /// The screenshot's game when it is published now, else `null`.
+    pub game_id: Option<String>,
+}
+
+/// The default alt of a shared screenshot: its caption when `validate_alt` accepts it, else `""`.
+pub fn default_alt(caption: &str) -> String {
+    validate_alt(Some(caption)).unwrap_or_default()
+}
+
+/// `screenshotId` when it is a string of 1–[`SCREENSHOT_ID_MAX`] characters.
+fn parse_screenshot_id(raw: Option<serde_json::Value>) -> AppResult<String> {
+    match raw {
+        Some(serde_json::Value::String(id))
+            if !id.is_empty() && id.chars().count() <= SCREENSHOT_ID_MAX =>
+        {
+            Ok(id)
+        }
+        _ => Err(AppError::validation("screenshotId is required")),
+    }
+}
+
+/// `POST /api/post-images/from-screenshot` (🔒, F051 spec § 0.3): auth → `Limit::PostImage`
+/// (429) → body (422) → `SCREENSHOT_SHARE_SQL` (404, token kept) → sweep 20 expired → the
+/// shared tail with the stored screenshot file as input (busy 503 and an unreadable file 404
+/// refunded) → 201 `ScreenshotPostImage`.
+pub async fn share_screenshot(
+    State(state): State<AppState>,
+    user: AuthUser,
+    body: Result<ApiJson<serde_json::Map<String, serde_json::Value>>, AppError>,
+) -> AppResult<Response> {
+    // 2: the rate limit comes before the body is looked at.
+    limit_user(&state, Limit::PostImage, &user.id)?;
+
+    // 3: the JSON extractor's error for a body that isn't a JSON object, then the id.
+    let ApiJson(map) = body?;
+    let body: ShareScreenshotBody = serde_json::from_value(serde_json::Value::Object(map))
+        .map_err(|e| AppError::validation(e.to_string()))?;
+    let screenshot_id = parse_screenshot_id(body.screenshot_id)?;
+
+    // 4: only the caller's own screenshot of a published game or their own game.
+    let row = sqlx::query(SCREENSHOT_SHARE_SQL)
+        .bind(&screenshot_id)
+        .bind(&user.id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::not_found("Screenshot"))?;
+    let id: String = row.try_get("id")?;
+    let ext: String = row.try_get("ext")?;
+    let caption: String = row.try_get("caption")?;
+    let game_id: String = row.try_get("game_id")?;
+    let published = row.try_get::<i64, _>("published")? != 0;
+    if ext != "png" && ext != "jpg" {
+        // CHECK-constrained; never build a path from anything else.
+        return Err(AppError::Internal(format!(
+            "screenshot {id}: unexpected ext"
+        )));
+    }
+
+    // 5: expired uploads (anyone's); never fails the request.
+    if let Err(e) = sweep_expired_pending(&state, EXPIRED_SWEEP_BATCH).await {
+        tracing::warn!(error = %e, "post image expiry sweep failed");
+    }
+
+    // 6-9: the shared tail, reading the stored full-size screenshot after taking the slot.
+    let path = state.storage.screenshots_dir().join(format!("{id}.{ext}"));
+    let input = ImageInput::Screenshot {
+        path,
+        screenshot_id: id,
+    };
+    let (new_id, processed, now) = match finish_pending_image(&state, &user.id, input).await {
+        Ok(done) => done,
+        Err(TailError::Busy) => return Ok(busy()),
+        Err(TailError::App(e)) => return Err(e),
+    };
+
+    // 10.
+    let body = ScreenshotPostImage {
+        upload: upload_body(new_id, &processed, now),
+        alt: default_alt(&caption),
+        game_id: published.then_some(game_id),
     };
     Ok((StatusCode::CREATED, Json(body)).into_response())
 }
@@ -274,4 +447,82 @@ pub async fn delete_post_image(
     }
     remove_image_set(&state.storage.post_images_dir(), &id).await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn screenshot_post_image_serialises_flat_camel_case() {
+        let v = serde_json::to_value(ScreenshotPostImage {
+            upload: PostImageUpload {
+                id: "i1".into(),
+                image_url: "/media/post-images/i1.png".into(),
+                thumb_url: "/media/post-images/i1_t.jpg".into(),
+                width: 1600,
+                height: 900,
+                expires_at: "2026-12-24T00:00:00.000Z".into(),
+            },
+            alt: "Boss fight".into(),
+            game_id: Some("g1".into()),
+        })
+        .unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({
+                "id": "i1",
+                "imageUrl": "/media/post-images/i1.png",
+                "thumbUrl": "/media/post-images/i1_t.jpg",
+                "width": 1600,
+                "height": 900,
+                "expiresAt": "2026-12-24T00:00:00.000Z",
+                "alt": "Boss fight",
+                "gameId": "g1",
+            })
+        );
+        let v = serde_json::to_value(ScreenshotPostImage {
+            upload: PostImageUpload {
+                id: "i2".into(),
+                image_url: String::new(),
+                thumb_url: String::new(),
+                width: 1,
+                height: 1,
+                expires_at: String::new(),
+            },
+            alt: String::new(),
+            game_id: None,
+        })
+        .unwrap();
+        assert!(v["gameId"].is_null());
+        assert_eq!(v["alt"], "");
+    }
+
+    #[test]
+    fn default_alt_is_the_caption_when_it_passes_the_alt_rules() {
+        assert_eq!(default_alt("Boss fight"), "Boss fight");
+        assert_eq!(default_alt("  padded  "), "padded");
+        assert_eq!(default_alt(""), "");
+        // A forbidden character (a bidi override) → "".
+        assert_eq!(default_alt("evil \u{202E} caption"), "");
+        assert_eq!(default_alt("line\nbreak"), "");
+    }
+
+    #[test]
+    fn screenshot_id_rules() {
+        use serde_json::json;
+        let ok = |v: serde_json::Value| parse_screenshot_id(Some(v));
+        assert_eq!(ok(json!("s1")).unwrap(), "s1");
+        assert_eq!(ok(json!("x".repeat(100))).unwrap().len(), 100);
+        for bad in [
+            json!(""),
+            json!("x".repeat(101)),
+            json!(5),
+            json!(null),
+            json!(["s1"]),
+        ] {
+            assert!(ok(bad).is_err());
+        }
+        assert!(parse_screenshot_id(None).is_err());
+    }
 }

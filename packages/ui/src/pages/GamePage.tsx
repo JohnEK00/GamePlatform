@@ -25,6 +25,7 @@ import { VersionHistory } from "../components/VersionHistory";
 import { ControlsSummary } from "../components/ControlsSummary";
 import { ReportButton } from "../components/Report";
 import { PostAboutThisLink } from "../components/PostAboutThis";
+import { HomePickPanel } from "../components/HomePickPanel";
 import { useAuth } from "../context/auth";
 import { Leaderboard } from "../components/Leaderboard";
 import { StarRating } from "../components/StarRating";
@@ -471,6 +472,7 @@ export function GamePage() {
       </div>
       <aside className="pf-gamepage__side">
         {game.isOwner && <OwnerActions game={game} onUpdated={(g) => setData(g)} onReload={refetch} />}
+        <HomePickPanel game={game} />
         <section className="pf-panel" aria-label="Rating">
           <h2 className="pf-panel__title">Rating</h2>
           <StarRating

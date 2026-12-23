@@ -7,7 +7,18 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 
 **Interjected (2026-12-22, set by the user): F060 online multiplayer** ([spec](features/F060-online-multiplayer.md)): an engine + platform relay for online co-op and PvP, plus two example games (Volt Arena, Lantern Link). It takes migration `0041`, so F054 moves to **`0042_f054.sql`** and the next free number becomes `0043`.
 
-**Cycle plan (2026-12-22, fourth round):** F056, F055 and F057 shipped; review 18's fixes take migration `0040`. The next round is **F054** (#tags in posts) as one M round: backend, frontend and a desktop verification test ([spec](features/F054-hashtags-in-posts.md)), with migration `0042_f054.sql` (renumbered: F060 took `0041`). It can start once the review-18 fixes have merged (both touch `saved_posts.rs`: F054 only moves its post batch statement into `posts::posts_by_ids_sql()`).
+**Cycle plan (2026-12-23, fifth round):** F054 shipped. The next round is **F051 + F047** (share a screenshot as a post, and curated home picks) as one M round: two S items with one spec ([spec](features/F051-screenshot-posts-and-home-picks.md)), backend, frontend and a desktop verification test, and one migration, **`0043_f047.sql`** (`0041` is F060's, `0042` F054's; the next free number becomes `0044`).
+- **Why now:** the standing direction is posts, pages and UI. F051 turns the F005 📷 button into a way to post to followers (today it's download, then upload), and F047 gives the platform a voice on the first screen every visitor sees. Both were queued as the next round after F054.
+- **Why this pair while F060 is in flight:** neither touches F060's areas (`routes/games.rs`, `src/net/`, the player, examples). Part A lives in `routes/post_images.rs` and the composer; Part B in a new `routes/home.rs` and new pages. `GamePage.tsx` gets one line in its sidebar. F059 (follow tags, M) would rewrite the feed statement and is better done on its own.
+- **Decisions:**
+  - **F051, re-encode instead of copy (changed from the pitch):** stored screenshots are up to 4,096 px with 480 px thumbnails, post images at most 2,048 px with 960 px thumbnails, so the server runs the stored file through `process_post_image` (the F005 slots, `Limit::PostImage`, the F038 refunds, the review-16 eviction). The result is an ordinary pending post image, an independent copy.
+  - **F051, who and what:** the author only, for screenshots of published games or their own games (the F015 gallery rule); everything else is one 404 `Screenshot not found`. The caption becomes the default alt. The response's `gameId` (published games only) lets `Share as a post` attach the game.
+  - **F051, entry points:** `From screenshots` in the composer (a multi-select picker, not a tab in `Attach`) and `Share as a post` in the screenshot lightbox (author only), through `/u/{me}/posts?screenshot={id}`.
+  - **F047, endpoints:** `GET /api/home/featured` (visible picks, then the `sort=top` fill; the same for every viewer) and `GET`/`PUT /api/admin/home-picks` (the F029 messages; an already saved pick may stay while unpublished, so reordering never fails).
+  - **F047, UI:** `Staff pick` badges in the Featured block (a 404 falls back to `sort=top`), a `/admin/home-picks` page linked from the Moderation header, and an admin-only `Home page` panel on game pages. No notification to the creator (proposed as F061).
+- **Next after this cycle:** **F058** (post with a tag, S) with the **opaque notification ids** follow-up (S), then **F059** (follow tags, M).
+
+**Earlier plan (2026-12-22, fourth round; shipped):** F056, F055 and F057 shipped; review 18's fixes take migration `0040`. The next round is **F054** (#tags in posts) as one M round: backend, frontend and a desktop verification test ([spec](features/F054-hashtags-in-posts.md)), with migration `0042_f054.sql` (renumbered: F060 took `0041`). It can start once the review-18 fixes have merged (both touch `saved_posts.rs`: F054 only moves its post batch statement into `posts::posts_by_ids_sql()`).
 - **Why now:** the standing direction is posts and pages. Tag pages (F036) show games and collections but none of the conversation, and posts reach only followers. F054 links the two: `#puzzle` in a post links to `/tags/puzzle`, which lists the posts. No new inline buttons, no new response fields.
 - **Decisions:**
   - **Grammar:** the F046 pattern for `#`: ASCII `[A-Za-z0-9_-]`, 2–24 characters with at least one letter (so `#1` and issue numbers stay text), trailing `-`/`_` dropped, lowercased, never in a URL, a run cut short by an accented Latin letter isn't a tag. Every hashtag is a valid F003 game tag. At most 5 per item. Non-ASCII tags are out of scope.
@@ -342,10 +353,11 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F055 | Saved posts: bookmark posts privately and read them on a `/me/saved` page (one round with F057) | S | shipped |
 | F057 | Edit comments: the F053 edit window, label and mention diff for game comments and comment replies (one round with F055) | S | shipped |
 | F054 | #tags in posts: link `#tag` to tag pages, and a Posts section on tag pages | M | shipped |
-| F051 | Share a screenshot as a post: pick one of your F015 screenshots in the composer (F038 follow-up) | S | proposed |
-| F047 | Curated home picks: admin-chosen Featured games on the home page | S | proposed |
-| F059 | Follow tags: follow `#puzzle` and get its new posts and games in your feed (F054 follow-up) | M | proposed |
+| F051 | Share a screenshot as a post: pick one of your F015 screenshots in the composer, or `Share as a post` from the lightbox (F038 follow-up; one round with F047) | S | specced |
+| F047 | Curated home picks: admin-chosen Featured games on the home page (one round with F051) | S | specced |
 | F058 | Post with a tag: `Post with #{tag}` on tag pages opens the composer prefilled with the tag (F054 follow-up) | S | proposed |
+| F059 | Follow tags: follow `#puzzle` and get its new posts and games in your feed (F054 follow-up) | M | proposed |
+| F061 | Staff pick notifications: tell a creator when their game becomes a home pick (F047 follow-up) | S | proposed |
 | F027 | Featured screenshots: owners pin up to 3 shots on the game page | S | proposed |
 | F011 | Studio sprite tools (sheet slicer and pixel editor) | M | proposed |
 | F014 | Desktop Studio: save to local folder and watch for changes | S | proposed |
@@ -904,7 +916,14 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: people can pull a friend or a creator into a conversation, which makes posts and threads social rather than broadcast.
 - **Areas**: backend (a mention parser shared by three write paths, `post_mentions`/`comment_mentions` tables, a notification kind and setting), frontend (linkify extension, notification text, autocomplete), desktop (verification). No engine changes.
 
-### F047: Curated home picks (S, proposed; added 2026-11-19; split out of F032)
+### F047: Curated home picks (S, specced → [spec](features/F051-screenshot-posts-and-home-picks.md), Part B; one round with F051; added 2026-11-19; split out of F032)
+- **Specced 2026-12-23.** Changes from the pitch:
+  - **Endpoints:** `GET /api/home/featured` (not `/api/featured`, which reads like F029's profile featured games) returns `{ items: [{ game, source: "pick" | "topRated" }] }`; `GET`/`PUT /api/admin/home-picks` (not `/api/admin/featured`) with the F029 count and duplicate messages.
+  - **Hidden picks stay saved:** an unpublished pick is hidden on the home page, shown as `Hidden: unpublished` to admins, and may stay in a PUT, so reordering never fails because of it. New ids must be published.
+  - **Admin list:** a `/admin/home-picks` page (search, `Add`, `Move up`/`Move down`, `Remove`, saved on each action), linked from the Moderation header, instead of a section inside the reports queue.
+  - **Game page:** an admin-only `Home page` panel in the sidebar (`Feature on home` / `Remove from home`, `Manage home picks`).
+  - **Badges:** `Staff pick` on picks (hero and side items), `#1 top rated` on a top-rated hero. A 404 falls back to `sort=top`. No notification (F061).
+  - Migration `0043_f047.sql` (`home_picks`).
 - **Pitch**:
   - Admins choose up to 4 games for the home page's Featured block, in order: `GET /api/featured` (public) and `PUT /api/admin/featured` (`gameIds`, published at write time; hidden at read time when unpublished). Empty slots fill with the current top-rated games, skipping duplicates.
   - An admin-only "Feature on home" / "Remove from home" button on game pages, and a "Home picks" list with ↑/↓/Remove on `/admin`.
@@ -913,7 +932,13 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **Areas**: backend (one table, two endpoints, `AdminUser`), frontend (`Featured` source, game page button, admin list), desktop (verification). No engine changes.
 - **Depends on**: F032.
 
-### F051: Share a screenshot as a post (S, proposed; added 2026-12-13; split out of F038)
+### F051: Share a screenshot as a post (S, specced → [spec](features/F051-screenshot-posts-and-home-picks.md), Part A; one round with F047; added 2026-12-13; split out of F038)
+- **Specced 2026-12-23.** Changes from the pitch:
+  - **Its own path:** `POST /api/post-images/from-screenshot` with `{ screenshotId }` (JSON), not a JSON variant of the multipart upload.
+  - **Re-encoded, not copied byte for byte:** screenshots can be 4,096 px with 480 px thumbnails, and post images are at most 2,048 px with 960 px thumbnails, so the stored file goes through `process_post_image` (the F005 slots and the F038 refund rules). The image is an independent copy.
+  - **Rules:** the author only; screenshots of published games or their own games; one 404 otherwise. The response adds `alt` (the caption, when it passes the alt rules) and `gameId` (published games only).
+  - **UI:** `From screenshots` next to `Add images` (a multi-select picker), not a tab in the attach dialog; `Share as a post` in the lightbox opens `/u/{me}/posts?screenshot={id}` and attaches the game.
+  - No migration and no new rate-limit bucket (`Limit::PostImage` is shared).
 - **Pitch**: a **Screenshots** tab in the F039 attach dialog (or `Add images → From my screenshots`) lists your F015 screenshots. Picking one creates a pending post image server-side by copying the stored file (`POST /api/post-images` with `{ screenshotId }` instead of a file; no decode, the same `Limit::PostImage` and pending cap), with the caption as the default alt text. The lightbox gains `Share as a post`, which opens your composer with the image added.
 - **User value**: the F005 📷 button becomes a one-step way to share a moment with followers, instead of download-then-upload.
 - **Areas**: backend (a JSON variant of the upload endpoint, a file copy), frontend (picker tab, lightbox action), desktop (verification). No engine changes.
@@ -1051,3 +1076,9 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: players get a feed about the genres they love, not only the people they know, and creators reach players who never followed them. It's the step that makes tag pages a reason to come back.
 - **Areas**: backend (one table, three endpoints, the feed source with plan and cost tests), frontend (toggle, Settings list, feed item labels), desktop (verification). No engine changes.
 - **Depends on**: F002, F036, F042a, F054.
+
+### F061: Staff pick notifications (S, proposed; added 2026-12-23 as an F047 follow-up)
+- **Pitch**: a F007 kind `homePicked` for the game's owner when an admin adds their game to the home picks ("Space Dodge is a staff pick on the home page"), linking to `/`. Once per game (F018 group dedupe), never for removals or reorders, withdrawn if the pick is removed while unread. A `homePicks` setting (default on); F018 game mutes apply. Written by `PUT /api/admin/home-picks` for ids that weren't saved before.
+- **User value**: creators learn when the platform promotes their work, which encourages them to keep shipping and to share the moment.
+- **Areas**: backend (a kind, a setting column, the hook in the PUT), frontend (summary text, icon, setting switch), desktop (verification). No engine changes.
+- **Depends on**: F007, F018, F047.

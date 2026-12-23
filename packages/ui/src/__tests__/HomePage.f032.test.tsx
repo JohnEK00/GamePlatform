@@ -4,7 +4,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { CollectionSummary, CreatorSpotlight, GameSummary, ListGamesQuery, Page, TagCount } from "../api/types";
+import type { CollectionSummary, CreatorSpotlight, GameSummary, HomeFeatured, ListGamesQuery, Page, TagCount } from "../api/types";
 import { FollowButton } from "../components/Follow";
 import { HomePage } from "../pages/HomePage";
 import { creator, viewer } from "./creatorFixtures";
@@ -51,6 +51,8 @@ const collection = (id: string, title: string): CollectionSummary => ({
 } as CollectionSummary);
 
 type Handlers = {
+  /** F047: the Featured block reads GET /api/home/featured (HomePage.f047 tests the 404 fallback to sort=top). */
+  featured?: () => Promise<HomeFeatured>;
   top?: () => Promise<Page<GameSummary>>;
   trending?: () => Promise<Page<GameSummary>>;
   newest?: () => Promise<Page<GameSummary>>;
@@ -60,7 +62,10 @@ type Handlers = {
   tags?: () => Promise<TagCount[]>;
 };
 
+const featuredOf = (list: GameSummary[]): HomeFeatured => ({ items: list.map((g) => ({ game: g, source: "topRated" as const })) });
+
 const defaults: Required<Handlers> = {
+  featured: async () => featuredOf(games("top", 4)),
   top: async () => page(games("top", 4)),
   trending: async () => page(games("hot", 8, { playsWeek: 5 })),
   newest: async () => page(games("new", 4), 40),
@@ -81,6 +86,7 @@ async function setup(h: Handlers = {}, opts: { url?: string; signedIn?: boolean;
     if (q.sort === "new") return all.newest();
     return page([]);
   });
+  const featured = vi.spyOn(client, "homeFeatured").mockImplementation(() => all.featured());
   const spotlight = vi.spyOn(client, "getCreatorSpotlight").mockImplementation(() => all.spotlight());
   const collections = vi.spyOn(client, "listCollections").mockImplementation(() => all.collections());
   const tags = vi.spyOn(client, "listTags").mockImplementation(() => all.tags());
@@ -103,7 +109,7 @@ async function setup(h: Handlers = {}, opts: { url?: string; signedIn?: boolean;
     opts.url ?? "/",
     me,
   );
-  return { ...utils, client, listGames, spotlight, collections, tags };
+  return { ...utils, client, listGames, featured, spotlight, collections, tags };
 }
 
 const sectionOf = (name: string) => screen.getByRole("heading", { level: 2, name }).closest("section")!;
@@ -111,17 +117,18 @@ const never = <T,>() => new Promise<T>(() => {});
 
 describe("HomePage F032: requests and order", () => {
   it("starts the seven requests in parallel with the spec arguments", async () => {
-    const { listGames, spotlight, collections, tags } = await setup();
+    const { listGames, featured, spotlight, collections, tags } = await setup();
     const sorts = listGames.mock.calls.map(([q]) => q);
     expect(sorts).toEqual(
       expect.arrayContaining([
-        { sort: "top", perPage: 4 },
         { sort: "trending", perPage: 8 },
         { sort: "new", perPage: 4 },
         { sort: "updated", perPage: 4 },
       ]),
     );
-    expect(listGames).toHaveBeenCalledTimes(4);
+    // F047: Featured reads GET /api/home/featured instead of sort=top.
+    expect(listGames).toHaveBeenCalledTimes(3);
+    expect(featured).toHaveBeenCalledTimes(1);
     expect(collections).toHaveBeenCalledWith({ perPage: 3 });
     expect(collections).toHaveBeenCalledTimes(1);
     expect(spotlight).toHaveBeenCalledTimes(1);
@@ -208,7 +215,7 @@ describe("HomePage F032: section states", () => {
   });
 
   it("an empty section hides", async () => {
-    await setup({ updated: async () => page([]), collections: async () => page([]), top: async () => page([]) });
+    await setup({ updated: async () => page([]), collections: async () => page([]), featured: async () => featuredOf([]) });
     expect(screen.queryByRole("heading", { name: "Recently updated" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Player collections" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Featured" })).toBeNull();
@@ -216,7 +223,7 @@ describe("HomePage F032: section states", () => {
   });
 
   it("empty platform: only the hero and No games yet", async () => {
-    await setup({ newest: async () => page([], 0), top: async () => page([]), trending: async () => page([]), updated: async () => page([]) });
+    await setup({ newest: async () => page([], 0), featured: async () => featuredOf([]), trending: async () => page([]), updated: async () => page([]) });
     expect(screen.getByRole("heading", { level: 1 })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "No games yet" })).toBeTruthy();
     expect(screen.getByText("The arcade is empty. Be the first to ship a game!")).toBeTruthy();
@@ -305,11 +312,12 @@ describe("HomePage F032: legacy redirects", () => {
     ["/?sort=top", "/browse?sort=top"],
     ["/?page=2", "/browse?page=2"],
   ])("%s ends at %s without loading the home sections", async (url, want) => {
-    const { listGames, spotlight } = await setup({}, { url });
+    const { listGames, featured, spotlight } = await setup({}, { url });
     expect(currentLocation()).toBe(want);
     expect(screen.getByText("browse page")).toBeTruthy();
     expect(spotlight).not.toHaveBeenCalled();
     expect(listGames).not.toHaveBeenCalled();
+    expect(featured).not.toHaveBeenCalled();
   });
 
   it("/?utm=x stays on home", async () => {

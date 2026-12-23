@@ -3567,3 +3567,140 @@ Online multiplayer (spec: `docs/features/F060-online-multiplayer.md`, normative 
 - `POST /api/games/{id}/net/ticket` (auth): returns `{ ticket, expiresAt }`. The ticket is single-use and lasts 30 s. Returns 404 if the game isn't visible to you, 409 if it has no `multiplayer` block, and 429 past `Limit::NetTicket` (30/min).
 - `GET /api/games/{id}/net?ticket=…`: WebSocket relay of JSON text frames (at most 8 KiB each) with in-memory rooms. Returns 401 for a bad ticket.
 - Migration `0041_f060.sql` (`games.mp_mode`, `mp_min`, `mp_max`).
+
+## F051 additions
+Share a screenshot as a post (spec: `docs/features/F051-screenshot-posts-and-home-picks.md`, Part A; § 0 there settles every ambiguity). All earlier rules apply, including F005/F015 (screenshots and their visibility), F038 (post images, the pipeline, slots and refunds) and review 16 M1 (the pending eviction). There is one new endpoint and no new rate-limit bucket. No existing request or response changes.
+
+### Types
+```ts
+type ShareScreenshotRequest = {
+  screenshotId: string;                // 1–100 characters; one of the caller's own screenshots
+}
+
+type ScreenshotPostImage = PostImageUpload & {
+  alt: string;                         // the screenshot's caption when it passes the F038 alt rules, else "". Not stored: send it in CreatePostImageRef.alt
+  gameId: string | null;               // the screenshot's game when it is published now, else null
+}
+```
+
+### Endpoints
+| Method | Path | Body | Response |
+|---|---|---|---|
+| POST 🔒 | /api/post-images/from-screenshot | `ShareScreenshotRequest` (JSON) | 201 `ScreenshotPostImage` |
+
+**`POST /api/post-images/from-screenshot`** creates a **pending post image** (the F038 meaning: unposted, expires 24 hours after creation, attached by `POST /api/posts` `images`) from a stored screenshot. Checked in this order:
+1. Auth → 401.
+2. `Limit::PostImage` → 429 `rate_limited` with `Retry-After`.
+3. The body isn't JSON or isn't an object → the JSON extractor's error (as on every JSON endpoint). `screenshotId` missing, not a string, empty or longer than 100 characters → 422 `validation` `screenshotId is required`.
+4. The screenshot doesn't exist, its author isn't the caller, or its game is neither published nor owned by the caller → 404 `not_found` `Screenshot not found`. The token stays spent.
+5. Up to 20 expired pending images (anyone's) are deleted. This never fails the request.
+6. More than 2 image decodes running server-wide → 503 `unavailable` `The server is busy, try again in a few seconds` with `Retry-After: 5`. The token is refunded.
+7. The stored screenshot file can't be read → 404 `not_found` `Screenshot not found`. The token is refunded.
+8. The stored full-size screenshot is decoded and re-encoded with the F038 post image rules (EXIF orientation, longer side scaled down to 2,048, PNG stays PNG unless over 4 MiB, else JPEG quality 90; a JPEG quality 80 thumbnail within 960 × 960; no metadata). A 422 keeps the token; a 5xx refunds it.
+9. The new pending image is stored with the review-16 rule: the caller's oldest unexpired pending images beyond the newest 7 are deleted (rows and files) in the same transaction. A 5xx refunds the token.
+10. 201 `ScreenshotPostImage`.
+
+- The image is a **copy**: it has its own id and files. Deleting the screenshot later doesn't change the image or a post using it, and deleting the post doesn't change the screenshot.
+- The result is used exactly like an upload: `DELETE /api/post-images/{id}` discards it, and `POST /api/posts` attaches it (`images: [{ id, alt }]`), with every F038 rule.
+- No block check: the image names nobody. A game attached to the same post keeps its F042 check in `POST /api/posts`.
+- `DELETE /api/post-images/from-screenshot` → 405 (the path is not an image id).
+
+### Rate limits
+- `POST /api/post-images/from-screenshot` shares **`Limit::PostImage`** (30 per hour, per user) with `POST /api/post-images`: refunded on a busy 503, an unreadable file and 5xx; kept on other 4xx.
+
+### Web routes
+- **`/u/{username}/posts?screenshot={screenshotId}`** (your own profile only): the Posts section's composer adds that screenshot as an image (through the endpoint above), then removes `screenshot` from the URL (replacing the history entry). When the response has a `gameId`, the composer has no attachment and there is no `?attach=`, the game is attached. On someone else's profile the parameter is ignored. `?attach=` keeps working and wins.
+
+### Web clients
+- **Composer:** `From screenshots` (after `Attach`) opens `Add from your screenshots`, a multi-select grid of the caller's screenshots (`GET /api/users/{me}/screenshots`, 24 per page) limited to the images that still fit (4 per post). Each pick becomes an image tile that reads `Adding…` until the server answers; the caption becomes the default description.
+- **Screenshot lightbox:** `Share as a post` (the screenshot's author only) opens `/u/{me}/posts?screenshot={id}`.
+- **Help:** `Can I share a screenshot in a post?` in the Screenshots topic.
+- **Desktop:** the same UI. No desktop-specific behaviour.
+
+### Privacy
+- Only the author can share a screenshot, and only one they can see in their own gallery. Every other case gets the same 404.
+- The re-encoded copy keeps no metadata. It is as public as the post it is attached to; an unposted copy is reachable only by its random URL and expires after 24 hours.
+
+## F047 additions
+Curated home picks (spec: `docs/features/F051-screenshot-posts-and-home-picks.md`, Part B; § 0 there settles every ambiguity). All earlier rules apply, including F029/F032 (featured lists and the home page) and v2 moderation (`AdminUser`). There are three new endpoints, one migration (`0043_f047.sql`) and no new rate-limit bucket. No existing request or response changes.
+
+### Types
+```ts
+type HomeFeaturedSource = "pick" | "topRated"
+
+type HomeFeaturedItem = {
+  game: GameSummary;                   // always a published game
+  source: HomeFeaturedSource;          // "pick" = chosen by an admin; "topRated" = filled from the sort=top order
+}
+
+type HomeFeatured = {
+  items: HomeFeaturedItem[];           // 0–4: visible picks in place order, then top-rated games not already listed
+}
+
+type HomePick = {
+  game: GameSummary;                   // published or not
+  position: number;                    // 0–3, the place on the home page (0 = first)
+  visible: boolean;                    // false while the game is unpublished (hidden from the home page, kept)
+  pickedAt: string;                    // RFC3339 millis Z; kept when the list is reordered
+  pickedBy: UserRef | null;            // the admin who added it; null after that account is deleted
+}
+
+type AdminHomePicks = {
+  items: HomePick[];                   // 0–4, in position order
+}
+
+type HomePicksRequest = {
+  gameIds: string[];                   // 0–4 game ids, in display order; [] clears every pick
+}
+```
+
+### Endpoints
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET 🔓 | /api/home/featured | – | 200 `HomeFeatured` |
+| GET 🔒 admin | /api/admin/home-picks | – | 200 `AdminHomePicks` |
+| PUT 🔒 admin | /api/admin/home-picks | `HomePicksRequest` | 200 `AdminHomePicks` |
+
+**`GET /api/home/featured`** (the home page's Featured block):
+- **Items:** first every saved pick whose game is **published now**, in position order (`source: "pick"`); then published games in the `GET /api/games?sort=top` order (`ratingAvg`-based score desc, `ratingCount` desc, `createdAt` desc, `id`), skipping games already listed (`source: "topRated"`), until there are 4 items or no games are left.
+- With no visible picks the items equal `GET /api/games?sort=top&perPage=4`, in order.
+- The same response for every viewer (anonymous allowed). Not filtered by blocks, like `GET /api/games`. No query parameters, no rate limit.
+
+**`GET /api/admin/home-picks`:** auth → 401; not an admin → 403 `forbidden` `Administrator access required`; 200 with every saved pick, hidden ones included.
+
+**`PUT /api/admin/home-picks`**, checked in this order; the first failure wins and nothing is written on any error:
+
+| Check | Status, code, message |
+|---|---|
+| signed out | 401 `unauthorized` |
+| not an admin | 403 `forbidden` `Administrator access required` |
+| body isn't an object with a `gameIds` array of strings | 422 `validation` (the JSON extractor's message) |
+| more than 4 items | 422 `validation` `gameIds must have at most 4 items` |
+| an id equal to an earlier one (`{i}` = the later index, 0-based) | 422 `validation` `gameIds[{i}] is a duplicate` |
+| an id that is neither a published game nor an already saved pick, in order | 422 `validation` `gameIds[{i}] is not a published game` |
+
+- Ids are compared exactly (no trimming or case folding).
+- An already saved pick may be kept or moved while its game is unpublished. A new id must be a published game; unknown and unpublished new ids get the same message.
+- On success the list **replaces** the saved one atomically, in the given order. Kept ids keep `pickedAt` and `pickedBy`; new ids get the current time and the caller. `[]` clears every pick.
+- Concurrent saves serialise; the last one wins completely.
+- The response is the saved list, as `GET` returns it.
+
+### Picks and game changes
+- Deleting a game deletes its pick. Unpublishing hides it from `GET /api/home/featured` at once (it stays saved, `visible: false`) and republishing shows it again.
+- Deleting the admin's account keeps their picks (`pickedBy: null`). Picks don't depend on the picker still being an admin.
+- Picking or unpicking writes no notification, feed item or activity event.
+
+### Rate limits
+- None on the three endpoints (admin writes, like `PUT /api/users/me/featured`; the public read is a few small indexed reads).
+
+### Web routes
+- **`/admin/home-picks`** (signed in; admins only, others see the `Admins only` state): the Home picks page, linked from the Moderation page header (`Home picks`). With `WEB_DIST` set it falls back to `index.html` like every SPA route.
+
+### Web clients
+- **Home page:** the Featured block reads `GET /api/home/featured` and labels picks `Staff pick` (the hero and side items) and a top-rated hero `#1 top rated`. On a 404 (an older server) it falls back to `GET /api/games?sort=top&perPage=4`.
+- **Game pages:** admins see a `Home page` panel on published games with `Feature on home` / `Remove from home` and `Manage home picks`.
+- **Desktop:** the same UI. No desktop-specific behaviour.
+
+### Privacy
+- The home page shows published games only. Hidden picks, `pickedAt` and `pickedBy` are visible to admins only.
+- The owner of a picked game isn't notified.

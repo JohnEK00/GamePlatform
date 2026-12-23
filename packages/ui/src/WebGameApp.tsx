@@ -33,6 +33,7 @@ import { PlayHistoryPage } from "./pages/PlayHistoryPage";
 import { SavedPostsPage } from "./pages/SavedPostsPage";
 import { GameStatsPage } from "./pages/GameStatsPage";
 import { AdminPage } from "./pages/AdminPage";
+import { HomePicksPage } from "./pages/HomePicksPage";
 import { StudioPage } from "./pages/StudioPage";
 import { FeedPage } from "./pages/FeedPage";
 import { FollowListPage } from "./pages/FollowListPage";
@@ -134,6 +135,14 @@ export function WebGameRoutes({ extraRoutes }: { extraRoutes?: ReactNode }) {
           element={
             <RequireAuth>
               <AdminPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="admin/home-picks"
+          element={
+            <RequireAuth>
+              <HomePicksPage />
             </RequireAuth>
           }
         />

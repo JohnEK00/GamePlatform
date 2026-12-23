@@ -3841,3 +3841,89 @@ Online multiplayer (spec: `docs/features/F060-online-multiplayer.md`).
 - **Relay, not game server.** The backend keeps rooms in memory (`backend/src/net/`) and relays JSON payloads between peers. Games are normally host-authoritative; the platform never runs game code. Rooms don't survive a restart and are single-process (a multi-instance deployment would need sticky routing per game, out of scope).
 - **Security model, extended.** The parent `GamePlayer` owns the WebSocket, authenticated by a single-use, 30 s ticket from `POST /api/games/{id}/net/ticket`, because browsers can't set an `Authorization` header on a WebSocket. It relays validated messages to and from the sandboxed iframe over `postMessage`. Only peer ids and sanitised display names cross into the iframe.
 - **Dev:** Vite proxies `/api` with `ws: true`. Desktop CSP `connect-src` allows `ws:`/`wss:`.
+
+## F051 + F047 additions
+Share a screenshot as a post (F051, Part A) and curated home picks (F047, Part B), one round. Spec: `docs/features/F051-screenshot-posts-and-home-picks.md` (§ 0 is normative). Contract: API § F051 additions and § F047 additions.
+
+There is one migration, `0043_f047.sql` (`0041` is F060's, `0042` F054's), after which the next free number becomes `0044`. There is no new rate-limit bucket, no response shape change on existing endpoints, no new notification kind, no new crates, no engine changes, no desktop source changes and no Tauri capability changes. Nothing here touches `routes/games.rs`, `src/net/` or the player (F060's areas).
+
+- **Migration `0043_f047.sql`** (verbatim, the whole file):
+  ```sql
+  -- F047: curated home picks (docs/ARCHITECTURE.md § F051 + F047 additions).
+
+  -- Up to 4 admin-chosen games for the home page's Featured block, one row per game, in place order. Replaced as a whole by
+  -- PUT /api/admin/home-picks (kept ids keep picked_at/picked_by). Unpublished games stay saved and are hidden at read time;
+  -- deleting the game deletes the row; deleting the picking admin keeps it with picked_by NULL (at most 4 rows, so the
+  -- SET NULL action needs no index on picked_by).
+  CREATE TABLE home_picks (
+      game_id   TEXT PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,  -- sqlite_autoindex_home_picks_1: the game-delete cascade
+      position  INTEGER NOT NULL CHECK (position BETWEEN 0 AND 3),         -- 0 = first place
+      picked_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+      picked_at TEXT NOT NULL                                              -- RFC3339 millis Z
+  );
+  -- One game per place, and the place-ordered read.
+  CREATE UNIQUE INDEX idx_home_picks_position ON home_picks(position);
+  ```
+- **Part A, statement** (verbatim; `src/routes/post_images.rs`):
+  ```sql
+  -- SCREENSHOT_SHARE_SQL (?1 screenshot id, ?2 caller id): the caller's own screenshot whose game is published or theirs
+  SELECT s.id, s.ext, s.caption, s.game_id, g.published
+  FROM screenshots s INDEXED BY sqlite_autoindex_screenshots_1
+  CROSS JOIN games g INDEXED BY sqlite_autoindex_games_1 ON g.id = s.game_id
+  WHERE s.id = ?1 AND s.author_id = ?2 AND (g.published = 1 OR g.owner_id = ?2);
+  ```
+- **Part A, the flow** (`share_screenshot`): auth → `Limit::PostImage` → body → `SCREENSHOT_SHARE_SQL` (none → 404) → the F038 expiry sweep (20) → **the shared tail**. The shared tail is one private function used by `upload_post_image` and `share_screenshot`: image slot (`try_acquire_owned`, busy → refund + 503) → `spawn_blocking(process_post_image)` (422 kept, 5xx refunded) → `write_image_set(post_images_dir, new uuid)` → `insert_evicting` (review 16 M1, `BEGIN IMMEDIATE`) → evicted files removed. `share_screenshot` reads `screenshots_dir/{id}.{ext}` with `tokio::fs::read` after taking the slot (a read failure → refund + 404, logged with the id). The response adds `alt` (`posts::validate_alt(Some(caption))`, `""` on error) and `gameId` (`published == 1`). No row links the image to the screenshot.
+- **Part B, statements** (verbatim; `src/routes/home.rs`, new):
+  ```sql
+  -- HOME_PICKS_SQL: every saved pick in place order, with the picking admin (NULL columns when deleted)
+  SELECT hp.game_id, hp.position, hp.picked_at,
+         u.id AS p_id, u.username AS p_username, u.display_name AS p_display_name,
+         u.avatar_ext AS p_avatar_ext, u.avatar_version AS p_avatar_version
+  FROM home_picks hp INDEXED BY idx_home_picks_position
+  LEFT JOIN users u ON u.id = hp.picked_by
+  ORDER BY hp.position;
+
+  -- HOME_TOP_IDS_SQL (?1 limit = 8): the sort=top order, ids only
+  SELECT id FROM games INDEXED BY idx_games_pub_top
+  WHERE published = 1
+  ORDER BY rating_score DESC, rating_count DESC, created_at DESC, id
+  LIMIT ?1;
+
+  -- games_by_ids_sql() (?1 JSON array of ids): GameSummary rows; the caller orders them by the id list
+  {GAME_SELECT} WHERE g.id IN (SELECT value FROM json_each(?1))
+
+  -- HOME_PICKS_PUBLISHED_SQL (?1 JSON array of ids): the ids that are published games now
+  SELECT j.value FROM json_each(?1) j
+  CROSS JOIN games g INDEXED BY sqlite_autoindex_games_1 ON g.id = j.value
+  WHERE g.published = 1;
+
+  -- HOME_PICKS_CLEAR_SQL
+  DELETE FROM home_picks;
+
+  -- HOME_PICKS_INSERT_SQL (?1 game id, ?2 position, ?3 picked_by or NULL, ?4 picked_at)
+  INSERT INTO home_picks (game_id, position, picked_by, picked_at) VALUES (?1, ?2, ?3, ?4);
+  ```
+  - `pickedBy` is built with `models::user_ref_from_row(row, "p_")` when `p_id` is not NULL.
+- **Part B, the flows:**
+  - `GET /api/home/featured`: `HOME_PICKS_SQL` → `games_by_ids_sql()` for the pick ids → keep `published` ones in position order → if fewer than 4: `HOME_TOP_IDS_SQL` with 8 → drop listed ids → `games_by_ids_sql()` → in id-list order → the first 4 overall (`merge_featured`, a pure function). At most four statements, each bounded by 8 rows. No snapshot and no cache: `GET /api/games?sort=top&perPage=4` did the same work plus a count on every home view.
+  - `GET /api/admin/home-picks`: `HOME_PICKS_SQL` → `games_by_ids_sql()` → `HomePick { visible = game.published }` in position order. A pick whose game row vanished between the two reads is skipped.
+  - `PUT /api/admin/home-picks`: `AdminUser` → `ApiJson` → `users::validate_featured_ids` → `BEGIN IMMEDIATE` → `HOME_PICKS_SQL` (the saved ids, times and pickers) → `HOME_PICKS_PUBLISHED_SQL` → the first id neither published nor saved → 422 (rollback) → `HOME_PICKS_CLEAR_SQL` → `HOME_PICKS_INSERT_SQL` per id (kept ids reuse their `picked_at`/`picked_by`) → commit → the GET flow for the response.
+- **Routes** (`routes/mod.rs`): `/post-images/from-screenshot` (POST, before `/post-images/{id}`, no multipart layer); `/home/featured` (GET) next to `/creators/spotlight`; `/admin/home-picks` (GET, PUT) after `/admin/reports/{id}/resolve`.
+- **Cost.** A share is one primary-key read plus the F038 upload work (decode dominates). The home read is at most four statements of at most 8 rows. The admin write rewrites at most 4 rows under the write lock.
+- **Plan test** `tests/f051.rs` `f051_query_plans_with_statistics` (populate, `analyze_full`, connections opened before and after `ANALYZE`, real binds):
+  - `SCREENSHOT_SHARE_SQL`: `s` by `sqlite_autoindex_screenshots_1 (id=?)`, then `g` by `sqlite_autoindex_games_1 (id=?)`.
+  - `HOME_PICKS_SQL`: `home_picks` by `idx_home_picks_position`, `u` by `sqlite_autoindex_users_1 (id=?)`, no `TEMP B-TREE`.
+  - `HOME_TOP_IDS_SQL`: `INDEX idx_games_pub_top (published=?)` (not covering: `rating_score` is a VIRTUAL generated column), no `TEMP B-TREE`.
+  - `games_by_ids_sql()` and `HOME_PICKS_PUBLISHED_SQL`: `json_each` outer, `g` by `sqlite_autoindex_games_1 (id=?)`.
+  - The F038 pending statements keep their plans. No `SCAN` of `games`, `screenshots` or `users`.
+- **Cost test** `f051_cost` (`#[ignore]`, `tests/f051/cost.rs`): 30,000 games, 200,000 screenshots, 4 picks, and generated screenshot files (1280×720 PNG, 1920×1080 JPEG, 4096×2304 JPEG). The F049 method (`F051_BASELINE=1`). It asserts the spec § 6 **absolute** median budgets (no ratio-to-baseline budgets), and every request stays under 1 s.
+- **UI** (`@webgame/ui`):
+  - `api/types.ts`, `api/client.ts`: `ScreenshotPostImage`, `HomeFeatured*`, `HomePick`, `AdminHomePicks`; `postImageFromScreenshot`, `homeFeatured`, `adminHomePicks`, `putAdminHomePicks`.
+  - `screenshotShare.ts` and `homePicks.ts` (new, pure, ASCII-only): params, paths, validators and texts.
+  - `components/PostComposer.tsx`: image tiles gain a `source` (`file` or `screenshot`); `addScreenshots`; the `From screenshots` button; `initialScreenshot` (`?screenshot=`). `components/ScreenshotPickerDialog.tsx` (new). `pages/ProfileSections.tsx` passes the parameter. `components/ScreenshotLightbox.tsx`: `Share as a post`.
+  - `pages/HomePage.tsx` (`Featured` reads `homeFeatured`, 404 fallback), `pages/HomePicksPage.tsx` (new, route `admin/home-picks` in `WebGameApp.tsx`), `pages/AdminPage.tsx` (header link), `components/HomePickPanel.tsx` (new; one line in `pages/GamePage.tsx`), `pages/HelpPage.tsx` (one entry), `styles.css`.
+- **Desktop:** no source changes. `f051.desktop.test.tsx` (new) checks the home request, the `?screenshot=` share request and the Home picks page against the configured server.
+- **Ownership:**
+  - backend-dev: `migrations/0043_f047.sql` (new), `src/routes/post_images.rs`, `src/routes/home.rs` (new), `src/routes/mod.rs`, `tests/f051.rs` and `tests/f051/cost.rs` (new), `backend/README.md`.
+  - frontend-dev: `api/types.ts`, `api/client.ts`, `screenshotShare.ts` and `homePicks.ts` (new), `components/PostComposer.tsx`, `components/ScreenshotPickerDialog.tsx` (new), `components/ScreenshotLightbox.tsx`, `components/HomePickPanel.tsx` (new), `pages/ProfileSections.tsx`, `pages/HomePage.tsx`, `pages/HomePicksPage.tsx` (new), `pages/AdminPage.tsx`, `pages/GamePage.tsx` (one line), `pages/HelpPage.tsx`, `WebGameApp.tsx`, `styles.css`, `index.ts`, `packages/ui/README.md` and tests.
+  - desktop-dev: `src/__tests__/f051.desktop.test.tsx` (new).

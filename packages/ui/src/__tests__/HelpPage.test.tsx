@@ -149,6 +149,16 @@ describe("HelpPage (F037)", () => {
     );
   });
 
+  it("F051 section 0.8: the screenshot share entry, verbatim, after How do I take a screenshot?", async () => {
+    await setup();
+    const section = document.querySelector<HTMLElement>('section[aria-labelledby="help-screenshots"]')!;
+    const hs = Array.from(section.querySelectorAll("h3"));
+    expect(hs.map((h) => h.textContent)).toEqual(["How do I take a screenshot?", "Can I share a screenshot in a post?"]);
+    expect(hs[1].nextElementSibling!.textContent).toBe(
+      "Yes. Open one of your screenshots and choose Share as a post, or choose From screenshots in the post composer. Its caption becomes the image description, which you can change before posting. The post gets a copy: deleting the screenshot later doesn't change the post.",
+    );
+  });
+
   it("F040: the post mute and reply heart entries come before the saved posts entry, verbatim and in order", async () => {
     await setup();
     const section = document.querySelector<HTMLElement>('section[aria-labelledby="help-posts"]')!;
@@ -178,7 +188,8 @@ describe("HelpPage (F037)", () => {
     expect(qs("controls")).toEqual(["How do I see or change a game's controls?", "My gamepad doesn't work."]);
     expect(qs("saves")).toEqual(["Are my saves kept?"]);
     expect(qs("uploading")).toEqual(["How do I make a game?", "What can I upload?", "How do I update a game?"]);
-    expect(qs("screenshots")).toEqual(["How do I take a screenshot?"]);
+    // F051 section 0.8: the share entry follows the screenshot entry.
+    expect(qs("screenshots")).toEqual(["How do I take a screenshot?", "Can I share a screenshot in a post?"]);
     expect(qs("collections")).toEqual(["What are collections?"]);
     expect(qs("posts")).toEqual([
       "Who sees my posts?",
