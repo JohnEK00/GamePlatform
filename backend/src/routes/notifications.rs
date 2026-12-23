@@ -18,7 +18,7 @@ use crate::error::{AppError, AppResult};
 use crate::extract::ApiPath;
 use crate::notifications::{
     self as notif, Cursor, MuteResult, MuteState, NotificationMuteList, NotificationPage,
-    NotificationSettings, SettingsPatch, UnreadCount,
+    NotificationRef, NotificationSettings, SettingsPatch, UnreadCount,
 };
 use crate::ratelimit::Limit;
 use crate::routes::games::{fetch_visible_game, limit_user};
@@ -114,8 +114,12 @@ fn parse_up_to(v: Option<&Value>) -> AppResult<String> {
     Ok(notif::stamp(t.with_timezone(&Utc)))
 }
 
-/// `ids`: absent or `null` = all; else 1–100 strings (422), each a positive integer (400).
-fn parse_ids(v: Option<&Value>) -> AppResult<Option<Vec<i64>>> {
+/// The 400 message of an `ids` entry that is neither a public nor a legacy id (API § F062).
+pub const BAD_ID: &str = "Each id must be a notification id";
+
+/// `ids`: absent or `null` = all; else 1–100 strings (422), each a notification id (400): F062
+/// public (24 lowercase hex characters) or legacy (a canonical positive decimal).
+fn parse_ids(v: Option<&Value>) -> AppResult<Option<Vec<NotificationRef>>> {
     let arr = match v {
         None | Some(Value::Null) => return Ok(None),
         Some(Value::Array(a)) => a,
@@ -133,8 +137,7 @@ fn parse_ids(v: Option<&Value>) -> AppResult<Option<Vec<i64>>> {
         .ok_or_else(|| AppError::validation("ids must be an array of strings"))?;
     strs.into_iter()
         .map(|s| {
-            notif::parse_positive_id(s)
-                .ok_or_else(|| AppError::BadRequest("Each id must be a positive integer".into()))
+            notif::parse_notification_ref(s).ok_or_else(|| AppError::BadRequest(BAD_ID.into()))
         })
         .collect::<AppResult<Vec<_>>>()
         .map(Some)

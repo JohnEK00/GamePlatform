@@ -189,7 +189,8 @@ const SCHEMA_OF: &str = "SELECT type, name, tbl_name, sql FROM sqlite_master \
      WHERE tbl_name IN ('notifications', 'notification_events') AND type IN ('index', 'trigger') \
      AND sql IS NOT NULL \
      AND name NOT IN ('idx_notifications_collection', 'idx_notification_events_screenshot', \
-       'idx_notifications_post', 'idx_notification_events_post_reply') \
+       'idx_notifications_post', 'idx_notification_events_post_reply', \
+       'idx_notifications_public_id', 'notifications_public_id_ai') \
      ORDER BY type, name";
 
 /// `sqlite_master` entries whose name or SQL contains `_new`.
@@ -428,6 +429,25 @@ async fn migration_upgrade_from_0016() {
         dedupe.3
     );
     dedupe.3 = dedupe_before;
+    // 0044 (F062) rebuilds the page index under the same name with the public id as its
+    // tie-break (and adds `idx_notifications_public_id` and a trigger, excluded above);
+    // tests/f062.rs checks them.
+    let page_before = schema_before
+        .iter()
+        .find(|(_, name, ..)| name == "idx_notifications_recipient_updated")
+        .expect("page index before")
+        .3
+        .clone();
+    let page_index = schema
+        .iter_mut()
+        .find(|(_, name, ..)| name == "idx_notifications_recipient_updated")
+        .expect("page index after");
+    assert_eq!(
+        page_index.3,
+        "CREATE INDEX idx_notifications_recipient_updated ON notifications(recipient_id, \
+         updated_at DESC, public_id DESC)"
+    );
+    page_index.3 = page_before;
     assert_eq!(schema, schema_before);
     let mut index_names: Vec<&str> = schema
         .iter()
@@ -477,17 +497,25 @@ async fn migration_upgrade_from_0016() {
     let (page, _) = webgame_server::notifications::list_page(&db, "u1", false, None, 50)
         .await
         .unwrap();
-    let by_id = |id: &str| page.iter().find(|n| n.id == id).unwrap().clone();
+    // F062: `Notification.id` is the public id that 0044 gave each migrated row; look the rows
+    // up by their (unchanged) rowids.
+    let public_ids: std::collections::HashMap<i64, String> =
+        sqlx::query_as::<_, (i64, String)>("SELECT id, public_id FROM notifications")
+            .fetch_all(&db)
+            .await
+            .unwrap()
+            .into_iter()
+            .collect();
+    let by_id = |rowid: i64| {
+        let public = &public_ids[&rowid];
+        page.iter().find(|n| &n.id == public).unwrap().clone()
+    };
     assert_eq!(page.len(), 3);
-    assert_eq!(
-        by_id("5").actor_count,
-        1,
-        "the retracted event stays hidden"
-    );
-    assert_eq!(by_id("5").thread_id.as_deref(), Some("c1"));
-    assert_eq!(by_id("9").thread_id.as_deref(), Some("c1"));
-    assert_eq!(by_id("9").event_count, 2);
-    assert_eq!(by_id("12").thread_id, None);
+    assert_eq!(by_id(5).actor_count, 1, "the retracted event stays hidden");
+    assert_eq!(by_id(5).thread_id.as_deref(), Some("c1"));
+    assert_eq!(by_id(9).thread_id.as_deref(), Some("c1"));
+    assert_eq!(by_id(9).event_count, 2);
+    assert_eq!(by_id(12).thread_id, None);
 
     // 7. Trigger and cascades work on the rebuilt tables.
     let count = |sql: &'static str| {

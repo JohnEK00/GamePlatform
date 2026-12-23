@@ -174,7 +174,12 @@ async fn top_level_comment_notifies_owner_not_self() {
     assert_eq!(n["read"], false);
     assert_eq!(n["createdAt"], n["updatedAt"]);
     assert_eq!(n["path"], format!("/games/{gid}?comment={cid}"));
-    assert!(n["id"].as_str().unwrap().parse::<i64>().unwrap() > 0);
+    // F062: an opaque 24-character lowercase hex id, not the rowid.
+    let id = n["id"].as_str().unwrap();
+    assert!(
+        id.len() == 24 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+        "{id}"
+    );
     // The poster gets nothing.
     assert!(items(&t, &mia).await.is_empty());
 }
@@ -711,11 +716,13 @@ async fn comment_deletes_remove_their_notifications() {
     let l = items(&t, &owner).await;
     assert!(l.iter().all(|x| x["game"]["id"] != g2.as_str()));
     assert_eq!(unread(&t, &owner).await["unread"], before - 1);
-    let id: i64 = n["id"].as_str().unwrap().parse().unwrap();
+    // F062: `Notification.id` is the public id.
+    let id = n["id"].as_str().unwrap().to_string();
     let exists = |t: &TestApp| {
         let db = t.state.db.clone();
+        let id = id.clone();
         async move {
-            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM notifications WHERE id = ?")
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM notifications WHERE public_id = ?")
                 .bind(id)
                 .fetch_one(&db)
                 .await

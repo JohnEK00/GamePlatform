@@ -4,7 +4,7 @@
 
 import type { Post, PostAttachmentType, PostImage, PostReply, UserRef } from "./api/types";
 import { MORE_ACTIONS_GLYPH } from "./itemMenu";
-import { findHashtagTokens, hashtagCandidates } from "./hashtags";
+import { asciiLower, distinctHashtagCount, findHashtagTokens, hashtagCandidates, HASHTAGS_MAX, isHashtag } from "./hashtags";
 import { resolvedMentions } from "./mentions";
 import { isForbiddenLabelCodePoint, isSafeProfileUrl } from "./profile";
 import { formatDateTime } from "./util";
@@ -175,6 +175,40 @@ export function parseAttachParam(v: string | null | undefined): PostAttachRef | 
 /** `/u/{username}/posts?attach={type}:{id}`: the own Posts section with the composer's attachment prefilled. */
 export function postComposePath(username: string, attach: PostAttachRef): string {
   return `/u/${encodeURIComponent(username)}/posts?attach=${attach.type}:${encodeURIComponent(attach.id)}`;
+}
+
+/** F058: the web route parameter that prefills `#{tag} ` in your own composer. */
+export const TAG_PARAM = "tag";
+
+/**
+ * F058 section 0.1: a `?tag=` value, ASCII-lowercased (`A`-`Z` only), when it is a valid tag name under the F054
+ * grammar; else null (`#puzzle`, `tower defense`, `1`, `x`, empty, non-ASCII letters).
+ */
+export function parseTagParam(v: string | null | undefined): string | null {
+  if (typeof v !== "string" || v === "") return null;
+  const tag = asciiLower(v);
+  return isHashtag(tag) ? tag : null;
+}
+
+/** F058: `/u/{username}/posts?tag={tag}`, your own Posts section with `#{tag} ` in the composer. */
+export function postWithTagPath(username: string, tag: string): string {
+  return `/u/${encodeURIComponent(username)}/posts?${TAG_PARAM}=${encodeURIComponent(tag)}`;
+}
+
+/**
+ * F058 section 0.4: the composer text with `#{tag} ` added, and the caret (UTF-16) after it; null leaves the body as
+ * it is (it already uses the tag, already has 5 distinct tags, or would go over 500 code points). Never replaces text.
+ */
+export function prefillTag(body: string, tag: string): { text: string; caret: number } | null {
+  const s = typeof body === "string" ? body : "";
+  if (s === "") return { text: `#${tag} `, caret: tag.length + 2 };
+  if (findHashtagTokens(s).some((t) => asciiLower(t.name) === tag)) return null;
+  if (distinctHashtagCount(s) >= HASHTAGS_MAX) return null;
+  const last = s.charCodeAt(s.length - 1);
+  const sep = last === 0x20 || last === 0x0a ? "" : " ";
+  const text = `${s}${sep}#${tag} `;
+  if (postLength(text) > POST_BODY_MAX) return null;
+  return { text, caret: text.length };
 }
 
 /** A post is usable when it has string `id`, `body` and `createdAt` and an `author` with a string `username`. */

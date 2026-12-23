@@ -41,6 +41,8 @@ import {
   POST_IMAGES_FULL_MESSAGE,
   POST_IMAGES_MAX,
   postLength,
+  prefillTag,
+  TAG_PARAM,
   validatePostBody,
   type PostAttachRef,
 } from "../posts";
@@ -84,6 +86,11 @@ export type PostComposerProps = {
    * the parameter is removed from the URL. Null = none.
    */
   initialScreenshot?: string | null;
+  /**
+   * F058 section 0.3: a tag from `?tag=` (already validated by `parseTagParam`): `#{tag} ` is added once the signed-in
+   * user is known and any draft was restored, the field is focused, and the parameter is removed. Null = none.
+   */
+  initialTag?: string | null;
   /** The textarea (e.g. a focus target after the last post was deleted). */
   textareaRef?: Ref<HTMLTextAreaElement>;
 };
@@ -543,7 +550,7 @@ export function usePostImageUploads(
 // ---------- The composer ----------
 
 /** F030 section 0.11 + F038 sections 0.11-0.14: the "New post" form on your own Posts section. */
-export function PostComposer({ onPosted, initialAttach = null, initialScreenshot = null, textareaRef }: PostComposerProps) {
+export function PostComposer({ onPosted, initialAttach = null, initialScreenshot = null, initialTag = null, textareaRef }: PostComposerProps) {
   const api = useApi();
   const toast = useToast();
   const { user } = useAuth();
@@ -780,6 +787,54 @@ export function PostComposer({ onPosted, initialAttach = null, initialScreenshot
     if (form && typeof form.scrollIntoView === "function") form.scrollIntoView({ block: "nearest", behavior: scrollBehavior() });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId, initialScreenshot]);
+
+  // F058 section 0.3: `?tag=` adds `#{tag} ` (prefillTag) after the draft restore above, focuses the field with the
+  // caret after it, then leaves the URL (replace). Once per tag value (a StrictMode re-run does nothing). It writes no
+  // draft by itself: the next edit does, through the normal change path.
+  const tagHandled = useRef<string | null>(null);
+  /** The caret to set once the textarea shows the prefilled text (-1 = the end). */
+  const pendingCaret = useRef<number | null>(null);
+  const applyPendingCaret = () => {
+    const el = inputRef.current;
+    const at = pendingCaret.current;
+    if (!el || at === null || el.value !== latest.current.text) return;
+    pendingCaret.current = null;
+    const c = at < 0 ? el.value.length : Math.min(at, el.value.length);
+    if (document.activeElement !== el) el.focus();
+    el.setSelectionRange(c, c);
+  };
+  useEffect(() => {
+    if (!initialTag) {
+      tagHandled.current = null;
+      return;
+    }
+    if (!userId || tagHandled.current === initialTag) return;
+    tagHandled.current = initialTag;
+    const res = prefillTag(latest.current.text, initialTag);
+    if (res) {
+      setText(res.text);
+      latest.current = { ...latest.current, text: res.text };
+    }
+    pendingCaret.current = res ? res.caret : -1;
+    setParams(
+      (prev) => {
+        if (!prev.has(TAG_PARAM)) return prev;
+        const next = new URLSearchParams(prev);
+        next.delete(TAG_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
+    focusInput();
+    // Unchanged text: the caret can go now; else the layout effect below sets it after the render that shows the text.
+    applyPendingCaret();
+    const form = formRef.current;
+    if (form && typeof form.scrollIntoView === "function") form.scrollIntoView({ block: "nearest", behavior: scrollBehavior() });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, initialTag]);
+  useLayoutEffect(() => {
+    applyPendingCaret();
+  });
 
   // Focus after a tile was removed: the remove button now at that position, else the previous one, else Add images.
   useLayoutEffect(() => {

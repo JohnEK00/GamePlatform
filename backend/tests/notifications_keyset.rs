@@ -38,8 +38,9 @@ fn ids(p: &Value) -> Vec<String> {
         .collect()
 }
 
-/// `n` live `follow` notifications for `recipient` from `actor`, inserted directly; `updated_at`
-/// repeats every 3 rows so ties are broken by id.
+/// `n` live `follow` notifications for `recipient` from `actor`, inserted directly (F062: the
+/// 0044 trigger assigns their public ids); `updated_at` repeats every 3 rows so ties are broken
+/// by id.
 async fn notifications(t: &TestApp, recipient: &str, actor: &str, from: usize, n: usize) {
     for k in from..from + n {
         let at = format!("2026-12-01T00:00:{:02}.000Z", k / 3);
@@ -77,12 +78,12 @@ async fn keyset_pages_match_the_full_list_and_cursors_hold_only_own_rows() {
     let all = page(&t, &mia, "?limit=50").await;
     let want = ids(&all);
     assert_eq!(want.len(), 8);
-    // Order: updatedAt desc, then id desc.
+    // Order: updatedAt desc, then id desc (F062: the opaque id, compared as a string).
     let items = all["items"].as_array().unwrap();
     for w in items.windows(2) {
         let (a, b) = (&w[0], &w[1]);
         let (ua, ub) = (s(&a["updatedAt"]), s(&b["updatedAt"]));
-        let (ia, ib): (i64, i64) = (s(&a["id"]).parse().unwrap(), s(&b["id"]).parse().unwrap());
+        let (ia, ib) = (s(&a["id"]), s(&b["id"]));
         assert!(ua > ub || (ua == ub && ia > ib), "{a} / {b}");
     }
     for (limit, unread) in [(1, false), (2, false), (3, false), (1, true), (2, true)] {
@@ -191,28 +192,28 @@ async fn notifications_page_plan_with_statistics() {
     let sql = notifications_page_sql();
     for (when, conn) in [("after", &mut fresh), ("before", &mut stale)] {
         for user in ["u000000", "u000017", "nobody"] {
+            // F062: the keyset is `(updated_at, public_id)`; the deep cursors carry public ids.
             for (unread, (at, id)) in [
                 (0, FIRST_PAGE),
                 (1, FIRST_PAGE),
-                (0, ("2026-05-01T05:00:00.000Z", 36000)),
-                (1, ("2026-05-01T00:10:00.000Z", 1200)),
+                (0, ("2026-05-01T05:00:00.000Z", "8c0ffee0123456789abcdef0")),
+                (1, ("2026-05-01T00:10:00.000Z", "3f9a0c1e5b7d24680ace1357")),
             ] {
                 let label = format!("{user} unread={unread} after ({at}, {id}), opened {when}");
                 let plan = plan_of(
                     conn,
                     &sql,
-                    &[B::S(user), B::I(unread), B::S(at), B::I(id), B::I(21)],
+                    &[B::S(user), B::I(unread), B::S(at), B::S(id), B::I(21)],
                 )
                 .await;
-                // A seek into the recipient's range at the cursor's `updated_at` (the id part of
-                // the row value is the rowid, which SQLite checks per row instead of seeking;
-                // that only touches rows sharing the cursor's `updated_at`). Before, the plan was
-                // `(recipient_id=?)` and a deep page filtered every newer row.
+                // A seek into the recipient's range at the cursor's `updated_at` (SQLite may also
+                // seek on the public id half of the row value, which is in the index since
+                // F062). Before review 18, the plan was `(recipient_id=?)` and a deep page
+                // filtered every newer row.
                 assert!(
                     has(&plan, |d| {
                         d == "SEARCH n USING INDEX idx_notifications_recipient_updated (recipient_id=? AND updated_at<?)"
-                            || d == "SEARCH n USING INDEX idx_notifications_recipient_updated (recipient_id=? AND (updated_at,rowid)<(?,?))"
-                            || d == "SEARCH n USING INDEX idx_notifications_recipient_updated (recipient_id=? AND (updated_at,id)<(?,?))"
+                            || d == "SEARCH n USING INDEX idx_notifications_recipient_updated (recipient_id=? AND (updated_at,public_id)<(?,?))"
                     }),
                     "{label}: {plan:?}"
                 );

@@ -3927,3 +3927,141 @@ There is one migration, `0043_f047.sql` (`0041` is F060's, `0042` F054's), after
   - backend-dev: `migrations/0043_f047.sql` (new), `src/routes/post_images.rs`, `src/routes/home.rs` (new), `src/routes/mod.rs`, `tests/f051.rs` and `tests/f051/cost.rs` (new), `backend/README.md`.
   - frontend-dev: `api/types.ts`, `api/client.ts`, `screenshotShare.ts` and `homePicks.ts` (new), `components/PostComposer.tsx`, `components/ScreenshotPickerDialog.tsx` (new), `components/ScreenshotLightbox.tsx`, `components/HomePickPanel.tsx` (new), `pages/ProfileSections.tsx`, `pages/HomePage.tsx`, `pages/HomePicksPage.tsx` (new), `pages/AdminPage.tsx`, `pages/GamePage.tsx` (one line), `pages/HelpPage.tsx`, `WebGameApp.tsx`, `styles.css`, `index.ts`, `packages/ui/README.md` and tests.
   - desktop-dev: `src/__tests__/f051.desktop.test.tsx` (new).
+
+## F058 + F062 additions
+Post with a tag (F058, Part A, frontend only) and opaque notification ids (F062, Part B, the review 18 / F054 follow-up), one round. Spec: `docs/features/F058-post-with-a-tag-and-opaque-notification-ids.md` (§ 0 is normative). Contract: API § F058 additions and § F062 additions.
+
+**Scope and constraints:**
+- One migration, `0044_f062.sql` (`0041` is F060's, `0042` F054's, `0043` F047's). The next free number becomes `0045`.
+- No new endpoint, no response shape change, no new rate-limit bucket, no new notification kind and no new crates.
+- No engine changes, no desktop source changes and no Tauri capability changes.
+- Nothing here touches `routes/games.rs`, `src/net/` or the player (F060's areas).
+
+- **Migration `0044_f062.sql`** (verbatim, the whole file):
+  ```sql
+  -- F062: opaque notification ids (docs/ARCHITECTURE.md § F058 + F062 additions).
+
+  -- 1. The public id: 24 lowercase hex characters (96 random bits). The API's Notification.id and the list keyset's
+  --    tie-break. Internals (notification_events, dedupe, retraction, prune batches) keep using the rowid.
+  ALTER TABLE notifications ADD COLUMN public_id TEXT;
+  UPDATE notifications SET public_id = lower(hex(randomblob(12)));
+  CREATE UNIQUE INDEX idx_notifications_public_id ON notifications(public_id);   -- mark-read by id; uniqueness
+
+  -- 2. Backstop for writers that don't set it (test fixtures, seed, future code). The production inserts
+  --    (insert_sql, the gamePublished fan-out) set public_id themselves, so this never fires for them.
+  CREATE TRIGGER notifications_public_id_ai AFTER INSERT ON notifications
+  WHEN NEW.public_id IS NULL
+  BEGIN
+      UPDATE notifications SET public_id = lower(hex(randomblob(12))) WHERE id = NEW.id;
+  END;
+
+  -- 3. The list order's tie-break becomes the public id. Same index name, so every INDEXED BY stays valid
+  --    (notifications_page_sql, blocks::PURGE_EVENTS_SQL, the prune cap read).
+  DROP INDEX idx_notifications_recipient_updated;
+  CREATE INDEX idx_notifications_recipient_updated ON notifications(recipient_id, updated_at DESC, public_id DESC);
+  ```
+- **Writers** (`src/notifications.rs`; verbatim column and value changes, everything else unchanged):
+  ```sql
+  -- insert_sql(kind): the column list and the SELECT gain public_id
+  INSERT INTO notifications (recipient_id, kind, group_key, game_id, comment_id,
+    collection_id, post_id, created_at, updated_at, public_id)
+  SELECT ?1, ?2, ?3, ?5, ?6, ?10, ?11, ?7, ?7, lower(hex(randomblob(12)))
+  WHERE ...unchanged...
+  ON CONFLICT (recipient_id, kind, group_key) WHERE read_at IS NULL
+  DO UPDATE SET updated_at = excluded.updated_at
+  RETURNING id;
+
+  -- fan_out_chunk: the same two additions
+  INSERT INTO notifications (recipient_id, kind, group_key, game_id, comment_id,
+    created_at, updated_at, public_id)
+  SELECT r.value, 'gamePublished', ?2, ?3, NULL, ?4, ?4, lower(hex(randomblob(12))) FROM json_each(?1) r
+  WHERE ...unchanged...
+  ON CONFLICT (recipient_id, kind, group_key) WHERE read_at IS NULL
+  DO UPDATE SET updated_at = excluded.updated_at;
+  ```
+  `randomblob` is evaluated per row, so each fan-out recipient gets its own id. The upsert's `DO UPDATE` never changes `public_id`, so coalescing keeps the id.
+- **Read and mark-read statements** (verbatim):
+  ```sql
+  -- notifications_page_sql() (?1 recipient, ?2 1 = unread only, ?3/?4 the cursor's (updated_at, public_id) or
+  -- FIRST_PAGE = ('~', '~'), ?5 limit + 1). A legacy cursor binds ?4 = '' (strictly older than its stamp).
+  SELECT n.id, n.public_id, n.kind, n.game_id, n.comment_id, n.read_at, n.created_at, n.updated_at,
+    g.title, g.owner_id, g.thumbnail_ext, g.thumbnail_version,
+    EXISTS (SELECT 1 FROM notification_events e WHERE e.notification_id = n.id
+      AND e.actor_id = g.owner_id AND e.retracted_at IS NULL) AS creator_heart,
+    n.collection_id, col.title AS col_title, n.post_id, n.group_key
+  FROM notifications n INDEXED BY idx_notifications_recipient_updated
+  LEFT JOIN games g ON g.id = n.game_id
+  LEFT JOIN collections col ON col.id = n.collection_id
+  WHERE n.recipient_id = ?1 AND (n.updated_at, n.public_id) < (?3, ?4) AND {VISIBLE}
+    AND (?2 = 0 OR n.read_at IS NULL)
+  ORDER BY n.updated_at DESC, n.public_id DESC LIMIT ?5;
+
+  -- MARK_READ_ALL_SQL (?1 recipient, ?2 now, ?3 upTo): ids absent
+  UPDATE notifications SET read_at = ?2
+  WHERE recipient_id = ?1 AND read_at IS NULL AND updated_at <= ?3;
+
+  -- MARK_READ_PUBLIC_SQL (?1 recipient, ?2 now, ?3 upTo, ?4 JSON array of public ids)
+  UPDATE notifications INDEXED BY idx_notifications_public_id SET read_at = ?2
+  WHERE public_id IN (SELECT value FROM json_each(?4))
+    AND recipient_id = ?1 AND read_at IS NULL AND updated_at <= ?3;
+
+  -- MARK_READ_LEGACY_SQL (?1 recipient, ?2 now, ?3 upTo, ?4 JSON array of legacy integer ids)
+  UPDATE notifications SET read_at = ?2
+  WHERE id IN (SELECT value FROM json_each(?4))
+    AND recipient_id = ?1 AND read_at IS NULL AND updated_at <= ?3;
+
+  -- prune, per-recipient cap: the excess read and the delete boundary
+  SELECT id, updated_at, public_id FROM notifications n WHERE recipient_id = ? AND {LIVE}
+  ORDER BY updated_at DESC, public_id DESC LIMIT -1 OFFSET ?;
+  -- delete_ids condition: updated_at < ?2 OR (updated_at = ?2 AND public_id <= ?3)
+  ```
+  - `Notification.id` is `public_id`. `nextCursor` is `cursor::encode(updated_at, public_id)` of the last row.
+  - The per-page batch queries (counts, actors, newest comment, screenshot, post batches) still key on the rowid, which `Base` keeps.
+  - When the request has ids, `mark_read` runs the public and/or legacy statement. If it has both, they run in one transaction. The handler then reads the unread count as before.
+- **Ids and cursors** (`src/notifications.rs`):
+  - `is_public_id(s)`: exactly 24 bytes of `[0-9a-f]`.
+  - `parse_legacy_id(s)`: a canonical positive decimal `i64`.
+  - `NotificationRef { Public(String), Legacy(i64) }`.
+  - `Cursor { updated_at, key: NotificationRef }`. `decode` accepts either key form through `cursor::decode` (whose charset and `KEY_MAX` = 64 already admit both). `encode` is always `Public`.
+  - Bad `ids` entries → 400 `Each id must be a notification id`. A bad cursor → 400 `Invalid cursor`.
+  - The legacy branches are temporary (API § F062).
+- **Cost.**
+  - The page, unread count and mark-all statements do the same work as before: the index has the same shape and is 25 bytes wider per row.
+  - Mark-read by ids is at most 100 unique-index probes.
+  - Inserts write one more column and one more index entry. The backstop trigger costs nothing on the production paths (its `WHEN` is false).
+  - The migration rewrites the table once and builds two indexes. It's measured at 1,000,000 rows in the cost test.
+- **Plan test** `tests/f062.rs` `f062_query_plans_with_statistics` (populate, `analyze_full`, connections opened before and after `ANALYZE`, real binds):
+  - **`notifications_page_sql()`** (first page and deep cursor): `SEARCH n USING INDEX idx_notifications_recipient_updated (recipient_id=? AND updated_at<?)` or `(recipient_id=? AND (updated_at,public_id)<(?,?))`, and no `TEMP B-TREE`.
+  - **`MARK_READ_PUBLIC_SQL`:** `idx_notifications_public_id (public_id=?)`.
+  - **`MARK_READ_LEGACY_SQL`:** `INTEGER PRIMARY KEY (rowid=?)`.
+  - **`MARK_READ_ALL_SQL`:** a `SEARCH` on a `recipient_id` index (the plan observed is recorded in the test and the hand-off).
+  - **The prune excess read:** `idx_notifications_recipient_updated (recipient_id=?)`, and no `TEMP B-TREE`.
+  - **`blocks::PURGE_EVENTS_SQL`:** unchanged, `COVERING INDEX idx_notifications_recipient_updated (recipient_id=?)`.
+  - No `SCAN notifications`.
+  - `tests/notifications_keyset.rs` updates its accepted plan strings to the new keyset.
+- **Cost test** `f062_cost` (`#[ignore]`, `tests/f062/cost.rs`):
+  - 1,000,000 notifications (5,000 recipients × 200) and a heavy recipient with 20 rows at one stamp;
+  - the F049 method (`F062_BASELINE=1`);
+  - it asserts the spec § 6 **absolute** median budgets, including the 20 s migration replay. There are no ratio-to-baseline budgets.
+- **As built (deviations from the statements above):**
+  - `MARK_READ_LEGACY_SQL` uses `notifications NOT INDEXED`, so a light recipient still gets `USING INTEGER PRIMARY KEY (rowid=?)` instead of a recipient-range plan.
+  - Prune selects cap candidates with `PRUNE_CANDIDATES_SQL`: recipients with more than the cap of rows of any kind, from an index-only `GROUP BY`, instead of a `LIVE` probe per row. The visible-only excess read still decides what is deleted, so results are unchanged. At 1,000,000 rows prune fell from 8.9 s (main) to about 0.29 s.
+  - Budgets raised at the gate: fan-out chunk 60 → 250 ms, because each 500-row chunk now also writes 500 random keys into the unique `idx_notifications_public_id` (about 95 ms against 24 ms before; background work, not on a request path); prune 250 → 1000 ms.
+- **UI** (`@webgame/ui`, Part A):
+  - `posts.ts`: `TAG_PARAM`, `parseTagParam`, `postWithTagPath`, `prefillTag`.
+  - `hashtags.ts`: exports `asciiLower`; the Help answer gains one sentence.
+  - `tags.ts`: `postWithTagLabel`, `tagPostsEmptyTextSignedIn`.
+  - `components/TagPosts.tsx`: `.pf-shelf__head.pf-tag-posts__head` with the `a.pf-tag-posts__compose` link (signed in).
+  - `components/PostComposer.tsx`: `initialTag` (after the draft restore; once per value; removes `tag` with replace; no draft write by itself).
+  - `pages/ProfileSections.tsx`: passes the parameter on your own profile (and opts out of route focus if needed).
+  - `styles.css`: the head row, and the removal of the `.7` / `progress` overrides (DESIGN G15).
+  - Part B: only the `Notification.id` comment in `api/types.ts` and regression tests. No client code depends on the id format.
+- **Clients and caches (Part B).**
+  - No client stores notification ids across sessions. `localStorage` holds only the OS-notification watermark (a timestamp) and post drafts. The tab coordinator's BroadcastChannel carries counts only.
+  - In-memory lists are replaced on refresh and merged by id only on `Load more`. A page loaded before the deploy, followed by `Load more` after it, sends a legacy cursor (accepted). Activating an old item sends a legacy id (accepted).
+  - The desktop app's Rust side receives only a title and a body (`show_os_notification`), so it is unaffected. Old desktop builds treat the id as a string and keep working.
+- **Desktop:** no source changes. `f058.desktop.test.tsx` (new) checks the tag-page link and prefill, and a 24-hex notification id through the bell, mark-read and `Load more` against the configured server.
+- **Ownership:**
+  - backend-dev: `migrations/0044_f062.sql` (new), `src/notifications.rs`, `src/routes/notifications.rs`, `src/cursor.rs` (doc comment), `tests/f062.rs` and `tests/f062/cost.rs` (new), the existing notification tests that assumed decimal ids, `backend/README.md`.
+  - frontend-dev: `posts.ts`, `hashtags.ts`, `tags.ts`, `components/TagPosts.tsx`, `components/PostComposer.tsx`, `pages/ProfileSections.tsx`, `api/types.ts` (comment), `styles.css`, `index.ts`, `packages/ui/README.md` and tests.
+  - desktop-dev: `src/__tests__/f058.desktop.test.tsx` (new).

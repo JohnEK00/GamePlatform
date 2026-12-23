@@ -2,12 +2,13 @@
 // Note: this file is kept ASCII-only on purpose.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import type { Post } from "../api/types";
 import { useAuth } from "../context/auth";
 import { useApi } from "../context/config";
 import { isHashtag } from "../hashtags";
-import { isValidPost } from "../posts";
-import { TAG_POSTS_PER_PAGE, tagPostsEmptyText, tagPostsTitle } from "../tags";
+import { isValidPost, postWithTagPath } from "../posts";
+import { postWithTagLabel, TAG_POSTS_PER_PAGE, tagPostsEmptyText, tagPostsEmptyTextSignedIn, tagPostsTitle } from "../tags";
 import { errorMessage } from "../util";
 import { applyLoadMoreFocus, cellFocusTarget, cellFocusTargets, loadMoreHasFocus, LoadMoreStatus, Spinner } from "./common";
 import { PostCard } from "./PostCard";
@@ -39,6 +40,8 @@ const INITIAL: State = { items: [], nextCursor: null, loaded: false, loadingMore
 
 const TITLE_ID = "pf-tag-posts-title";
 const NO_MORE_TEXT = "No more posts.";
+/** F058: the decorative pencil of the head link (as `Post about this`). */
+const PENCIL = String.fromCodePoint(0x270e);
 
 /** Where focus goes after the next render (DESIGN section 5.1, the AttachedPosts rules). */
 type PendingFocus = { kind: "card"; index: number } | { kind: "heading" } | { kind: "retry" } | { kind: "more" };
@@ -258,10 +261,19 @@ function TagPostsList({ tag }: TagPostsProps) {
   const { items, nextCursor, loaded, loadingMore, moreError, noMore, firstError, firstRetrying } = st;
   if (!loaded && !firstError) return null;
 
+  // F058 section 0.2: the head row (a direct child of the section, so the post-list cap applies) with, for signed-in
+  // viewers, `Post with #{tag}` to their own composer.
   const heading = (
-    <h2 id={TITLE_ID} className="pf-section-title" tabIndex={-1} ref={headingRef}>
-      {tagPostsTitle(tag)}
-    </h2>
+    <div className="pf-shelf__head pf-tag-posts__head">
+      <h2 id={TITLE_ID} className="pf-section-title" tabIndex={-1} ref={headingRef}>
+        {tagPostsTitle(tag)}
+      </h2>
+      {user && (
+        <Link className="pf-btn pf-btn--ghost pf-btn--sm pf-tag-posts__compose" to={postWithTagPath(user.username, tag)}>
+          <span aria-hidden="true">{PENCIL}</span> {postWithTagLabel(tag)}
+        </Link>
+      )}
+    </div>
   );
 
   if (firstError) {
@@ -298,7 +310,7 @@ function TagPostsList({ tag }: TagPostsProps) {
         </div>
       ) : nextCursor === null ? (
         // Review 18 M1: only a list that has truly ended is empty (with a cursor left, the next page is on its way).
-        <p className="pf-muted">{tagPostsEmptyText(tag)}</p>
+        <p className="pf-muted">{user ? tagPostsEmptyTextSignedIn(tag) : tagPostsEmptyText(tag)}</p>
       ) : null}
       {/* Always mounted, so its text is announced when set (review 14, L1). */}
       <LoadMoreStatus message={moreStatus} onRetry={moreError ? loadMore : undefined} retryRef={retryRef} />

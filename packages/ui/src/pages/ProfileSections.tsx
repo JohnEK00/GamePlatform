@@ -11,7 +11,7 @@ import { useRouteFocusOptOut } from "../components/RouteFocus";
 import { ProfileCollections } from "../components/ProfileCollections";
 import { ProfilePosts, type ProfilePostsHandle } from "../components/ProfilePosts";
 import { ProfileScreenshots } from "../components/ProfileScreenshots";
-import { parseAttachParam, PROFILE_POSTS_PREVIEW } from "../posts";
+import { parseAttachParam, parseTagParam, PROFILE_POSTS_PREVIEW, TAG_PARAM } from "../posts";
 import { PROFILE_GAMES_PER_PAGE, PROFILE_OVERVIEW_GAMES, PROFILE_SCREENSHOTS_PREVIEW, profilePath } from "../profile";
 import { parseScreenshotParam, SCREENSHOT_PARAM } from "../screenshotShare";
 import { useAsync, useDocumentTitle } from "../util";
@@ -266,13 +266,15 @@ export function ProfilePostsTab() {
   const attach = isMe ? parseAttachParam(params.get("attach")) : null;
   // F051 section 0.7: your own profile only.
   const screenshot = isMe ? parseScreenshotParam(params.get(SCREENSHOT_PARAM)) : null;
+  // F058 section 0.3: your own profile only; a malformed value is ignored (and stays in the URL).
+  const tag = isMe ? parseTagParam(params.get(TAG_PARAM)) : null;
 
   return (
     <section className="pf-profile-section pf-profile-posts-section">
       <h2 className="pf-section-title" tabIndex={-1} ref={headingRef}>
         Posts
       </h2>
-      {isMe && <PostComposer onPosted={onPosted} initialAttach={attach} initialScreenshot={screenshot} textareaRef={textareaRef} />}
+      {isMe && <PostComposer onPosted={onPosted} initialAttach={attach} initialScreenshot={screenshot} initialTag={tag} textareaRef={textareaRef} />}
       {!isMe && profile.stats?.posts === 0 ? (
         <EmptyState icon="✎" title="No posts yet">
           {name} hasn't posted anything yet.

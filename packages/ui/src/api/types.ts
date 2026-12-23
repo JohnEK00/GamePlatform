@@ -866,7 +866,10 @@ export type NotificationCollection = {
 export type NotificationGame = { id: string; title: string; thumbnailUrl: string | null };
 
 export type Notification = {
-  /** Decimal string; stable for the row's lifetime. */
+  /**
+   * Opaque; 24 lowercase hex characters since F062 (older servers: a decimal string). Never parse, sort or compare it
+   * except for equality. Stable for the notification's lifetime.
+   */
   id: string;
   /** Clients must ignore unknown kinds (see `isKnownNotification`). */
   kind: NotificationKind;

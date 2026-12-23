@@ -1513,15 +1513,15 @@ async fn migration_upgrade_from_0015() {
     // 0026: the `post_hearts` / `post_replies` counters; 0028: the `follows` counter; 0030:
     // the `collections.published_games` counter on `collection_games` and `games`; 0035: the
     // F049 search-index sync triggers on `games`, `game_tags` and `collections`; 0036: the
-    // `post_reply_hearts` counters); this test checks that the 0016 rebuild keeps the existing
-    // ones.
+    // `post_reply_hearts` counters; 0044: the F062 `notifications` public-id backstop); this
+    // test checks that the 0016 rebuild keeps the existing ones.
     let trig_sql = "SELECT name, tbl_name FROM sqlite_master WHERE type = 'trigger' \
                     AND tbl_name NOT IN ('comment_hearts', 'post_hearts', 'post_replies', \
                     'follows', 'collection_games', 'game_tags', 'post_reply_hearts') \
                     AND name NOT IN ('trg_games_published_collections', \
                     'trg_games_delete_collections', 'games_fts_ai', 'games_fts_au', \
                     'games_fts_ad', 'collections_fts_ai', 'collections_fts_au', \
-                    'collections_fts_ad') \
+                    'collections_fts_ad', 'notifications_public_id_ai') \
                     ORDER BY name";
 
     let dir = common::test_dir();

@@ -7917,11 +7917,6 @@ a.pf-tag-tile:focus-visible {
   justify-content: center;
   margin-top: 16px;
 }
-.pf-tag-collections__more .pf-btn[aria-disabled="true"],
-.pf-tag-collections .pf-load-error .pf-linkbtn[aria-disabled="true"] {
-  opacity: 0.7;
-  cursor: progress;
-}
 /* F054: "Posts with #tag", a shelf between the game grid and the collections (the .pf-tag-collections spacing). */
 .pf-tag-posts {
   margin-top: var(--pf-space-8);
@@ -7932,10 +7927,29 @@ a.pf-tag-tile:focus-visible {
 .pf-tag-posts .pf-section-title:focus:not(:focus-visible) {
   outline: none;
 }
-.pf-tag-posts .pf-posts__more .pf-btn[aria-disabled="true"],
-.pf-tag-posts .pf-load-error .pf-linkbtn[aria-disabled="true"] {
-  opacity: 0.7;
-  cursor: progress;
+/* F058 section 0.6: the head row (heading + "Post with #tag"); the link wraps under the heading on narrow screens.
+   The shelf's grid gap stays the spacing under the head (the title's .pf-shelf margin is 0), so no margin here. */
+.pf-tag-posts__head {
+  align-items: center;
+}
+.pf-tag-posts__head .pf-section-title {
+  margin: 0;
+}
+.pf-tag-posts__compose {
+  position: relative;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  /* DESIGN 5.5: the 32 px button keeps its look; a 44 px box takes the tap. */
+  .pf-tag-posts__compose::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: var(--pf-hit);
+    transform: translateY(-50%);
+  }
 }
 /* Muted text with a pin, above the author line: it never competes with the Creator / Curator badges. */
 .pf-post--pinned {

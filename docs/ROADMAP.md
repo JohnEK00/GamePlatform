@@ -7,7 +7,32 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 
 **Interjected (2026-12-22, set by the user): F060 online multiplayer** ([spec](features/F060-online-multiplayer.md)): an engine + platform relay for online co-op and PvP, plus two example games (Volt Arena, Lantern Link). It takes migration `0041`, so F054 moves to **`0042_f054.sql`** and the next free number becomes `0043`.
 
-**Cycle plan (2026-12-23, fifth round):** F054 shipped. The next round is **F051 + F047** (share a screenshot as a post, and curated home picks) as one M round: two S items with one spec ([spec](features/F051-screenshot-posts-and-home-picks.md)), backend, frontend and a desktop verification test, and one migration, **`0043_f047.sql`** (`0041` is F060's, `0042` F054's; the next free number becomes `0044`).
+**Cycle plan (2026-12-23, sixth round):** F051 + F047 shipped (`db234b9`, review 19 fixes in `797e78a`). The next round is **F058 + F062** (post with a tag, and opaque notification ids) as one M round: two S items with one spec ([spec](features/F058-post-with-a-tag-and-opaque-notification-ids.md)). It has backend (Part B only), frontend and a desktop verification test, and one migration, **`0044_f062.sql`** (`0041` is F060's, `0042` F054's, `0043` F047's). The next free number becomes `0045`.
+- **Why now:**
+  - The standing direction is posts and pages. F054 made tag pages list posts, but joining a tag's conversation still means finding your composer and typing the tag. F058 makes it one click from the tag page.
+  - F062 is the last global-sequence leak review 18 found in an API response. Users can read site-wide notification volume from the gaps between their own notification ids.
+- **Why this pair while F060 is in flight:** neither touches F060's areas (`routes/games.rs`, `src/net/`, the player, examples).
+  - Part A is frontend only: `TagPosts`, the composer, `posts.ts`.
+  - Part B is `notifications.rs`, `routes/notifications.rs` and a migration.
+  - F059 (follow tags, M) rewrites the feed statement and is better done on its own.
+- **Decisions:**
+  - **F058, `?tag=` instead of `?text=` (changed from the pitch):** a link can prefill only one valid #tag, never free text, so a crafted link can't put words in someone's composer.
+  - **F058, prefill rules:**
+    - an empty field gets `#{tag} `;
+    - a draft or typed text gets the tag appended;
+    - nothing changes when the tag is already there, when there are already 5 tags, or when the post would go over 500 code points;
+    - the parameter is removed after use, and the prefill alone writes no draft.
+  - **F058, the link:** `Post with #{tag}` (ghost `--sm`, `✎`) in the Posts section head, signed in only. It's a section action, so the F056 per-item menu rule doesn't apply. The signed-in empty text becomes `No posts with #{tag} yet.` The round also closes DESIGN gap G15 (the tag sections' `.7` / `progress` overrides).
+  - **F062, a stored random id, not a keyed permutation:** `notifications.public_id` holds 24 lowercase hex characters, unique and set by the inserts, with a backstop trigger. The page index keeps its name and ends in `public_id DESC`, so the order and the keyset still match one index. There's no server secret to manage or rotate.
+  - **F062, no client break:**
+    - `Notification.id` stays a string;
+    - every shipped client already treats it as opaque (web and desktop, the same `@webgame/ui`);
+    - no client persists notification ids;
+    - the legacy decimal forms (mark-read ids and cursors) stay accepted for sessions that span the deploy, and a later round removes them.
+  - **F062, query costs:** plan and cost tests with absolute budgets, including a 1,000,000-row migration replay (20 s).
+- **Next after this cycle:** **F059** (follow tags, M), then **F061** (staff pick notifications, S) and **F063** (opaque feed ids, S).
+
+**Earlier plan (2026-12-23, fifth round; shipped):** F054 shipped. The next round is **F051 + F047** (share a screenshot as a post, and curated home picks) as one M round: two S items with one spec ([spec](features/F051-screenshot-posts-and-home-picks.md)), backend, frontend and a desktop verification test, and one migration, **`0043_f047.sql`** (`0041` is F060's, `0042` F054's; the next free number becomes `0044`).
 - **Why now:** the standing direction is posts, pages and UI. F051 turns the F005 📷 button into a way to post to followers (today it's download, then upload), and F047 gives the platform a voice on the first screen every visitor sees. Both were queued as the next round after F054.
 - **Why this pair while F060 is in flight:** neither touches F060's areas (`routes/games.rs`, `src/net/`, the player, examples). Part A lives in `routes/post_images.rs` and the composer; Part B in a new `routes/home.rs` and new pages. `GamePage.tsx` gets one line in its sidebar. F059 (follow tags, M) would rewrite the feed statement and is better done on its own.
 - **Decisions:**
@@ -355,9 +380,11 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F054 | #tags in posts: link `#tag` to tag pages, and a Posts section on tag pages | M | shipped |
 | F051 | Share a screenshot as a post: pick one of your F015 screenshots in the composer, or `Share as a post` from the lightbox (F038 follow-up; one round with F047) | S | shipped |
 | F047 | Curated home picks: admin-chosen Featured games on the home page (one round with F051) | S | shipped |
-| F058 | Post with a tag: `Post with #{tag}` on tag pages opens the composer prefilled with the tag (F054 follow-up) | S | proposed |
+| F058 | Post with a tag: `Post with #{tag}` on tag pages opens the composer prefilled with the tag (F054 follow-up; one round with F062) | S | specced |
+| F062 | Opaque notification ids: `Notification.id` becomes a random public id instead of the global rowid (review 18 / F054 follow-up; one round with F058) | S | specced |
 | F059 | Follow tags: follow `#puzzle` and get its new posts and games in your feed (F054 follow-up) | M | proposed |
 | F061 | Staff pick notifications: tell a creator when their game becomes a home pick (F047 follow-up) | S | proposed |
+| F063 | Opaque feed ids: `FeedItem.id` and the feed cursor stop exposing the global `activity` rowid (F062 follow-up) | S | proposed |
 | F027 | Featured screenshots: owners pin up to 3 shots on the game page | S | proposed |
 | F011 | Studio sprite tools (sheet slicer and pixel editor) | M | proposed |
 | F014 | Desktop Studio: save to local folder and watch for changes | S | proposed |
@@ -989,8 +1016,21 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **Areas**: backend (two endpoints, `edited_at` columns, mention diff), frontend (an `Edit` action on `PostCard` and the reply item, an inline editor reusing `PostComposer`'s field and autocomplete), desktop (verification). No engine changes.
 - **Depends on**: F030, F031, F038, F046.
 
-### Follow-up: opaque notification ids (proposed 2026-12-22, from review 18 / F054)
-- `Notification.id` is the AUTOINCREMENT rowid, so a user can infer site-wide notification volume from their own ids. Make it an opaque per-row id (API change for `Notification.id` and the cursor key), keeping order and paging. Small backend + client round.
+### F062: Opaque notification ids (S, specced 2026-12-23 → [spec](features/F058-post-with-a-tag-and-opaque-notification-ids.md), Part B; one round with F058; proposed 2026-12-22 as "Follow-up: opaque notification ids", from review 18 / F054)
+- **Specced 2026-12-23.** Decisions:
+  - **A stored random id:** `notifications.public_id` holds 24 lowercase hex characters (96 bits), unique. It's set by both production inserts, with a backstop `AFTER INSERT` trigger, and backfilled by migration `0044_f062.sql`. Coalescing keeps it. Internals keep the rowid.
+  - **Order and keyset:** `updatedAt desc, id desc` with the public id as the tie-break. `idx_notifications_recipient_updated` is rebuilt under the same name, ending in `public_id DESC`. The cursor is `(updatedAt, public id)` through `src/cursor.rs`.
+  - **No client break:** the shape is unchanged (`id: string`), and shipped web and desktop builds treat it as opaque.
+  - **Transition:** legacy decimal ids in `POST /api/notifications/read` and legacy cursors are still accepted. They match only the caller's rows, and a legacy cursor needs no lookup. A bad id now gets 400 `Each id must be a notification id`.
+  - **Tests:** a plan test and a cost test (1,000,000 rows, absolute budgets, a 20 s migration replay).
+  - **Later:** remove the legacy branches (parser only) in a cleanup round.
+- **Pitch:** `Notification.id` is the AUTOINCREMENT rowid, so a user can infer site-wide notification volume from their own ids. Make it an opaque per-row id (API change for `Notification.id` and the cursor key), keeping order and paging. Small backend + client round.
+
+### F063: Opaque feed ids (S, proposed; added 2026-12-23 as an F062 follow-up)
+- **Pitch:** `FeedItem.id` ("opaque cursor value (decimal string)") and the `GET /api/feed` cursor are the global `activity` rowid, so the gaps between them show platform-wide activity volume. Give the feed the F062 treatment: a per-user keyset cursor through `src/cursor.rs` over the item's own `(createdAt, id)`, and an opaque item id. Coalesced items and the `kinds` filter keep their order, and legacy decimal cursors are accepted during a transition. Do it after or with F059, which rewrites the feed statement anyway.
+- **User value:** the feed stops leaking platform volume, which closes the last known rowid in an API response.
+- **Areas:** backend (the feed cursor and id, plan and cost tests), frontend (regression tests only), desktop (verification).
+- **Depends on:** F002, F062, ideally F059.
 
 ### F054: #tags in posts (M, shipped 2026-12-22 → [spec](features/F054-hashtags-in-posts.md); added 2026-12-18)
 - **Specced 2026-12-22.** Changes from the pitch:
@@ -1060,7 +1100,13 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **Depends on**: F006, F017, F020, F046, F053, F056.
 - **Note (2026-12-22, F056):** `Edit` is the first entry of the comment's More actions menu (You group), as F056 does for posts and replies; the editor returns focus to `⋯`.
 
-### F058: Post with a tag (S, proposed; added 2026-12-22 as an F054 follow-up)
+### F058: Post with a tag (S, specced 2026-12-23 → [spec](features/F058-post-with-a-tag-and-opaque-notification-ids.md), Part A; one round with F062; added 2026-12-22 as an F054 follow-up)
+- **Specced 2026-12-23.** Changes from the pitch:
+  - **`?tag=` instead of `?text=`:** only one valid #tag can be prefilled, never free text.
+  - **Drafts:** a draft is extended, never replaced. The tag is appended unless it's already there, there are already 5 tags, or it would go over 500 code points.
+  - **The link:** in the section head, signed in only, in the loaded, empty and error states.
+  - **Empty text:** the signed-in empty text drops its instruction, because the link sits right above it.
+  - **Also closes:** DESIGN gap G15.
 - **Pitch**:
   - Tag pages get a `Post with #{tag}` link (signed in; only for tags that can be hashtags) in the Posts section's head. It opens your profile's Posts section with the composer prefilled with `#{tag} ` and the caret after it, through a new `?text=` parameter that works like F030's `?attach=` (the draft rule: `?text=` wins over an empty field, never over typed text).
   - The F054 empty text then gains the link, so an empty tag page invites the first post.

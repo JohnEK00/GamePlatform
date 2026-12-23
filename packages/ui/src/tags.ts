@@ -54,6 +54,16 @@ export function tagPostsEmptyText(tag: string): string {
   return `No posts with #${tag} yet. Add #${tag} to a post to show it here.`;
 }
 
+/** F058: the tag page Posts section's head link (signed in): `Post with #puzzle`. */
+export function postWithTagLabel(tag: string): string {
+  return `Post with #${tag}`;
+}
+
+/** F058: the Posts section's empty text for signed-in viewers (the head link is the invitation). */
+export function tagPostsEmptyTextSignedIn(tag: string): string {
+  return `No posts with #${tag} yet.`;
+}
+
 /** One `GET /api/tags/{tag}/collections` item: a string `id` and `title`, and an `owner` with a string `username`. */
 export function isValidTagCollection(x: unknown): x is CollectionSummary {
   if (!x || typeof x !== "object") return false;

@@ -3704,3 +3704,65 @@ type HomePicksRequest = {
 ### Privacy
 - The home page shows published games only. Hidden picks, `pickedAt` and `pickedBy` are visible to admins only.
 - The owner of a picked game isn't notified.
+
+## F058 additions
+Post with a tag. Spec: `docs/features/F058-post-with-a-tag-and-opaque-notification-ids.md`, Part A (§ 0.1–0.6 are normative). **No endpoint, request or response changes.** This section defines one web route parameter and the tag page link.
+
+### Web routes
+- **`/u/{username}/posts?tag={tag}`** (your own profile only): the Posts section's composer prefills `#{tag} `.
+  - **Accepted value:** after ASCII-lowercasing (`A`–`Z` only), it must be a valid tag name under the F054 grammar ("Valid tag name": parsing `#` + `t` gives exactly `[t]`). Anything else (`#puzzle`, `tower defense`, `1`, non-ASCII letters, empty) is ignored and left in the URL.
+  - **Applied once** after the signed-in user is known and any device draft has been restored:
+    - an empty field becomes `#{tag} `, with the caret after it;
+    - a non-empty field (typed or a restored draft) gets ` #{tag} ` appended, without the leading space when it already ends with U+0020 or U+000A;
+    - the field is left unchanged when it already uses the tag (any case), already has 5 or more distinct tags, or would exceed 500 code points.
+  - **Afterwards:** the textarea is focused and scrolled into view, and `tag` is removed from the URL, replacing the history entry.
+  - **Drafts:** the prefill alone doesn't write a draft.
+  - **Other parameters:** `?attach=` and `?screenshot=` apply independently in the same visit.
+  - **Ignored** on other users' profiles and when signed out.
+  - **Free text is not accepted:** there is no `?text=`.
+
+### Web clients
+- **Tag pages** (`/tags/{tag}`, tags that are valid tag names): for signed-in viewers, the `Posts with #{tag}` section head shows a link **`Post with #{tag}`** to `/u/{me}/posts?tag={tag}`. It shows in the loaded, empty and first-error states; it isn't there while the section is hidden, on a 404 from an older server, or for signed-out visitors.
+- **Empty text:** signed in, `No posts with #{tag} yet.`; signed out, unchanged (`No posts with #{tag} yet. Add #{tag} to a post to show it here.`).
+- **Help** (topic `posts`, `How do #tags work in posts?`) ends with `On a tag's page, Post with #tag opens your composer with the tag already typed.`
+- **Desktop:** the same UI.
+
+## F062 additions
+Opaque notification ids. Spec: `docs/features/F058-post-with-a-tag-and-opaque-notification-ids.md`, Part B (§ 0.7–0.11 are normative). **No response shape changes:** `Notification.id` stays a `string`. Its format, the order's tie-break and one validation message change. Clients that already treat the id as opaque, which includes every shipped web and desktop build, need no change.
+
+### `Notification.id`
+```ts
+type Notification = {
+  id: string;   // F062: 24 lowercase hex characters ([0-9a-f]{24}), random, unique, opaque.
+                // Assigned when the notification is created; stable for its whole life (a new event joining
+                // an unread group keeps it). Servers before F062 sent a decimal string.
+                // Clients must not parse, sort or do arithmetic on it; equality only.
+  // ...every other field unchanged
+}
+```
+- The id carries no information about other users' notifications or about platform volume.
+
+### `GET /api/notifications`
+- **Order:** `updatedAt desc`, then `id desc`, comparing `id` as a string (byte order). Only rows with the same millisecond `updatedAt` are affected by the tie-break.
+- **`cursor`:** still opaque, still the shared keyset encoding of the caller's own last row, now `(updatedAt, id)` with the F062 id. Malformed → 400 `bad_request` `Invalid cursor` (unchanged).
+- **Legacy cursors (transition):** a cursor issued by a server before F062 (key = the old decimal id) is accepted. It returns the rows strictly older than its `updatedAt`, so rows sharing that exact millisecond may be skipped once. Clients dedupe by `id` as before.
+
+### `POST /api/notifications/read`
+```ts
+type MarkReadRequest = {
+  ids?: string[];   // 1–100 notification ids (F062 form, or the legacy decimal form during the transition);
+                    // absent = every unread notification of the caller
+  upTo: string;     // unchanged
+}
+```
+| Condition | Response |
+|---|---|
+| `ids` not an array of strings, empty, or more than 100 entries | 422 `validation` (unchanged) |
+| an entry that is neither 24 lowercase hex characters nor a canonical positive decimal (1–19 digits, no leading zero, at most 9223372036854775807) | 400 `bad_request` `Each id must be a notification id` (was `Each id must be a positive integer`) |
+
+- A legacy decimal entry matches the notification with that pre-F062 id. Every id, in either form, only ever matches the **caller's** notifications. Others are ignored without an error, as before. The response is unchanged (`{ unread }`).
+- The legacy forms (decimal `ids` entries and legacy cursors) will be removed in a later round. New responses never contain them.
+
+### Unchanged
+- Every other notification endpoint, the unread count, settings, mutes, kinds, paths, retention and rate limits.
+- Retention note: the per-recipient cap of 200 keeps the first 200 notifications of the list order above (tie-break included).

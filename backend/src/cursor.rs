@@ -14,7 +14,8 @@ use crate::notifications as notif;
 /// The 400 message of the saved-posts and tag-posts lists.
 pub const BAD_CURSOR: &str = "cursor is invalid";
 
-/// Longest `key` accepted (post ids are 36-character UUIDs; notification ids are decimals).
+/// Longest `key` accepted (post ids are 36-character UUIDs; notification ids are 24 lowercase hex
+/// characters since F062, and legacy decimal keys are accepted by `notifications::Cursor`).
 pub const KEY_MAX: usize = 64;
 
 /// The opaque cursor of `(at, key)`.

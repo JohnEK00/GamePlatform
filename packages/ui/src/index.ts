@@ -848,6 +848,10 @@ export { TAG_POSTS_PER_PAGE, tagPostsTitle, tagPostsEmptyText } from "./tags";
 export { TagPosts, TAG_POSTS_STALLED } from "./components/TagPosts";
 export type { TagPostsProps } from "./components/TagPosts";
 export type { TagPostsPage, TagSuggestions } from "./api/types";
+// F058: post with a tag (`?tag=` on your own Posts section; the tag page's head link)
+export { TAG_PARAM, parseTagParam, postWithTagPath, prefillTag } from "./posts";
+export { postWithTagLabel, tagPostsEmptyTextSignedIn } from "./tags";
+export { asciiLower } from "./hashtags";
 
 // F051: share a screenshot as a post (ScreenshotPostImage, ShareScreenshotRequest come from "./api/types")
 export {

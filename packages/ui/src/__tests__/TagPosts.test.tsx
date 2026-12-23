@@ -115,7 +115,7 @@ describe("TagPosts: first page", () => {
     expect(within(sec).getByRole("button", { name: "Retry" })).toBeTruthy();
   });
 
-  it("empty: the section with the muted text verbatim (also when every item is unreadable)", async () => {
+  it("empty (signed out): the section with the muted text verbatim (also when every item is unreadable)", async () => {
     await setup(async () => pageOf([{ id: 3 }, null], null));
     const sec = section()!;
     expect(within(sec).getByRole("heading", { level: 2, name: "Posts with #puzzle" })).toBeTruthy();
@@ -286,7 +286,8 @@ describe("TagPosts: deletes, blocks and viewers", () => {
     expect(cards()).toHaveLength(0);
     const h2 = screen.getByRole("heading", { level: 2, name: "Posts with #puzzle" });
     await waitFor(() => expect(document.activeElement).toBe(h2));
-    expect(section()!.querySelector("p.pf-muted")!.textContent).toBe("No posts with #puzzle yet. Add #puzzle to a post to show it here.");
+    // F058 section 0.2: signed in, the head link is the invitation, so the empty text is shorter.
+    expect(section()!.querySelector("p.pf-muted")!.textContent).toBe("No posts with #puzzle yet.");
   });
 
   it("deleting the last listed post while a cursor is left fetches the next page instead of the empty text", async () => {
@@ -314,5 +315,95 @@ describe("TagPosts: deletes, blocks and viewers", () => {
     await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
     expect(spy.mock.calls[1][1]).toEqual({ limit: 5 });
     expect(cards()).toHaveLength(2);
+  });
+});
+
+// F058 section 0.2: the head row and `Post with #{tag}` (signed in only), and the signed-in empty text.
+describe("TagPosts F058: the head link", () => {
+  const link = () => document.querySelector<HTMLAnchorElement>("section.pf-tag-posts a.pf-tag-posts__compose");
+  const PENCIL = String.fromCodePoint(0x270e);
+
+  const expectHead = () => {
+    const sec = section()!;
+    const head = sec.querySelector<HTMLElement>(":scope > div.pf-shelf__head.pf-tag-posts__head")!;
+    expect(head).not.toBeNull();
+    expect(head.className).toBe("pf-shelf__head pf-tag-posts__head");
+    const h2 = head.querySelector("h2")!;
+    expect(h2.id).toBe("pf-tag-posts-title");
+    expect(h2.className).toBe("pf-section-title");
+    expect(h2.getAttribute("tabindex")).toBe("-1");
+    expect(sec.getAttribute("aria-labelledby")).toBe("pf-tag-posts-title");
+    return head;
+  };
+
+  const expectLink = () => {
+    const head = expectHead();
+    const a = within(head).getByRole("link", { name: "Post with #puzzle" }) as HTMLAnchorElement;
+    expect(a).toBe(link());
+    expect(a.className).toBe("pf-btn pf-btn--ghost pf-btn--sm pf-tag-posts__compose");
+    expect(a.getAttribute("href")).toBe("/u/mia/posts?tag=puzzle");
+    const glyph = a.querySelector("span")!;
+    expect(glyph.getAttribute("aria-hidden")).toBe("true");
+    expect(glyph.textContent).toBe(PENCIL);
+    expect(a.textContent).toBe(`${PENCIL} Post with #puzzle`);
+    // After the heading, in the same row.
+    expect(head.firstElementChild!.tagName).toBe("H2");
+    expect(head.lastElementChild).toBe(a);
+  };
+
+  it("signed in, loaded with posts: the head row with the link", async () => {
+    await setup(async () => pageOf(posts(2)), { me: miaUser });
+    expectLink();
+    expect(cards()).toHaveLength(2);
+  });
+
+  it("signed in, empty: the link and the short empty text", async () => {
+    await setup(async () => pageOf([], null), { me: miaUser });
+    expectLink();
+    expect(section()!.querySelector("p.pf-muted")!.textContent).toBe("No posts with #puzzle yet.");
+  });
+
+  it("signed in, first-page error: the link stays with the error line", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await setup(() => Promise.reject(new ApiError("internal", "Server hiccup", 500)), { me: miaUser });
+    expectLink();
+    expect(section()!.querySelector("p.pf-load-error")).not.toBeNull();
+  });
+
+  it("the link follows the signed-in user's username", async () => {
+    await setup(async () => pageOf(posts(1)), { me: leoUser });
+    expect(link()!.getAttribute("href")).toBe("/u/leo/posts?tag=puzzle");
+  });
+
+  it("signed out: the head row, no link and the old empty text", async () => {
+    await setup(async () => pageOf([], null));
+    expectHead();
+    expect(link()).toBeNull();
+    expect(screen.queryByRole("link", { name: /Post with/ })).toBeNull();
+    expect(section()!.querySelector("p.pf-muted")!.textContent).toBe("No posts with #puzzle yet. Add #puzzle to a post to show it here.");
+  });
+
+  it("not there while loading, on a 404, or for a tag that can't be a #tag", async () => {
+    const one = await setup(() => new Promise(() => {}), { me: miaUser });
+    expect(link()).toBeNull();
+    one.unmount();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const two = await setup(() => Promise.reject(new ApiError("not_found", "No such API endpoint", 404)), { me: miaUser });
+    expect(section()).toBeNull();
+    expect(link()).toBeNull();
+    two.unmount();
+    await setup(async () => pageOf(posts(1)), { me: miaUser, tag: "tower defense" });
+    expect(section()).toBeNull();
+    expect(link()).toBeNull();
+  });
+
+  it("the heading focus rules are unchanged (the last delete focuses the h2)", async () => {
+    const mine = [post("p1", { author: miaRef, canDelete: true, body: "Only #puzzle" })];
+    await setup(async () => pageOf(mine), { me: miaUser });
+    fireEvent.click(within(cards()[0]).getByRole("button", { name: /^Delete post by/ }));
+    await act(async () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" })));
+    const h2 = screen.getByRole("heading", { level: 2, name: "Posts with #puzzle" });
+    await waitFor(() => expect(document.activeElement).toBe(h2));
+    expectLink();
   });
 });

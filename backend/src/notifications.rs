@@ -8,6 +8,11 @@
 //!
 //! Read path: the page / count / mark-read queries and the batched lookups used by
 //! `routes/notifications.rs`.
+//!
+//! F062: `Notification.id` is the random `public_id` (24 lowercase hex characters), never the
+//! rowid; the list keyset and mark-read use it. Internals (events, dedupe, retraction, prune
+//! batches, the per-page batch queries) keep using the rowid. Legacy decimal ids and cursors of
+//! pre-F062 servers are still accepted ([`NotificationRef::Legacy`]).
 
 use std::collections::{HashMap, HashSet};
 
@@ -278,13 +283,14 @@ pub fn restore_sql(kind: Kind) -> String {
     )
 }
 
-/// The insert statement of [`try_notify`] (binds `?1`–`?11` as [`restore_sql`]).
+/// The insert statement of [`try_notify`] (binds `?1`–`?11` as [`restore_sql`]). F062: a new
+/// row gets its random public id ([`PUBLIC_ID_SQL`]); the upsert keeps the existing one.
 pub fn insert_sql(kind: Kind) -> String {
     let col = kind.setting_column();
     format!(
         "INSERT INTO notifications (recipient_id, kind, group_key, game_id, comment_id, \
-         collection_id, post_id, created_at, updated_at) \
-         SELECT ?1, ?2, ?3, ?5, ?6, ?10, ?11, ?7, ?7 \
+         collection_id, post_id, created_at, updated_at, public_id) \
+         SELECT ?1, ?2, ?3, ?5, ?6, ?10, ?11, ?7, ?7, {PUBLIC_ID_SQL} \
          WHERE NOT EXISTS (SELECT 1 FROM notification_settings s WHERE s.user_id = ?1 \
            AND s.{col} = 0) \
          AND NOT {MUTED} \
@@ -609,6 +615,23 @@ pub async fn drain_fan_outs(db: &SqlitePool) -> u64 {
     }
 }
 
+/// The `gamePublished` fan-out insert (`?1` JSON array of recipients, `?2` group, `?3` game,
+/// `?4` now, `?5` the owner). F062: each new row gets its own public id; the upsert keeps it.
+pub fn fan_out_insert_sql() -> String {
+    format!(
+        "INSERT INTO notifications (recipient_id, kind, group_key, game_id, comment_id, \
+         created_at, updated_at, public_id) \
+         SELECT r.value, 'gamePublished', ?2, ?3, NULL, ?4, ?4, {PUBLIC_ID_SQL} \
+         FROM json_each(?1) r \
+         WHERE r.value <> ?5 AND NOT EXISTS (SELECT 1 FROM notification_settings s \
+           WHERE s.user_id = r.value AND s.new_games = 0) \
+         AND NOT EXISTS (SELECT 1 FROM notification_mutes m \
+           WHERE m.user_id = r.value AND m.game_id = ?3 AND m.thread_id IS NULL) \
+         ON CONFLICT (recipient_id, kind, group_key) WHERE read_at IS NULL \
+         DO UPDATE SET updated_at = excluded.updated_at"
+    )
+}
+
 /// One chunk of at most [`FAN_OUT_CHUNK`] followers of one queued game, in one
 /// `BEGIN IMMEDIATE` transaction that also advances (or removes) the cursor.
 async fn fan_out_chunk(db: &SqlitePool, game_id: &str, now: DateTime<Utc>) -> sqlx::Result<()> {
@@ -639,24 +662,15 @@ async fn fan_out_chunk(db: &SqlitePool, game_id: &str, now: DateTime<Utc>) -> sq
         let group = game_group(game_id);
         let now = stamp(now);
         // Exactly once per (recipient, game): the cursor commits with the chunk, so no dedupe.
-        sqlx::query(
-            "INSERT INTO notifications (recipient_id, kind, group_key, game_id, comment_id, \
-             created_at, updated_at) \
-             SELECT r.value, 'gamePublished', ?2, ?3, NULL, ?4, ?4 FROM json_each(?1) r \
-             WHERE r.value <> ?5 AND NOT EXISTS (SELECT 1 FROM notification_settings s \
-               WHERE s.user_id = r.value AND s.new_games = 0) \
-             AND NOT EXISTS (SELECT 1 FROM notification_mutes m \
-               WHERE m.user_id = r.value AND m.game_id = ?3 AND m.thread_id IS NULL) \
-             ON CONFLICT (recipient_id, kind, group_key) WHERE read_at IS NULL \
-             DO UPDATE SET updated_at = excluded.updated_at",
-        )
-        .bind(&recipients)
-        .bind(&group)
-        .bind(game_id)
-        .bind(&now)
-        .bind(&owner_id)
-        .execute(&mut *tx)
-        .await?;
+        // F062: `randomblob` runs per row, so every recipient gets its own public id.
+        sqlx::query(&fan_out_insert_sql())
+            .bind(&recipients)
+            .bind(&group)
+            .bind(game_id)
+            .bind(&now)
+            .bind(&owner_id)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query(
             "INSERT OR IGNORE INTO notification_events (notification_id, actor_id, comment_id, \
              created_at) \
@@ -699,14 +713,33 @@ const LIVE: &str = "EXISTS (SELECT 1 FROM notification_events e \
 /// Ids per short delete statement.
 pub const PRUNE_BATCH: usize = 500;
 
+/// The per-recipient cap's excess read (`?1` recipient, `?2` = [`PER_RECIPIENT_CAP`]): the
+/// recipient's visible rows past the first 200 of the list order (`updated_at DESC,
+/// public_id DESC`, F062), with the `(updated_at, public_id)` of each.
+pub fn prune_excess_sql() -> String {
+    format!(
+        "SELECT id, updated_at, public_id FROM notifications n WHERE recipient_id = ? AND {LIVE} \
+         ORDER BY updated_at DESC, public_id DESC LIMIT -1 OFFSET ?"
+    )
+}
+
+/// The per-recipient cap's candidates (`?1` = [`PER_RECIPIENT_CAP`]): recipients with more rows
+/// than the cap, visible or not (one pass over an index, no per-row probe).
+pub const PRUNE_CANDIDATES_SQL: &str =
+    "SELECT recipient_id FROM notifications GROUP BY recipient_id HAVING COUNT(*) > ?1";
+
+/// The per-recipient cap's delete condition: at or after the first excess row in the list
+/// order (`?2` its `updated_at`, `?3` its public id).
+pub const PRUNE_CAP_COND: &str = "updated_at < ?2 OR (updated_at = ?2 AND public_id <= ?3)";
+
 /// Delete `ids` that still satisfy `cond` (which may use `?2` and `?3`) in one short
-/// autocommit statement.
+/// autocommit statement. `b3` is the cap boundary's public id (`None` for the other rules).
 async fn delete_ids(
     pool: &SqlitePool,
     ids: &[i64],
     cond: &str,
     b2: &str,
-    b3: Option<i64>,
+    b3: Option<&str>,
 ) -> sqlx::Result<u64> {
     let json = serde_json::to_string(ids).unwrap_or_else(|_| "[]".into());
     Ok(sqlx::query(&format!(
@@ -763,34 +796,37 @@ pub async fn prune(pool: &SqlitePool, now: DateTime<Utc>) -> sqlx::Result<u64> {
     // idx_notifications_recipient_updated. Review 5 L5: only visible rows (with a live event)
     // count and are ranked; tombstone-only rows (fully retracted toggles) are invisible, so
     // they never push real notifications out. They age out under the 90-day rule.
-    let over: Vec<String> = sqlx::query_scalar(&format!(
-        "SELECT recipient_id FROM notifications n WHERE {LIVE} \
-         GROUP BY recipient_id HAVING COUNT(*) > ?"
-    ))
-    .bind(PER_RECIPIENT_CAP)
-    .fetch_all(pool)
-    .await?;
-    for recipient in over {
-        let excess: Vec<(i64, String)> = sqlx::query_as(&format!(
-            "SELECT id, updated_at FROM notifications n WHERE recipient_id = ? AND {LIVE} \
-             ORDER BY updated_at DESC, id DESC LIMIT -1 OFFSET ?"
-        ))
-        .bind(&recipient)
+    // F062: ranked by the list order (`updated_at DESC, public_id DESC`), so the 200 a user keeps
+    // are the 200 they see first.
+    // F062 cost: the candidates are the recipients with more than the cap of rows of any kind
+    // (an index-only count, [`PRUNE_CANDIDATES_SQL`]); visible rows are a subset, so every
+    // recipient over the cap in visible rows is among them, and the excess read below (visible
+    // rows only) is empty for the others. Before, a `LIVE` probe ran for every stored row.
+    let over: Vec<String> = sqlx::query_scalar(PRUNE_CANDIDATES_SQL)
         .bind(PER_RECIPIENT_CAP)
         .fetch_all(pool)
         .await?;
+    let excess_sql = prune_excess_sql();
+    for recipient in over {
+        // `public_id` is never NULL (the 0044 backstop trigger); if it were, the boundary would
+        // only delete rows strictly older than its stamp.
+        let excess: Vec<(i64, String, Option<String>)> = sqlx::query_as(&excess_sql)
+            .bind(&recipient)
+            .bind(PER_RECIPIENT_CAP)
+            .fetch_all(pool)
+            .await?;
         // Rows bumped above the first excess row since the read are kept.
-        let Some((first_id, first_at)) = excess.first().cloned() else {
+        let Some((_, first_at, first_public)) = excess.first().cloned() else {
             continue;
         };
-        let ids: Vec<i64> = excess.into_iter().map(|(id, _)| id).collect();
+        let ids: Vec<i64> = excess.into_iter().map(|(id, _, _)| id).collect();
         for batch in ids.chunks(PRUNE_BATCH) {
             total += delete_ids(
                 pool,
                 batch,
-                "updated_at < ?2 OR (updated_at = ?2 AND id <= ?3)",
+                PRUNE_CAP_COND,
                 &first_at,
-                Some(first_id),
+                first_public.as_deref(),
             )
             .await?;
             tokio::task::yield_now().await;
@@ -1251,6 +1287,8 @@ pub struct NotificationGame {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Notification {
+    /// F062: the opaque public id (`notifications.public_id`, 24 lowercase hex characters),
+    /// stable for the notification's life. Not the rowid.
     pub id: String,
     pub kind: &'static str,
     pub actors: Vec<UserRef>,
@@ -1334,61 +1372,110 @@ impl Default for NotificationSettings {
     }
 }
 
+/// F062: the length of a public notification id ([`is_public_id`]).
+pub const PUBLIC_ID_LEN: usize = 24;
+
+/// F062: the SQL expression of a new public id (96 random bits as 24 lowercase hex characters),
+/// evaluated per inserted row. The 0044 backstop trigger uses the same expression.
+pub const PUBLIC_ID_SQL: &str = "lower(hex(randomblob(12)))";
+
+/// F062: whether `s` has the form of a public id (`Notification.id`): exactly
+/// [`PUBLIC_ID_LEN`] bytes of `[0-9a-f]`.
+pub fn is_public_id(s: &str) -> bool {
+    s.len() == PUBLIC_ID_LEN && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// F062 legacy form (the pre-F062 `Notification.id`, the rowid): a canonical positive decimal
+/// `i64` (1–19 ASCII digits, no sign, no leading zero, at most `i64::MAX`).
+pub fn parse_legacy_id(s: &str) -> Option<i64> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse::<i64>()
+        .ok()
+        .filter(|n| *n > 0 && n.to_string() == s)
+}
+
+/// A notification id from a client: the F062 public id, or (during the transition, API § F062)
+/// the legacy decimal rowid. Either form only ever matches the caller's own rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotificationRef {
+    Public(String),
+    Legacy(i64),
+}
+
+/// `Some` for a public id ([`is_public_id`]) or a legacy one ([`parse_legacy_id`]); else `None`.
+pub fn parse_notification_ref(s: &str) -> Option<NotificationRef> {
+    if is_public_id(s) {
+        Some(NotificationRef::Public(s.to_string()))
+    } else {
+        parse_legacy_id(s).map(NotificationRef::Legacy)
+    }
+}
+
 /// A position in the recipient's `updatedAt desc, id desc` order: the per-user keyset of the
-/// page's last row. Both parts are that row's own `updatedAt` and `Notification.id`, which the
-/// caller already received, so a cursor holds nothing about anyone else's notifications.
+/// page's last row. Both parts are that row's own `updatedAt` and `Notification.id` (F062: the
+/// public id), which the caller already received, so a cursor holds nothing about anyone else's
+/// notifications.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cursor {
     pub updated_at: String,
-    pub id: i64,
+    /// Always [`NotificationRef::Public`] in cursors this server issues; a legacy key (a cursor
+    /// from a pre-F062 server) continues strictly before its stamp ([`Cursor::bounds`]).
+    pub key: NotificationRef,
 }
 
 impl Cursor {
     /// Opaque form: the shared keyset encoding ([`crate::cursor::encode`]) of
     /// `(updatedAt, Notification.id)`.
     pub fn encode(&self) -> String {
-        crate::cursor::encode(&self.updated_at, &self.id.to_string())
+        match &self.key {
+            NotificationRef::Public(id) => crate::cursor::encode(&self.updated_at, id),
+            NotificationRef::Legacy(id) => crate::cursor::encode(&self.updated_at, &id.to_string()),
+        }
     }
 
-    /// `None` unless `s` is exactly what [`Cursor::encode`] produces: a canonical stored stamp
-    /// and a positive decimal id without leading zeros ([`crate::cursor::decode`]).
+    /// `None` unless `s` is a shared keyset cursor ([`crate::cursor::decode`]: a canonical stored
+    /// stamp) whose key is a public id or a legacy decimal id ([`parse_notification_ref`]).
     pub fn decode(s: &str) -> Option<Cursor> {
         let (updated_at, key) = crate::cursor::decode(s)?;
-        let id = parse_positive_id(&key).filter(|id| id.to_string() == key)?;
-        Some(Cursor { updated_at, id })
+        let key = parse_notification_ref(&key)?;
+        Some(Cursor { updated_at, key })
+    }
+
+    /// The `(?3, ?4)` binds of [`notifications_page_sql`]. A legacy key binds `""` as the public
+    /// id half, so the page continues strictly before the cursor's stamp (API § F062).
+    pub fn bounds(&self) -> (&str, &str) {
+        match &self.key {
+            NotificationRef::Public(id) => (self.updated_at.as_str(), id.as_str()),
+            NotificationRef::Legacy(_) => (self.updated_at.as_str(), ""),
+        }
     }
 }
 
 /// The first page's keyset bound: after every stored `updated_at` (they start with a digit) and
-/// every id.
-pub const FIRST_PAGE: (&str, i64) = ("~", i64::MAX);
+/// every public id (lowercase hex sorts before `~`).
+pub const FIRST_PAGE: (&str, &str) = ("~", "~");
 
 /// One list page (`?1` recipient, `?2` 1 = unread only, `?3`/`?4` the cursor's
-/// `(updated_at, id)` or [`FIRST_PAGE`], `?5` limit + 1): a seek into the recipient's range of
-/// `idx_notifications_recipient_updated` strictly after the cursor, newest first, so a deep
-/// page reads only its own rows (plus rows the visibility filter skips).
+/// `(updated_at, public_id)` ([`Cursor::bounds`]) or [`FIRST_PAGE`], `?5` limit + 1): a seek into
+/// the recipient's range of `idx_notifications_recipient_updated` strictly after the cursor,
+/// newest first, so a deep page reads only its own rows (plus rows the visibility filter skips).
+/// `n.id` (the rowid) still keys the per-page batch queries; `n.public_id` is `Notification.id`.
 pub fn notifications_page_sql() -> String {
     format!(
-        "SELECT n.id, n.kind, n.game_id, n.comment_id, n.read_at, n.created_at, n.updated_at, \
-           g.title, g.owner_id, g.thumbnail_ext, g.thumbnail_version, \
+        "SELECT n.id, n.public_id, n.kind, n.game_id, n.comment_id, n.read_at, n.created_at, \
+           n.updated_at, g.title, g.owner_id, g.thumbnail_ext, g.thumbnail_version, \
            EXISTS (SELECT 1 FROM notification_events e WHERE e.notification_id = n.id \
              AND e.actor_id = g.owner_id AND e.retracted_at IS NULL) AS creator_heart, \
            n.collection_id, col.title AS col_title, n.post_id, n.group_key \
          FROM notifications n INDEXED BY idx_notifications_recipient_updated \
          LEFT JOIN games g ON g.id = n.game_id \
          LEFT JOIN collections col ON col.id = n.collection_id \
-         WHERE n.recipient_id = ?1 AND (n.updated_at, n.id) < (?3, ?4) AND {VISIBLE} \
+         WHERE n.recipient_id = ?1 AND (n.updated_at, n.public_id) < (?3, ?4) AND {VISIBLE} \
            AND (?2 = 0 OR n.read_at IS NULL) \
-         ORDER BY n.updated_at DESC, n.id DESC LIMIT ?5"
+         ORDER BY n.updated_at DESC, n.public_id DESC LIMIT ?5"
     )
-}
-
-/// A positive decimal integer (ASCII digits only), as used for notification ids.
-pub fn parse_positive_id(s: &str) -> Option<i64> {
-    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    s.parse::<i64>().ok().filter(|n| *n > 0)
 }
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -1453,28 +1540,98 @@ pub async fn unread_count(db: &SqlitePool, recipient: &str) -> sqlx::Result<(i64
     .await
 }
 
+/// `POST /api/notifications/read` without `ids` (`?1` recipient, `?2` now, `?3` upTo).
+pub const MARK_READ_ALL_SQL: &str = "UPDATE notifications SET read_at = ?2 \
+     WHERE recipient_id = ?1 AND read_at IS NULL AND updated_at <= ?3";
+
+/// F062: mark-read by public ids (`?1` recipient, `?2` now, `?3` upTo, `?4` JSON array of public
+/// ids): one unique-index probe per id, then the caller filter.
+pub const MARK_READ_PUBLIC_SQL: &str = "UPDATE notifications \
+     INDEXED BY idx_notifications_public_id SET read_at = ?2 \
+     WHERE public_id IN (SELECT value FROM json_each(?4)) \
+       AND recipient_id = ?1 AND read_at IS NULL AND updated_at <= ?3";
+
+/// F062 legacy form: mark-read by pre-F062 ids, the rowids (`?1` recipient, `?2` now, `?3` upTo,
+/// `?4` JSON array of integers). Removed with the legacy forms (API § F062). `NOT INDEXED` pins
+/// the plan to one rowid probe per id (with statistics, a recipient with few rows would
+/// otherwise get a range scan of `idx_notifications_recipient_updated`).
+pub const MARK_READ_LEGACY_SQL: &str = "UPDATE notifications NOT INDEXED SET read_at = ?2 \
+     WHERE id IN (SELECT value FROM json_each(?4)) \
+       AND recipient_id = ?1 AND read_at IS NULL AND updated_at <= ?3";
+
 /// Mark the recipient's unread rows with `updated_at <= up_to` (and in `ids`, when given) as
-/// read. `up_to` must already be in the stored format. Returns the number of rows changed.
+/// read. `up_to` must already be in the stored format. F062: `ids` may mix public and legacy
+/// ids; each form runs its own statement (in one transaction when both run), and both only
+/// ever match the recipient's rows. Returns the number of rows changed.
 pub async fn mark_read(
     db: &SqlitePool,
     recipient: &str,
-    ids: Option<&[i64]>,
+    ids: Option<&[NotificationRef]>,
     up_to: &str,
     now: DateTime<Utc>,
 ) -> sqlx::Result<u64> {
-    let ids_json = ids.map(|ids| serde_json::to_string(ids).unwrap_or_else(|_| "[]".into()));
-    Ok(sqlx::query(
-        "UPDATE notifications SET read_at = ?2 \
-         WHERE recipient_id = ?1 AND read_at IS NULL AND updated_at <= ?3 \
-         AND (?4 IS NULL OR id IN (SELECT value FROM json_each(?4)))",
-    )
-    .bind(recipient)
-    .bind(stamp(now))
-    .bind(up_to)
-    .bind(ids_json)
-    .execute(db)
-    .await?
-    .rows_affected())
+    let now = stamp(now);
+    let Some(ids) = ids else {
+        return Ok(sqlx::query(MARK_READ_ALL_SQL)
+            .bind(recipient)
+            .bind(&now)
+            .bind(up_to)
+            .execute(db)
+            .await?
+            .rows_affected());
+    };
+    let mut public: Vec<&str> = Vec::new();
+    let mut legacy: Vec<i64> = Vec::new();
+    for id in ids {
+        match id {
+            NotificationRef::Public(p) => public.push(p),
+            NotificationRef::Legacy(l) => legacy.push(*l),
+        }
+    }
+    let mut statements: Vec<(&str, String)> = Vec::with_capacity(2);
+    if !public.is_empty() {
+        let json = serde_json::to_string(&public).unwrap_or_else(|_| "[]".into());
+        statements.push((MARK_READ_PUBLIC_SQL, json));
+    }
+    if !legacy.is_empty() {
+        let json = serde_json::to_string(&legacy).unwrap_or_else(|_| "[]".into());
+        statements.push((MARK_READ_LEGACY_SQL, json));
+    }
+    let mut changed = 0;
+    match statements.as_slice() {
+        [] => {}
+        [(sql, json)] => {
+            let mut conn = db.acquire().await?;
+            changed = mark_read_ids(&mut conn, sql, recipient, &now, up_to, json).await?;
+        }
+        _ => {
+            let mut tx = db.begin().await?;
+            for (sql, json) in &statements {
+                changed += mark_read_ids(&mut tx, sql, recipient, &now, up_to, json).await?;
+            }
+            tx.commit().await?;
+        }
+    }
+    Ok(changed)
+}
+
+/// One of [`MARK_READ_PUBLIC_SQL`] / [`MARK_READ_LEGACY_SQL`] with its binds.
+async fn mark_read_ids(
+    conn: &mut SqliteConnection,
+    sql: &str,
+    recipient: &str,
+    now: &str,
+    up_to: &str,
+    ids_json: &str,
+) -> sqlx::Result<u64> {
+    Ok(sqlx::query(sql)
+        .bind(recipient)
+        .bind(now)
+        .bind(up_to)
+        .bind(ids_json)
+        .execute(&mut *conn)
+        .await?
+        .rows_affected())
 }
 
 pub async fn load_settings(db: &SqlitePool, user_id: &str) -> sqlx::Result<NotificationSettings> {
@@ -1590,7 +1747,7 @@ pub async fn list_page(
     cursor: Option<&Cursor>,
     limit: i64,
 ) -> sqlx::Result<(Vec<Notification>, Option<String>)> {
-    let (after_at, after_id) = cursor.map_or(FIRST_PAGE, |c| (c.updated_at.as_str(), c.id));
+    let (after_at, after_id) = cursor.map_or(FIRST_PAGE, Cursor::bounds);
     let rows = sqlx::query(&notifications_page_sql())
         .bind(recipient)
         .bind(i64::from(unread_only))
@@ -1601,7 +1758,10 @@ pub async fn list_page(
         .await?;
 
     struct Base {
+        /// The rowid: keys the batch queries below (never sent to clients).
         id: i64,
+        /// F062: `Notification.id` and the cursor's key.
+        public_id: String,
         kind: Kind,
         game_id: Option<String>,
         comment_id: Option<String>,
@@ -1628,6 +1788,7 @@ pub async fn list_page(
         };
         bases.push(Base {
             id: r.try_get("id")?,
+            public_id: r.try_get("public_id")?,
             kind,
             game_id: r.try_get("game_id")?,
             comment_id: r.try_get("comment_id")?,
@@ -1654,7 +1815,7 @@ pub async fn list_page(
         bases.last().map(|b| {
             Cursor {
                 updated_at: b.updated_at.clone(),
-                id: b.id,
+                key: NotificationRef::Public(b.public_id.clone()),
             }
             .encode()
         })
@@ -2024,7 +2185,7 @@ pub async fn list_page(
             _ => None,
         };
         items.push(Notification {
-            id: b.id.to_string(),
+            id: b.public_id.clone(),
             kind: b.kind.as_str(),
             actors,
             actor_count,
@@ -2098,34 +2259,109 @@ mod tests {
         assert!(b64url_decode("ab$c").is_none());
     }
 
+    const HEX: &str = "3f9a0c1e5b7d24680ace1357";
+    const AT: &str = "2026-01-01T00:00:00.000Z";
+
     #[test]
-    fn cursor_round_trip_and_rejects() {
-        let c = Cursor {
-            updated_at: "2026-01-01T00:00:00.000Z".into(),
-            id: 7,
-        };
-        assert_eq!(Cursor::decode(&c.encode()), Some(c.clone()));
-        // The shared keyset encoding of the row's own (updatedAt, Notification.id).
+    fn public_ids() {
+        assert_eq!(HEX.len(), PUBLIC_ID_LEN);
+        assert!(is_public_id(HEX));
+        assert!(is_public_id(&"0".repeat(24)));
+        assert!(is_public_id(&"f".repeat(24)));
+        for bad in [
+            "",
+            &HEX[..23],
+            &format!("{HEX}0"),
+            "3F9A0C1E5B7D24680ACE1357",
+            "3f9a0c1e5b7d24680ace135A",
+            "3f9a0c1e5b7d24680ace135g",
+            "3f9a0c1e5b7d24680ace135\u{e9}",
+            "3f9a0c1e5b7d24680ace13\u{e9}",
+            " 3f9a0c1e5b7d24680ace135",
+        ] {
+            assert!(!is_public_id(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn notification_refs() {
         assert_eq!(
-            c.encode(),
-            crate::cursor::encode("2026-01-01T00:00:00.000Z", "7")
+            parse_notification_ref(HEX),
+            Some(NotificationRef::Public(HEX.into()))
+        );
+        assert_eq!(
+            parse_notification_ref("12"),
+            Some(NotificationRef::Legacy(12))
+        );
+        assert_eq!(
+            parse_notification_ref("9223372036854775807"),
+            Some(NotificationRef::Legacy(i64::MAX))
+        );
+        // 24 decimal digits are also 24 hex characters: the public form wins (no 24-digit
+        // decimal is a valid i64 anyway).
+        assert_eq!(
+            parse_notification_ref(&"1".repeat(24)),
+            Some(NotificationRef::Public("1".repeat(24)))
         );
         for bad in [
             "",
-            "!!!",
+            "012",
+            "0",
+            "-1",
+            "+1",
+            "1.0",
+            " 1",
             "abc",
-            &b64url_encode(b"nope|1"),
-            &b64url_encode(b"2026-01-01T00:00:00.000Z|0"),
-            &b64url_encode(b"2026-01-01T00:00:00.000Z|07"),
-            &b64url_encode(b"2026-01-01T00:00:00.000Z|-7"),
-            &b64url_encode(b"2026-01-01T00:00:00.000Z|p7"),
-            &b64url_encode(b"2026-01-01T00:00:00Z|7"),
-            &b64url_encode(b"2026-01-01T00:00:00.000+00:00|7"),
-            &b64url_encode(b"2026-01-01T00:00:00.000Z|7|8"),
-            &b64url_encode(b"2026-01-01T00:00:00.000Z|99999999999999999999"),
+            "12345678901234567890",
+            "9223372036854775808",
+            "3F9A0C1E5B7D24680ACE1357",
+            &HEX[..23],
         ] {
-            assert!(Cursor::decode(bad).is_none(), "{bad}");
+            assert_eq!(parse_notification_ref(bad), None, "{bad}");
         }
+        assert_eq!(parse_legacy_id("7"), Some(7));
+        assert_eq!(parse_legacy_id("07"), None);
+    }
+
+    #[test]
+    fn cursor_round_trip_and_rejects() {
+        let c = Cursor {
+            updated_at: AT.into(),
+            key: NotificationRef::Public(HEX.into()),
+        };
+        assert_eq!(Cursor::decode(&c.encode()), Some(c.clone()));
+        // The shared keyset encoding of the row's own (updatedAt, Notification.id).
+        assert_eq!(c.encode(), crate::cursor::encode(AT, HEX));
+        assert_eq!(c.bounds(), (AT, HEX));
+        // A pre-F062 cursor (decimal key) decodes to a legacy key, bound strictly before its
+        // stamp.
+        let legacy = Cursor::decode(&crate::cursor::encode(AT, "7")).unwrap();
+        assert_eq!(legacy.key, NotificationRef::Legacy(7));
+        assert_eq!(legacy.bounds(), (AT, ""));
+        assert_eq!(legacy.encode(), crate::cursor::encode(AT, "7"));
+        let enc = |s: &str| b64url_encode(s.as_bytes());
+        for bad in [
+            "".to_string(),
+            "!!!".to_string(),
+            "abc".to_string(),
+            enc("nope|1"),
+            enc(&format!("nope|{HEX}")),
+            enc(&format!("{AT}|0")),
+            enc(&format!("{AT}|07")),
+            enc(&format!("{AT}|-7")),
+            enc(&format!("{AT}|p7")),
+            enc(&format!("{AT}|{}", &HEX[..23])),
+            enc(&format!("{AT}|{HEX}0")),
+            enc(&format!("{AT}|{}", HEX.to_uppercase())),
+            enc("2026-01-01T00:00:00Z|7"),
+            enc(&format!("2026-01-01T00:00:00.000+00:00|{HEX}")),
+            enc(&format!("{AT}|7|8")),
+            enc(&format!("{AT}|99999999999999999999")),
+        ] {
+            assert!(Cursor::decode(&bad).is_none(), "{bad}");
+        }
+        // The first page bound sorts after every stamp and every public id.
+        assert!(FIRST_PAGE.0 > "9999" && FIRST_PAGE.1 > "ffffffffffffffffffffffff");
     }
 
     #[test]
@@ -2223,10 +2459,19 @@ mod tests {
     }
 
     #[test]
-    fn positive_ids() {
-        assert_eq!(parse_positive_id("12"), Some(12));
-        for bad in ["", "0", "-1", "+1", "1.0", "abc", "99999999999999999999"] {
-            assert_eq!(parse_positive_id(bad), None, "{bad}");
+    fn writers_set_the_public_id_and_upserts_keep_it() {
+        for sql in [insert_sql(Kind::Reply), fan_out_insert_sql()] {
+            assert!(sql.contains("updated_at, public_id)"), "{sql}");
+            assert!(
+                sql.contains(&format!("?4, {PUBLIC_ID_SQL}"))
+                    || sql.contains(&format!("?7, {PUBLIC_ID_SQL}")),
+                "{sql}"
+            );
+            assert!(
+                sql.ends_with("DO UPDATE SET updated_at = excluded.updated_at")
+                    || sql.ends_with("DO UPDATE SET updated_at = excluded.updated_at RETURNING id"),
+                "{sql}"
+            );
         }
     }
 }

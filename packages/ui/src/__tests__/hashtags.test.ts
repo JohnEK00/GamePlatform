@@ -181,7 +181,7 @@ describe("texts and validation", () => {
     expect(tagSuggestionCountText(0)).toBe("0 games");
     expect(HASHTAG_HELP_QUESTION).toBe("How do #tags work in posts?");
     expect(HASHTAG_HELP_ANSWER).toBe(
-      "Type # and a word in a post or reply, like #puzzle, and it links to that tag's page. Posts with #tags are listed under Posts on the tag's page, newest first; replies aren't listed. A tag has 2 to 24 letters, digits, hyphens or underscores, with at least one letter. Only the first 5 different #tags in each post or reply are linked. While you type, game tags that match are suggested.",
+      "Type # and a word in a post or reply, like #puzzle, and it links to that tag's page. Posts with #tags are listed under Posts on the tag's page, newest first; replies aren't listed. A tag has 2 to 24 letters, digits, hyphens or underscores, with at least one letter. Only the first 5 different #tags in each post or reply are linked. While you type, game tags that match are suggested. On a tag's page, Post with #tag opens your composer with the tag already typed.",
     );
   });
 
