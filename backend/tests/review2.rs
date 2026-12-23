@@ -94,12 +94,19 @@ async fn n1_feed_plan_is_index_driven() {
             !text.contains("idx_games_pub_top"),
             "plan walks published games:\n{text}"
         );
+        // Feed cost round: one seek per followed user into the covering-for-filters index,
+        // the follows primary key (never a scan of follows), and no Bloom filter.
+        assert!(
+            text.contains("USING INDEX idx_activity_actor_feed (actor_id=? AND id<?)"),
+            "{text}"
+        );
         assert!(
             text.contains(
-                "USING INDEX idx_activity_actor_kind_id (actor_id=? AND kind=? AND id<?)"
+                "SEARCH f USING COVERING INDEX sqlite_autoindex_follows_1 (follower_id=?)"
             ),
             "{text}"
         );
+        assert!(!text.contains("BLOOM FILTER"), "{text}");
         assert!(
             text.contains("USING INDEX idx_activity_game_kind (game_id=? AND kind=? AND id<?)"),
             "{text}"

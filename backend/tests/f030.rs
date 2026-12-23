@@ -341,7 +341,7 @@ async fn migration_upgrade_from_0024() {
     assert_eq!(
         idx,
         vec![
-            "idx_activity_actor_kind_id",
+            "idx_activity_actor_feed",
             "idx_activity_coalesce",
             "idx_activity_collection",
             "idx_activity_game_kind",

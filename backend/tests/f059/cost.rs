@@ -36,14 +36,16 @@ pub const RUNS: usize = 50;
 /// The kinds a followed tag brings in (`feed_tag_kinds` of every kind).
 const TAG_KINDS: &str = r#"["gamePublished","postCreated"]"#;
 
-/// The spec § 6 budgets (median, absolute; no ratio of the baseline).
+/// The spec § 6 budgets (median, absolute; no ratio of the baseline). The feed cost round
+/// (ARCHITECTURE § Feed cost round) tightened the first, third and fourth from 60, 15 and 80 ms
+/// to about 1.5× its medians (7.0, 3.9 and 15.4 ms).
 fn budget_of(label: &str) -> Option<Duration> {
     let ms = |v: f64| Some(Duration::from_secs_f64(v / 1000.0));
     match label {
-        "feed limit 50 (mia, no followed tags)" => ms(60.0),
+        "feed limit 50 (mia, no followed tags)" => ms(15.0),
         "FOLLOWED_TAGS_OF_SQL (mia, 50 tags)" => ms(0.5),
-        "feed_tags_sql(50) (mia, limit + 1 = 51)" => ms(15.0),
-        "feed limit 50 (mia, 50 followed tags)" => ms(80.0),
+        "feed_tags_sql(50) (mia, limit + 1 = 51)" => ms(8.0),
+        "feed limit 50 (mia, 50 followed tags)" => ms(32.0),
         "feed limit 20 (tia, 50 tags)" => ms(15.0),
         "feed limit 20 cursor 10,000 deep (tia)" => ms(15.0),
         "feed limit 20 kinds=postCreated (tia)" => ms(15.0),

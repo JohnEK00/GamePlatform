@@ -192,54 +192,72 @@ pub fn feed_game_kinds(kinds: &[&str]) -> Vec<&'static str> {
         .collect()
 }
 
-/// Feed page query (N1). Four index-driven branches, each yielding at most `limit + 1` ids
-/// (`?3`) newest first with every filter applied inside the branch:
-///   (a) followed creators: `follows` PK → F052 `idx_activity_actor_kind_id (actor_id, kind,
-///       id DESC)`, one seek per followed actor and kind of `?5` (the requested kinds in
-///       [`FEED_GAME_KINDS`]: the others never pass the `games` join), so posts and collection
-///       events are never read here;
-///       F015 `screenshotPosted` rows additionally probe `idx_screenshots_author_game
-///       (author_id, game_id)` (at most 20 rows per pair) for a shot still on the row's day;
+/// Feed page query (N1). Two index-driven branches, each yielding at most `limit + 1` ids
+/// (`?3`) newest first with every filter applied inside the branch (feed cost round: the former
+/// branches (a), (c) and (d) are one branch, (f)):
+///   (f) followed users' events: `follows` PK → `idx_activity_actor_feed (actor_id, id DESC,
+///       kind, game_id, post_id)`, one seek per followed user, walking that user's events below
+///       the cursor newest first. The kind filter (`?4`), `game_id` and `post_id` are read from
+///       the index; only `achievementUnlocked`, `screenshotPosted` and `collectionUpdated` rows
+///       read the table row (for `ach_id`, `day`, `collection_id` and `game_ids`). Then by
+///       kind:
+///       - `postCreated` (F030): `post_id` is set (the post's FK cascade guarantees it exists);
+///       - `collectionUpdated` (F021): primary-key probes of `collections` (public, still the
+///         actor's) and an `EXISTS` over the row's `game_ids` (still in the collection, added
+///         that day, published);
+///       - the [`FEED_GAME_KINDS`] (`?5`, F052): the game is published (a games primary-key
+///         probe); F015
+///         `screenshotPosted` rows additionally probe `idx_screenshots_author_game
+///         (author_id, game_id)` (at most 20 rows per pair) for a shot still on the row's day,
+///         and `achievementUnlocked` rows probe `achievements`;
 ///   (b) favorited games' publish/update events: `idx_favorites_user_game` →
 ///       `idx_activity_game_kind (game_id, kind, id DESC)`; F042: events by a user the viewer
-///       blocked are dropped (one `user_blocks` primary-key probe per candidate). The other
-///       branches need no block filter: they go through `follows`, which a block empties in
-///       both directions;
-///   (c) F021 followed curators' `collectionUpdated` events: `follows` PK →
-///       `idx_activity_actor_kind_id` (actor, `collectionUpdated`), then primary-key probes of
-///       `collections` (public, still the
-///       actor's) and an `EXISTS` over the row's `game_ids` (still in the collection, added
-///       that day, published). Branch (a) drops these rows through its `games` join.
-///   (d) F030 followed users' `postCreated` events: `follows` PK → `idx_activity_actor_kind_id`
-///       (actor, `postCreated`), joining nothing else (the post's FK cascade guarantees it exists). Branches (a) and
-///       (c) never pick these rows (`game_id` and `collection_id` are NULL).
+///       blocked are dropped (one `user_blocks` primary-key probe per candidate). Branch (f)
+///       needs no block filter: it goes through `follows`, which a block empties in both
+///       directions.
 /// `CROSS JOIN` fixes the join order and `INDEXED BY` the indices, so the plan never depends
-/// on planner statistics. In (c) the unary `+` on `c.visibility` and `c.owner_id` keeps the
-/// collections probe on the primary key (F032's `idx_collections_public_updated` otherwise
-/// tipped it onto `idx_collections_owner_updated`). The union is de-duplicated by id and the outer query only joins the
-/// at most `4 · (limit + 1)` picked rows. The work grows with the activity of the creators the
-/// viewer follows and the games they favorited (before the cursor), never with total platform
+/// on planner statistics. The per-row probes are correlated `EXISTS` subqueries, never joins,
+/// so no plan builds a Bloom filter over `games`. The unary `+` on `c.visibility` and
+/// `c.owner_id` keeps the collections probe on the primary key (F032's
+/// `idx_collections_public_updated` otherwise tipped it onto `idx_collections_owner_updated`).
+/// The union is de-duplicated by id and the outer query only joins the at most
+/// `2 · (limit + 1)` picked rows. The work grows with the activity of the creators the viewer
+/// follows and the games they favorited (before the cursor), never with total platform
 /// activity. `tests/review2.rs` asserts the plan.
 /// Binds: ?1 viewer id, ?2 cursor (exclusive, nullable), ?3 limit + 1, ?4 kinds JSON list,
 /// ?5 (F052) the kinds of ?4 in [`FEED_GAME_KINDS`] as a JSON list ([`feed_game_kinds`]).
 pub const FEED_SQL: &str = "\
     WITH picked(id) AS ( \
       SELECT id FROM ( \
-        SELECT e.id FROM follows f \
-        CROSS JOIN activity_events e INDEXED BY idx_activity_actor_kind_id \
-        CROSS JOIN games g \
+        SELECT e.id FROM follows f INDEXED BY sqlite_autoindex_follows_1 \
+        CROSS JOIN activity_events e INDEXED BY idx_activity_actor_feed \
         WHERE f.follower_id = ?1 AND e.actor_id = f.followee_id \
           AND e.id < COALESCE(?2, 9223372036854775807) \
           AND e.actor_id <> ?1 \
-          AND e.kind IN (SELECT value FROM json_each(?5)) \
-          AND g.id = e.game_id AND g.published = 1 \
-          AND (e.kind <> 'achievementUnlocked' OR EXISTS ( \
-                SELECT 1 FROM achievements a \
-                WHERE a.game_id = e.game_id AND a.ach_id = e.ach_id)) \
-          AND (e.kind <> 'screenshotPosted' OR EXISTS ( \
-                SELECT 1 FROM screenshots s INDEXED BY idx_screenshots_author_game \
-                WHERE s.author_id = e.actor_id AND s.game_id = e.game_id \
-                  AND substr(s.created_at, 1, 10) = e.day)) \
+          AND e.kind IN (SELECT value FROM json_each(?4)) \
+          AND CASE e.kind \
+            WHEN 'postCreated' THEN e.post_id IS NOT NULL \
+            WHEN 'collectionUpdated' THEN \
+              EXISTS (SELECT 1 FROM collections c \
+                      WHERE c.id = e.collection_id AND +c.visibility = 'public' \
+                        AND +c.owner_id = e.actor_id) \
+              AND EXISTS (SELECT 1 FROM json_each(e.game_ids) j \
+                          JOIN collection_games cg ON cg.collection_id = e.collection_id \
+                            AND cg.game_id = j.value \
+                          JOIN games g2 INDEXED BY sqlite_autoindex_games_1 \
+                            ON g2.id = cg.game_id \
+                          WHERE substr(cg.added_at, 1, 10) = e.day AND g2.published = 1) \
+            ELSE e.kind IN (SELECT value FROM json_each(?5)) \
+              AND EXISTS (SELECT 1 FROM games g INDEXED BY sqlite_autoindex_games_1 \
+                          WHERE g.id = e.game_id AND g.published = 1) \
+              AND (e.kind <> 'achievementUnlocked' OR EXISTS ( \
+                    SELECT 1 FROM achievements a \
+                    WHERE a.game_id = e.game_id AND a.ach_id = e.ach_id)) \
+              AND (e.kind <> 'screenshotPosted' OR EXISTS ( \
+                    SELECT 1 FROM screenshots s INDEXED BY idx_screenshots_author_game \
+                    WHERE s.author_id = e.actor_id AND s.game_id = e.game_id \
+                      AND substr(s.created_at, 1, 10) = e.day)) \
+          END \
         ORDER BY e.id DESC LIMIT ?3) \
       UNION \
       SELECT id FROM ( \
@@ -254,34 +272,6 @@ pub const FEED_SQL: &str = "\
                           WHERE bl.blocker_id = ?1 AND bl.blocked_id = e.actor_id) \
           AND e.kind IN (SELECT value FROM json_each(?4)) \
           AND g.id = e.game_id AND g.published = 1 \
-        ORDER BY e.id DESC LIMIT ?3) \
-      UNION \
-      SELECT id FROM ( \
-        SELECT e.id FROM follows f \
-        CROSS JOIN activity_events e INDEXED BY idx_activity_actor_kind_id \
-        CROSS JOIN collections c \
-        WHERE f.follower_id = ?1 AND e.actor_id = f.followee_id \
-          AND e.id < COALESCE(?2, 9223372036854775807) \
-          AND e.actor_id <> ?1 \
-          AND e.kind = 'collectionUpdated' \
-          AND e.kind IN (SELECT value FROM json_each(?4)) \
-          AND c.id = e.collection_id AND +c.visibility = 'public' AND +c.owner_id = e.actor_id \
-          AND EXISTS (SELECT 1 FROM json_each(e.game_ids) j \
-                      JOIN collection_games cg ON cg.collection_id = e.collection_id \
-                        AND cg.game_id = j.value \
-                      JOIN games g2 ON g2.id = cg.game_id \
-                      WHERE substr(cg.added_at, 1, 10) = e.day AND g2.published = 1) \
-        ORDER BY e.id DESC LIMIT ?3) \
-      UNION \
-      SELECT id FROM ( \
-        SELECT e.id FROM follows f \
-        CROSS JOIN activity_events e INDEXED BY idx_activity_actor_kind_id \
-        WHERE f.follower_id = ?1 AND e.actor_id = f.followee_id \
-          AND e.id < COALESCE(?2, 9223372036854775807) \
-          AND e.actor_id <> ?1 \
-          AND e.kind = 'postCreated' \
-          AND e.kind IN (SELECT value FROM json_each(?4)) \
-          AND e.post_id IS NOT NULL \
         ORDER BY e.id DESC LIMIT ?3) \
     ) \
     SELECT e.id, e.kind, e.game_id, e.version, e.score, e.first_score, e.ach_id, \
@@ -337,8 +327,7 @@ pub fn feed_tag_arms(n: usize) -> usize {
 /// One arm of [`feed_tags_sql`] for the tag bound at `?{param}`.
 fn feed_tag_arm(param: usize) -> String {
     format!(
-        "SELECT id, tag FROM (
-    SELECT t.activity_id AS id, t.tag AS tag
+        "SELECT t.activity_id AS id
     FROM tag_activity t INDEXED BY idx_tag_activity_tag_id
     WHERE t.tag = ?{param}
       AND t.activity_id < COALESCE(?2, 9223372036854775807)
@@ -351,29 +340,36 @@ fn feed_tag_arm(param: usize) -> String {
       AND (t.game_id IS NULL OR (
             EXISTS (SELECT 1 FROM games g WHERE g.id = t.game_id AND g.published = 1)
             AND EXISTS (SELECT 1 FROM game_tags gt INDEXED BY sqlite_autoindex_game_tags_1
-                        WHERE gt.game_id = t.game_id AND gt.tag = t.tag)))
-    ORDER BY t.activity_id DESC LIMIT ?3)"
+                        WHERE gt.game_id = t.game_id AND gt.tag = t.tag)))"
     )
 }
 
-/// F059 tag source (ARCHITECTURE § F059 additions, verbatim): one `UNION ALL` arm per followed
-/// tag, each scanning `idx_tag_activity_tag_id` for its tag below the cursor, newest first, with
-/// every § 0.1 filter inside the arm, and stopping after `limit + 1` passing rows. The arms are
-/// grouped by event id (`MIN(tag)`: the first followed tag in byte order), and the newest
-/// `limit + 1` ids are joined with [`FEED_SQL`]'s outer columns (`0 AS followed`) plus
-/// `p.tag AS via_tag`. Only the number of arms (a [`FEED_TAG_ARM_BUCKETS`] value) is spliced in;
-/// tags are always bound.
+/// F059 tag source (ARCHITECTURE § Feed cost round, verbatim): one arm per followed tag, each
+/// scanning `idx_tag_activity_tag_id` for its tag below the cursor, newest first, with every
+/// § 0.1 filter inside the arm. The arms are one `UNION` compound ordered by id descending with
+/// `LIMIT ?3`: SQLite merges the arms (`MERGE (UNION)`), pulling each arm's rows only as the
+/// merge needs them, de-duplicating ids as it goes and stopping at the `limit + 1`th distinct
+/// id, so about `limit + 1 + arms` rows are filtered instead of up to `arms · (limit + 1)`. The
+/// picked ids are joined with [`FEED_SQL`]'s outer columns (`0 AS followed`), and `via_tag` is
+/// the event's first followed tag in byte order whose arm accepts it (`MIN(tag)` over its
+/// `tag_activity` rows with a followed tag that the game, for a game event, still carries; the
+/// other § 0.1 filters are the event's own, the same in every arm). Only the number of arms (a
+/// [`FEED_TAG_ARM_BUCKETS`] value) is spliced in; tags are always bound.
 /// Binds: ?1 viewer, ?2 cursor (exclusive, nullable), ?3 limit + 1, ?4 [`feed_tag_kinds`] as a
 /// JSON list, ?5 … ?{4+arms} the followed tags in tag order, padded with `''` up to `arms`.
 pub fn feed_tags_sql(arms: usize) -> String {
+    let tags = (0..arms)
+        .map(|k| format!("?{}", 5 + k))
+        .collect::<Vec<_>>()
+        .join(", ");
     let arms = (0..arms)
         .map(|k| feed_tag_arm(5 + k))
         .collect::<Vec<_>>()
-        .join("\n  UNION ALL\n  ");
+        .join("\n  UNION\n  ");
     format!(
-        "WITH picked(id, tag) AS (
-  SELECT id, MIN(tag) FROM ( {arms} )
-  GROUP BY id ORDER BY id DESC LIMIT ?3
+        "WITH picked(id) AS (
+  {arms}
+  ORDER BY 1 DESC LIMIT ?3
 )
 SELECT e.id, e.kind, e.game_id, e.version, e.score, e.first_score, e.ach_id,
   e.ach_count, e.created_at, COALESCE(e.from_version, e.version) AS from_version,
@@ -382,7 +378,11 @@ SELECT e.id, e.kind, e.game_id, e.version, e.score, e.first_score, e.ach_id,
   a.name AS a_name, a.description AS a_description, a.icon AS a_icon,
   u.id AS u_id, u.username AS u_username, u.display_name AS u_display_name,
   u.avatar_ext AS u_avatar_ext, u.avatar_version AS u_avatar_version,
-  p.tag AS via_tag
+  (SELECT MIN(v.tag) FROM tag_activity v INDEXED BY sqlite_autoindex_tag_activity_1
+   WHERE v.activity_id = e.id AND +v.tag IN ({tags})
+     AND (v.game_id IS NULL OR EXISTS (
+           SELECT 1 FROM game_tags vt INDEXED BY sqlite_autoindex_game_tags_1
+           WHERE vt.game_id = v.game_id AND vt.tag = v.tag))) AS via_tag
 FROM picked p
 CROSS JOIN activity_events e ON e.id = p.id
 CROSS JOIN users u ON u.id = e.actor_id
@@ -1056,7 +1056,8 @@ mod tests {
                 n,
                 "{n}"
             );
-            assert_eq!(sql.matches("UNION ALL").count(), n - 1, "{n}");
+            assert_eq!(sql.matches("\n  UNION\n").count(), n - 1, "{n}");
+            assert!(!sql.contains("UNION ALL"), "{n}");
             for k in 5..=4 + n {
                 assert_eq!(
                     sql.matches(&format!("t.tag = ?{k}\n")).count(),
@@ -1064,6 +1065,12 @@ mod tests {
                     "{n}: ?{k}"
                 );
             }
+            // `via_tag` lists every tag bind once, in order.
+            let list = (5..=4 + n)
+                .map(|k| format!("?{k}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            assert!(sql.contains(&format!("+v.tag IN ({list})")), "{n}");
             assert!(!sql.contains(&format!("?{}", 5 + n)), "{n}");
         }
     }
@@ -1087,9 +1094,10 @@ mod tests {
         assert!(main.contains(followed), "{main}");
         assert_eq!(main.replace(followed, "0 AS followed"), tags);
         let sql = norm(&feed_tags_sql(1));
-        assert!(
-            sql.contains("u.avatar_version AS u_avatar_version, p.tag AS via_tag FROM picked p")
-        );
+        assert!(sql.contains(
+            "u.avatar_version AS u_avatar_version, (SELECT MIN(v.tag) FROM tag_activity v"
+        ));
+        assert!(sql.contains("AS via_tag FROM picked p"));
     }
 
     fn merged(main: &[i64], tags: &[i64], keep: usize) -> Vec<(i64, bool)> {

@@ -1741,9 +1741,10 @@ async fn f042_query_plans_with_statistics() {
                     );
                     assert!(!l.contains("posts"), "{label}: {plan:?}");
                 }
+                // Feed cost round: the followed-users branch.
                 contains(
                     &plan,
-                    "USING INDEX idx_activity_actor_kind_id (actor_id=? AND kind=? AND id<?)",
+                    "USING INDEX idx_activity_actor_feed (actor_id=? AND id<?)",
                     &label,
                 );
                 contains(

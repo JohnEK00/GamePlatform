@@ -1048,7 +1048,12 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
   - **Later:** remove the legacy branches (parser only) in a cleanup round.
 - **Pitch:** `Notification.id` is the AUTOINCREMENT rowid, so a user can infer site-wide notification volume from their own ids. Make it an opaque per-row id (API change for `Notification.id` and the cursor key), keeping order and paging. Small backend + client round.
 
-### Follow-up: feed cost headroom (S, proposed; added 2026-12-23 at the F059 gate)
+### Follow-up: feed cost headroom (S, done 2026-12-23, not yet committed → [ARCHITECTURE § Feed cost round](ARCHITECTURE.md#feed-cost-round); added 2026-12-23 at the F059 gate)
+- **Status (2026-12-23):** done, backend only, with no response change. `f049_cost` `feed limit 50` 43.8 → 7.0 ms (budget 45 → 15). F059 no-tags feed 46.7 → 7.0 ms (60 → 15), `feed_tags_sql(50)` 7.9 → 3.9 ms (15 → 8), 50-tag feed 60.7 → 15.4 ms (80 → 32).
+  - **Migration `0046_feed_cost.sql`:** `idx_activity_actor_feed (actor_id, id DESC, kind, game_id, post_id)` replaces `idx_activity_actor_kind_id`.
+  - **`FEED_SQL`:** the followed branches (a), (c) and (d) are one branch with a per-kind `CASE`, giving one seek per followed user, kind filtering in the index and `EXISTS` probes (no Bloom filter). It now has **two** branches, which matters for F063.
+  - **`feed_tags_sql`:** the arms are a `UNION` merge that stops at `limit + 1` distinct ids, with `via_tag` recomputed per picked row.
+  - Found on the way: with statistics, the old branch (d) scanned the whole `follows` table (`SCAN f`). Both followed-user seeks now pin `sqlite_autoindex_follows_1`.
 - **Problem:** `f049_cost` `feed limit 50` measures 42.8 ms against its 45 ms budget (95%), and the F059 cost test's no-tags feed is 44.8 of 60 ms. With 50 followed tags the feed is 60.4 ms and the tag statement 10.3 ms; their budgets were raised at the gate to 80 and 15 ms.
 - **Pitch:** a backend-only performance round on `FEED_SQL` and `feed_tags_sql` (per-branch limits, fewer per-row probes, or a narrower covering index) with the existing plan tests kept, aiming for the old budgets with at least 30% headroom. Do it before or with F063, which changes the same keyset.
 
@@ -1058,7 +1063,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **Areas:** backend (the feed cursor and id, plan and cost tests), frontend (regression tests only), desktop (verification).
 - **Depends on:** F002, F062, ideally F059.
 - **Note (2026-12-23, F059 spec):**
-  - F063 is not in the F059 round: it changes the keyset of all four `FEED_SQL` branches, which F059 keeps byte-identical to protect the feed budget.
+  - F063 is not in the F059 round: it changes the keyset of all four `FEED_SQL` branches, which F059 keeps byte-identical to protect the feed budget. (Since the feed cost round, `FEED_SQL` has two branches: the merged follows branch and the favorites branch; see ARCHITECTURE "Feed cost round".)
   - F059 adds a second feed statement (the per-tag arms) that keys on the same event id and binds the cursor the same way (`?2`). F063 must convert both, and `merge_feed_rows`.
   - `activity_events` is now referenced by `tag_activity` (`ON DELETE CASCADE`). A migration that rebuilds `activity_events` must rebuild `tag_activity` too.
   - A design that avoids rebuilding the branch indexes: give each event a random `public_id`. `FeedItem.id` becomes it, and the cursor carries `(createdAt, public_id)` of the last row. The server resolves it to the internal event id through a unique index, and falls back to the stamp when the row was coalesced away. Plan and cost tests as in F062.

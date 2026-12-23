@@ -1478,16 +1478,33 @@ async fn f059_query_plans_with_statistics() {
                     ("g", "SEARCH g USING INDEX sqlite_autoindex_games_1 (id=?)"),
                     ("e", "SEARCH e USING INTEGER PRIMARY KEY (rowid=?)"),
                     ("u", "SEARCH u USING INDEX sqlite_autoindex_users_1 (id=?)"),
+                    // Feed cost round: `via_tag`, per picked row.
+                    (
+                        "v",
+                        "SEARCH v USING INDEX sqlite_autoindex_tag_activity_1 (activity_id=?)",
+                    ),
+                    (
+                        "vt",
+                        "SEARCH vt USING COVERING INDEX sqlite_autoindex_game_tags_1 \
+                         (game_id=? AND tag=?)",
+                    ),
+                    // Feed cost round: the arms are merged in id order, never sorted.
+                    ("merge", "MERGE (UNION)"),
                 ] {
                     let n = plan.iter().filter(|d| *d == want).count();
                     let per_arm = ["b1", "b2", "gt", "g"].contains(&alias);
-                    assert_eq!(
-                        n,
-                        if per_arm { arms } else { 1 },
-                        "{label}: {alias}: {plan:#?}"
-                    );
+                    let want_n = match alias {
+                        _ if per_arm => arms,
+                        "merge" => arms - 1,
+                        _ => 1,
+                    };
+                    assert_eq!(n, want_n, "{label}: {alias}: {plan:#?}");
                 }
-                no_scan(&plan, &["t", "e", "g", "gt", "b1", "b2", "u", "a"], &label);
+                no_scan(
+                    &plan,
+                    &["t", "e", "g", "gt", "b1", "b2", "u", "a", "v", "vt"],
+                    &label,
+                );
                 let n = temp_btrees(&plan);
                 assert!(n <= 2, "{label}: {n} TEMP B-TREE: {plan:#?}");
                 btrees.push(n);

@@ -808,7 +808,8 @@ fn budget_of(label: &str) -> Option<Duration> {
         "tags tag0 collections (snapshot)" => ms(5.0),
         "tags tag0 collections p100 (live)" => before(F049_BEFORE_TAG0_P100_MS),
         "tags rare collections (live)" => ms(5.0),
-        "feed limit 50" => ms(45.0),
+        // Feed cost round: 45 ms → about 1.5× its median (7.0 ms).
+        "feed limit 50" => ms(15.0),
         "comments g6" => ms(6.0),
         "PATCH game (8 tags, 5,000 chars)" => ms(150.0),
         "startup fts::check_and_repair (in sync)" => ms(300.0),
@@ -1283,18 +1284,21 @@ fn match_expressions_and_eligibility() {
             );
         }
     }
-    // F052: only the three INDEXED BY names and branch (a)'s kinds bind changed.
-    let expected = OLD_FEED_SQL
-        .replacen(
-            "AND e.kind IN (SELECT value FROM json_each(?4))",
-            "AND e.kind IN (SELECT value FROM json_each(?5))",
-            1,
-        )
-        .replace(
-            "INDEXED BY idx_activity_actor_id ",
-            "INDEXED BY idx_activity_actor_kind_id ",
-        );
-    assert_eq!(FEED_SQL, expected);
+    // F052 changed only the three INDEXED BY names and branch (a)'s kinds bind. The feed cost
+    // round merged the followed branches (a), (c) and (d) into one; the favorites branch (b)
+    // and the outer query are still the F046 text (the rows are compared with the F046
+    // statement in `feed_statement_equals_the_f046_statement`).
+    let favorites = |sql: &str| {
+        let start = sql
+            .find("SELECT e.id FROM favorites fv")
+            .expect("branch (b)");
+        let end = start + sql[start..].find("ORDER BY e.id DESC LIMIT ?3)").unwrap();
+        sql[start..end].to_string()
+    };
+    let outer = |sql: &str| sql[sql.rfind("SELECT e.id, e.kind").unwrap()..].to_string();
+    assert_eq!(favorites(FEED_SQL), favorites(OLD_FEED_SQL));
+    assert_eq!(outer(FEED_SQL), outer(OLD_FEED_SQL));
+    assert_eq!(FEED_SQL.matches("UNION").count(), 1, "{FEED_SQL}");
 }
 
 // ---------------------------------------------------------------------------
@@ -2858,15 +2862,19 @@ async fn f049_query_plans_with_statistics() {
                 &[B::S("u000000"), cursor, B::I(51), B::S(&all), B::S(&gk)],
             )
             .await;
+            // Feed cost round: one followed-users branch on `idx_activity_actor_feed`, no Bloom
+            // filter.
             let n = plan
                 .iter()
                 .filter(|d| {
-                    d.contains(
-                        "USING INDEX idx_activity_actor_kind_id (actor_id=? AND kind=? AND id<?)",
-                    )
+                    *d == "SEARCH e USING INDEX idx_activity_actor_feed (actor_id=? AND id<?)"
                 })
                 .count();
-            assert_eq!(n, 3, "{label}: {plan:?}");
+            assert_eq!(n, 1, "{label}: {plan:?}");
+            assert!(
+                !has(&plan, |d| d.contains("BLOOM FILTER")),
+                "{label}: {plan:?}"
+            );
             assert!(
                 has(&plan, |d| d.contains("idx_activity_game_kind")),
                 "{label}: {plan:?}"

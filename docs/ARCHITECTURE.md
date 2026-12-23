@@ -3195,7 +3195,7 @@ There is one migration, `0035_f049.sql`, after which the next free number become
   - **Not covered:** today's live F036 path under `search::gated`.
   - **Cost:** a refresh runs `HOT_TAGS_SQL` plus 16 statements in sequence, each on one pool connection. The top tag takes about 270 ms at the F036 scale, and the budget is ≤ 3 s per refresh. Serving costs one primary-key batch of at most 48 rows plus `summaries_for`.
   - **The F036 note about "180–215 ms on pool connections against about 50 ms fresh"** is superseded. The spec's reproduction measured 228–255 ms on every connection type, so the cost is intrinsic (spec § 0.9).
-- **Feed (F052)** (`routes/feed.rs`).
+- **Feed (F052)** (`routes/feed.rs`). *Branches (a), (c) and (d) and `idx_activity_actor_kind_id` are superseded by § Feed cost round.*
   - **`FEED_GAME_KINDS`** = `gamePublished`, `gameUpdated`, `personalBest`, `achievementUnlocked`, `screenshotPosted`. A unit test asserts `KINDS` = `FEED_GAME_KINDS` ∪ {`collectionUpdated`, `postCreated`}.
   - **The new bind `?5`:** the requested kinds that are in `FEED_GAME_KINDS`, as a JSON list in `KINDS` order (`[]` when none).
   - **Branch (a)** becomes:
@@ -4165,6 +4165,7 @@ Follow tags. Spec: `docs/features/F059-follow-tags.md` (§ 0 is normative). Cont
   -- FOLLOWED_TAGS_OF_SQL (?1 viewer)
   SELECT tag FROM followed_tags WHERE user_id = ?1 ORDER BY tag;
   ```
+  *Superseded by § Feed cost round: the statement below and its **Exactness** and **Cost** bullets.*
   `feed_tags_sql(arms)`, verbatim, with `{ARMS}` = `arms` copies of the arm below joined by `UNION ALL`, where arm `k` (0-based) uses `?{5+k}`:
   ```sql
   -- binds: ?1 viewer, ?2 cursor (exclusive, nullable), ?3 limit + 1, ?4 feed_tag_kinds(kinds) as a JSON list,
@@ -4248,3 +4249,141 @@ Follow tags. Spec: `docs/features/F059-follow-tags.md` (§ 0 is normative). Cont
   - backend-dev: `migrations/0045_f059.sql` (new), `src/activity.rs`, `src/hashtags.rs`, `src/routes/tag_follows.rs` (new), `src/routes/mod.rs`, `src/routes/feed.rs` (new items only; `FEED_SQL` untouched), `src/ratelimit.rs`, `tests/f059.rs` and `tests/f059/cost.rs` (new), feed tests that compare whole items (`"tag": null`), `backend/README.md`.
   - frontend-dev: the UI files above, `WebGameApp.tsx`, `packages/ui/README.md` and tests.
   - desktop-dev: `src/__tests__/f059.desktop.test.tsx` (new).
+
+## Feed cost round
+Backend-only performance round on `GET /api/feed` (ROADMAP "Follow-up: feed cost headroom"). No API, response or client change: `FEED_SQL` and `feed_tags_sql` return the same rows in the same order as before.
+
+**Profile (before).** The `f059_cost` scale on a copy of its database, mia (5,000 follows), `limit + 1 = 51`, statement medians on a connection with `mmap_size` set like the pool's:
+- `FEED_SQL` 31.1 ms, of which branch (a) 21.9 ms. Branch (a) made 25,000 `(actor, kind)` seeks and, for each of its 9,000 `gamePublished` rows, read the `activity_events` row (for `game_id`), then probed `games` by primary key and read the `games` row (for `published`). With statistics the planner also put a Bloom filter on that `games` join, which is built by reading all of `games` on every execution. Branch (d) read the table row of each of the 75,000 followed posts (for `post_id IS NOT NULL`), and with statistics it ran `SCAN f` (the whole `follows` table, not the viewer's rows), because only the join order was pinned. Branch (c) made 5,000 seeks that found nothing (4.4 ms). Branch (b) was 0.15 ms.
+- `feed_tags_sql(50)` 9.8 ms: each of the 50 arms filtered its newest 51 passing rows (2,550 rows, each with two `user_blocks` probes, plus `games` and `game_tags` probes for game rows), then a `GROUP BY` temp B-tree.
+- The rest of the request (the batch reads of games, posts, notes and screenshots for one page) was about 10 ms and is unchanged.
+
+**Migration `0046_feed_cost.sql`** (verbatim, the whole file):
+```sql
+-- Feed cost round (docs/ARCHITECTURE.md § Feed cost round): one index replaced, no data change.
+
+-- The feed's followed-users branch walks each followed user's events newest first and filters them by kind
+-- inside the index: one seek per followed user instead of one per (user, kind), and kind, game_id and post_id
+-- are read from the index, so a postCreated, gamePublished, gameUpdated or personalBest row never reads the
+-- table. It also serves every actor_id-only lookup of the index it replaces (the user-delete cascade).
+CREATE INDEX idx_activity_actor_feed ON activity_events(actor_id, id DESC, kind, game_id, post_id);
+DROP INDEX idx_activity_actor_kind_id;
+```
+- The coalescing statements in `activity.rs` keep `idx_activity_coalesce`. Each event is in one actor index, as before, so the write cost is unchanged.
+- **Not added: an `(id, published)` games index.** It made the feed's `games` probes covering, but its presence moved unrelated, unpinned plans: the comments page (`comments_page_sql`) switched to driving from it and sorting the game's comments (`comments g6` 1.5 → 19.6 ms in `f049_cost`), and the F033 tags count moved onto `idx_games_pub_top`. With `mmap` the primary-key probe costs about the same, so the round uses `sqlite_autoindex_games_1` instead.
+
+**`FEED_SQL`** (`routes/feed.rs`, verbatim). Branches (a), (c) and (d) are now one branch, (f). Branch (b) and the outer query are unchanged, and so are the five binds:
+```sql
+WITH picked(id) AS (
+  SELECT id FROM (
+    SELECT e.id FROM follows f INDEXED BY sqlite_autoindex_follows_1
+    CROSS JOIN activity_events e INDEXED BY idx_activity_actor_feed
+    WHERE f.follower_id = ?1 AND e.actor_id = f.followee_id
+      AND e.id < COALESCE(?2, 9223372036854775807)
+      AND e.actor_id <> ?1
+      AND e.kind IN (SELECT value FROM json_each(?4))
+      AND CASE e.kind
+        WHEN 'postCreated' THEN e.post_id IS NOT NULL
+        WHEN 'collectionUpdated' THEN
+          EXISTS (SELECT 1 FROM collections c
+                  WHERE c.id = e.collection_id AND +c.visibility = 'public'
+                    AND +c.owner_id = e.actor_id)
+          AND EXISTS (SELECT 1 FROM json_each(e.game_ids) j
+                      JOIN collection_games cg ON cg.collection_id = e.collection_id
+                        AND cg.game_id = j.value
+                      JOIN games g2 INDEXED BY sqlite_autoindex_games_1
+                        ON g2.id = cg.game_id
+                      WHERE substr(cg.added_at, 1, 10) = e.day AND g2.published = 1)
+        ELSE e.kind IN (SELECT value FROM json_each(?5))
+          AND EXISTS (SELECT 1 FROM games g INDEXED BY sqlite_autoindex_games_1
+                      WHERE g.id = e.game_id AND g.published = 1)
+          AND (e.kind <> 'achievementUnlocked' OR EXISTS (
+                SELECT 1 FROM achievements a
+                WHERE a.game_id = e.game_id AND a.ach_id = e.ach_id))
+          AND (e.kind <> 'screenshotPosted' OR EXISTS (
+                SELECT 1 FROM screenshots s INDEXED BY idx_screenshots_author_game
+                WHERE s.author_id = e.actor_id AND s.game_id = e.game_id
+                  AND substr(s.created_at, 1, 10) = e.day))
+      END
+    ORDER BY e.id DESC LIMIT ?3)
+  UNION
+  SELECT id FROM ( … branch (b), unchanged … ORDER BY e.id DESC LIMIT ?3)
+)
+SELECT … the outer query, unchanged …
+```
+- **Same rows.** Each `CASE` arm is the old branch's filter for that kind: (d) for `postCreated`, (c) for `collectionUpdated`, and (a) for the rest, where `?5` limits it to the requested kinds in `FEED_GAME_KINDS` as before. Joins on a unique key became `EXISTS`, which keeps or drops the same rows. One `LIMIT ?3` on the union of (a), (c) and (d) keeps their newest `limit + 1` rows together, and those include the page's rows. `tests/f049.rs` `feed_statement_equals_the_f046_statement` (rows of six kind sets, three viewers and three cursors against the F046 statement) and the F059 brute-force paging test pass unchanged.
+- **Cost.** One `follows` seek per followed user walks that user's events below the cursor in `idx_activity_actor_feed`. Kind, `game_id` and `post_id` come from the index, so only `achievementUnlocked`, `screenshotPosted` and `collectionUpdated` rows read their table row. A kinds-filtered request reads the same index entries as an unfiltered one and skips the others in the index, instead of seeking per kind (F052). These are index-only reads: 84,000 entries at mia's scale cost about 3 ms. The probes are correlated `EXISTS` subqueries, never joins, so no plan builds a Bloom filter.
+- **Supersedes:** in § F049 additions, "Feed (F052)" (branch (a)'s text, "Branches (c) and (d)" and its **Cost** line) and the **Feed** line of its plan test; in earlier sections, every description of branches (a), (c) and (d) as separate branches and of the "four branches". The F052 rule "posts and collection events are never read in branch (a)" no longer applies: branch (f) reads them from the index.
+
+**`feed_tags_sql(arms)`** (`routes/feed.rs`, verbatim), with `{ARMS}` = `arms` copies of the arm below joined by `UNION` (not `UNION ALL`), arm `k` (0-based) using `?{5+k}`, and `{TAGS}` = `?5, ?6, …, ?{4+arms}`:
+```sql
+-- binds unchanged: ?1 viewer, ?2 cursor (exclusive, nullable), ?3 limit + 1, ?4 feed_tag_kinds(kinds) as a JSON list,
+--                  ?5 … ?{4+arms} the followed tags in tag order, padded with '' up to the bucket size.
+WITH picked(id) AS (
+  {ARMS}
+  ORDER BY 1 DESC LIMIT ?3
+)
+SELECT e.id, e.kind, e.game_id, e.version, e.score, e.first_score, e.ach_id,
+  e.ach_count, e.created_at, COALESCE(e.from_version, e.version) AS from_version,
+  e.collection_id, e.game_ids, e.day, e.post_id,
+  0 AS followed,
+  a.name AS a_name, a.description AS a_description, a.icon AS a_icon,
+  u.id AS u_id, u.username AS u_username, u.display_name AS u_display_name,
+  u.avatar_ext AS u_avatar_ext, u.avatar_version AS u_avatar_version,
+  (SELECT MIN(v.tag) FROM tag_activity v INDEXED BY sqlite_autoindex_tag_activity_1
+   WHERE v.activity_id = e.id AND +v.tag IN ({TAGS})
+     AND (v.game_id IS NULL OR EXISTS (
+           SELECT 1 FROM game_tags vt INDEXED BY sqlite_autoindex_game_tags_1
+           WHERE vt.game_id = v.game_id AND vt.tag = v.tag))) AS via_tag
+FROM picked p
+CROSS JOIN activity_events e ON e.id = p.id
+CROSS JOIN users u ON u.id = e.actor_id
+LEFT JOIN achievements a ON a.game_id = e.game_id AND a.ach_id = e.ach_id
+ORDER BY e.id DESC LIMIT ?3
+
+-- one arm (here for ?5): the F059 arm's filters, without its own ORDER BY / LIMIT and returning only the id
+SELECT t.activity_id AS id
+    FROM tag_activity t INDEXED BY idx_tag_activity_tag_id
+    WHERE t.tag = ?5
+      AND t.activity_id < COALESCE(?2, 9223372036854775807)
+      AND t.kind IN (SELECT value FROM json_each(?4))
+      AND t.actor_id <> ?1
+      AND NOT EXISTS (SELECT 1 FROM user_blocks b1 INDEXED BY sqlite_autoindex_user_blocks_1
+                      WHERE b1.blocker_id = ?1 AND b1.blocked_id = t.actor_id)
+      AND NOT EXISTS (SELECT 1 FROM user_blocks b2 INDEXED BY sqlite_autoindex_user_blocks_1
+                      WHERE b2.blocker_id = t.actor_id AND b2.blocked_id = ?1)
+      AND (t.game_id IS NULL OR (
+            EXISTS (SELECT 1 FROM games g WHERE g.id = t.game_id AND g.published = 1)
+            AND EXISTS (SELECT 1 FROM game_tags gt INDEXED BY sqlite_autoindex_game_tags_1
+                        WHERE gt.game_id = t.game_id AND gt.tag = t.tag)))
+```
+- **Merge, not group.** A compound `SELECT` with `ORDER BY` runs as a merge of its arms (`MERGE (UNION)` in the plan, `arms - 1` times). Each arm delivers its rows in `idx_tag_activity_tag_id` order (`tag = ?` fixed, `activity_id DESC`), so no arm is sorted. The merge pulls an arm's next row only when it needs it, drops duplicate ids as they meet, and stops at the `limit + 1`th distinct id. So about `limit + 1` rows plus one look-ahead row per arm are filtered (about 100 at 50 tags and `limit=50`), not up to `arms × (limit + 1)` (2,550).
+- **Same rows.** The picked ids are the newest `limit + 1` distinct ids that pass some arm, which is what the old `GROUP BY id … LIMIT ?3` over the per-arm newest `limit + 1` rows returned. Every arm applies the same event-level filters (cursor, kind, actor, blocks, published). Only the `game_tags` check depends on the arm's tag. So `via_tag`, the smallest followed tag whose `tag_activity` row passes that check, is the old `MIN(tag)` over the arms that returned the id. `+v.tag` keeps the probe on `(activity_id=?)` (at most 8 rows per event) rather than one seek per bound tag. `tests/f059.rs` `paging_is_exact_against_a_brute_force_reference` and `feed_sources_rules_and_precedence` pass unchanged.
+- **Supersedes:** in § F059 additions, the `feed_tags_sql(arms)` text, "joined by `UNION ALL`", `p.tag AS via_tag`, and the **Exactness** and **Cost** bullets ("at most `n × (limit + 1)` passing index rows").
+
+**Plan tests** (updated where the plan changed; their other assertions are unchanged):
+- `tests/review2.rs` `n1_feed_plan_is_index_driven`: `USING INDEX idx_activity_actor_feed (actor_id=? AND id<?)` (was `idx_activity_actor_kind_id (actor_id=? AND kind=? AND id<?)`), `SEARCH f USING COVERING INDEX sqlite_autoindex_follows_1 (follower_id=?)`, and no `BLOOM FILTER`.
+- `tests/f049.rs` `f049_query_plans_with_statistics`: exactly one `SEARCH e USING INDEX idx_activity_actor_feed (actor_id=? AND id<?)` (was three `idx_activity_actor_kind_id` seeks) and no `BLOOM FILTER`. The text test in `match_expressions_and_eligibility` now checks that branch (b) and the outer query are still the F046 text and that `FEED_SQL` has one `UNION`.
+- `tests/f042.rs` `f042_query_plans_with_statistics`: the `idx_activity_actor_feed` seek.
+- `tests/f059.rs` `f059_query_plans_with_statistics`: `MERGE (UNION)` `arms - 1` times, the `via_tag` probes `SEARCH v USING INDEX sqlite_autoindex_tag_activity_1 (activity_id=?)` and `SEARCH vt USING COVERING INDEX sqlite_autoindex_game_tags_1 (game_id=? AND tag=?)` once each, and no `SCAN` of `v` or `vt`. The per-arm counts and the `TEMP B-TREE` rule are unchanged.
+- `tests/f021.rs` and `tests/f030.rs`: the list of `activity_events` indexes names `idx_activity_actor_feed`.
+- `routes/feed.rs` unit tests: the arms are joined by `UNION`, and `via_tag` lists every tag bind once.
+
+**Costs** (release, one machine, same session; baseline = `main` 9124357 built from `git archive`, after = this round):
+
+| Row | before median ms | after median ms | budget ms (before → after) |
+|---|---|---|---|
+| `f049_cost` feed limit 50 | 43.84 | 6.97 | 45 → 15 |
+| `f049_cost` feed statement, ABAB (F046 statement / current) | 96.99 / 45.29 | 96.40 / 8.76 | report |
+| `f049_cost` comments g6 (unchanged) | 1.52 | 1.52 | 6 |
+| `f059_cost` feed limit 50 (mia, no followed tags) | 46.67 | 7.02 | 60 → 15 |
+| `f059_cost` `feed_tags_sql(50)` (mia, limit + 1 = 51) | 7.92 | 3.92 | 15 → 8 |
+| `f059_cost` feed limit 50 (mia, 50 followed tags) | 60.66 | 15.41 | 80 → 32 |
+| `f059_cost` feed limit 20 (tia, 50 tags) | 6.23 | 4.47 | 15 |
+| `f059_cost` feed limit 20 cursor 10,000 deep (tia) | 6.04 | 4.30 | 15 |
+| `f059_cost` feed limit 20 kinds=postCreated (tia) | 6.20 | 4.47 | 15 |
+| `f059_cost` feed limit 20 (bea: one tag, newest 2,000 blocked) | 2.58 | 2.48 | 25 |
+| `f054_cost` feed limit 50 | 45.49 | 9.64 | 60 |
+| `f053_cost` feed limit 50 | 45.45 | 7.54 | 60 |
+
+- The four targeted budgets are about 2× the new medians (the round proposed 1.5×; widened at the gate for machine noise while builds run). The other rows keep theirs.
