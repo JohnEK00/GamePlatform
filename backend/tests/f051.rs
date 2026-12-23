@@ -571,6 +571,85 @@ async fn share_rate_limit_and_refunds() {
     share_ok(&t, &mia, "shot1").await;
 }
 
+/// Review 19 L1: a row over the share cap is refused from its `bytes` before the slot and the
+/// read; the cap is inclusive; a stale row whose file is over the cap is refused by the bounded
+/// read. Both are 422 with the token kept.
+#[tokio::test]
+async fn share_refuses_a_stored_screenshot_over_the_cap() {
+    use webgame_server::routes::post_images::{SHARE_SCREENSHOT_MAX_BYTES, SHARE_TOO_LARGE};
+    let cap = SHARE_SCREENSHOT_MAX_BYTES as i64;
+    let t = setup_with(|c| c.rate_limit = true).await;
+    let (mia, uid) = t.register("mia").await;
+    let gid = game(&t, &mia, "Kiln Clash", true).await;
+    shot_direct(&t, "big", &gid, &uid, ImageFormat::Png, (80, 64), "big").await;
+    shot_direct(&t, "edge", &gid, &uid, ImageFormat::Png, (80, 64), "edge").await;
+    shot_direct(&t, "stale", &gid, &uid, ImageFormat::Png, (80, 64), "stale").await;
+    let set_bytes = |id: &'static str, n: i64| {
+        let db = t.state.db.clone();
+        async move {
+            sqlx::query("UPDATE screenshots SET bytes = ?1 WHERE id = ?2")
+                .bind(n)
+                .bind(id)
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+    };
+
+    // Over the cap by the row: 422 even with both slots held (checked before the slot), and
+    // the file is never read (removing it changes nothing).
+    set_bytes("big", cap + 1).await;
+    let permits = t
+        .state
+        .image_slots
+        .clone()
+        .try_acquire_many_owned(2)
+        .unwrap();
+    let r = share(&t, Some(&mia), "big").await;
+    assert_err(
+        &r,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation",
+        SHARE_TOO_LARGE,
+    );
+    drop(permits);
+    std::fs::remove_file(t.state.storage.screenshots_dir().join("big.png")).unwrap();
+    let r = share(&t, Some(&mia), "big").await;
+    assert_err(
+        &r,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation",
+        SHARE_TOO_LARGE,
+    );
+
+    // Exactly the cap is allowed.
+    set_bytes("edge", cap).await;
+    share_ok(&t, &mia, "edge").await;
+
+    // A stale row (small `bytes`) whose file is now over the cap: the bounded read refuses it.
+    std::fs::write(
+        t.state.storage.screenshots_dir().join("stale.png"),
+        vec![0u8; SHARE_SCREENSHOT_MAX_BYTES as usize + 1],
+    )
+    .unwrap();
+    let r = share(&t, Some(&mia), "stale").await;
+    assert_err(
+        &r,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation",
+        SHARE_TOO_LARGE,
+    );
+    assert_eq!(pending_count(&t, &uid).await, 1);
+
+    // The three 422s kept their tokens: 3 + 1 share so far, so 26 more fit and the 27th is 429.
+    shot_direct(&t, "ok", &gid, &uid, ImageFormat::Png, (80, 64), "ok").await;
+    for _ in 0..26 {
+        share_ok(&t, &mia, "ok").await;
+    }
+    let r = share(&t, Some(&mia), "ok").await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS, "{}", r.text());
+}
+
 #[tokio::test]
 async fn shares_keep_at_most_eight_pending() {
     let t = setup().await;
@@ -888,6 +967,96 @@ async fn put_keeps_hidden_picks_and_pick_metadata() {
     let v = put_picks_ok::<&str>(&t, &boss, &[]).await;
     assert_eq!(v, json!({ "items": [] }));
     assert_eq!(count(&t, "SELECT COUNT(*) FROM home_picks", &[]).await, 0);
+}
+
+/// Runs `a` and `b` together while another connection holds the write lock, released after
+/// both have had time to pass their pre-checks and reach `BEGIN IMMEDIATE` (the
+/// `tests/review18.rs` `race` helper).
+async fn race(
+    t: &TestApp,
+    a: impl std::future::Future<Output = Resp>,
+    b: impl std::future::Future<Output = Resp>,
+) -> (Resp, Resp) {
+    let mut conn = t.state.db.acquire().await.unwrap();
+    sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let release = async {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        sqlx::query("ROLLBACK").execute(&mut *conn).await.unwrap();
+    };
+    let (ra, rb, ()) = tokio::join!(a, b, release);
+    drop(conn);
+    (ra, rb)
+}
+
+/// The saved picks as `(game_id, position, picked_by)` in place order.
+async fn pick_rows(t: &TestApp) -> Vec<(String, i64, Option<String>)> {
+    sqlx::query_as("SELECT game_id, position, picked_by FROM home_picks ORDER BY position, game_id")
+        .fetch_all(&t.state.db)
+        .await
+        .unwrap()
+}
+
+/// Review 19 L2: two concurrent `PUT /api/admin/home-picks` serialise and the last one wins
+/// completely (API § F047): both 200, the rows are exactly one request's list at positions
+/// `0..n` with that request's admin on every new pick, never a mix.
+#[tokio::test]
+async fn two_concurrent_home_pick_puts_one_list_wins() {
+    let t = admin_app().await;
+    let (boss, ids, _dev, _hidden) = picks_fixture(&t).await;
+    let (chief, chief_id) = t.register("chief").await;
+    let boss_id: String = sqlx::query_scalar("SELECT id FROM users WHERE username = 'boss'")
+        .fetch_one(&t.state.db)
+        .await
+        .unwrap();
+    let (a, b, c, d) = (&ids[0], &ids[1], &ids[2], &ids[3]);
+    // A saved pick both lists drop, so a mix would also show as a leftover row.
+    put_picks_ok(&t, &boss, &[d]).await;
+
+    for round in 0..3 {
+        let (ra, rb) = race(
+            &t,
+            put_picks(&t, Some(&boss), &[a, b]),
+            put_picks(&t, Some(&chief), &[c]),
+        )
+        .await;
+        assert_eq!(ra.status, StatusCode::OK, "{round}: {}", ra.text());
+        assert_eq!(rb.status, StatusCode::OK, "{round}: {}", rb.text());
+
+        let rows = pick_rows(&t).await;
+        let boss_list = vec![
+            (a.clone(), 0, Some(boss_id.clone())),
+            (b.clone(), 1, Some(boss_id.clone())),
+        ];
+        let chief_list = vec![(c.clone(), 0, Some(chief_id.clone()))];
+        // Every id is new to both lists (the reset saved only `d`), so the picker is exact too.
+        let boss_won = rows == boss_list;
+        assert!(
+            boss_won || rows == chief_list,
+            "{round}: mixed state {rows:?}"
+        );
+
+        // The last writer's response is the final state; each response is one whole list.
+        let last = get_ok(&t, PICKS, Some(&boss)).await;
+        let (winner, other) = if boss_won { (&ra, &rb) } else { (&rb, &ra) };
+        assert_eq!(winner.json(), last, "{round}");
+        let other_ids = pick_ids(&other.json());
+        assert!(
+            other_ids == vec![a.clone(), b.clone()] || other_ids == vec![c.clone()],
+            "{round}: {other_ids:?}"
+        );
+        let positions: Vec<i64> = last["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["position"].as_i64().unwrap())
+            .collect();
+        assert_eq!(positions, (0..positions.len() as i64).collect::<Vec<_>>());
+        // Reset between rounds.
+        put_picks_ok(&t, &boss, &[d]).await;
+    }
 }
 
 // ---------------------------------------------------------------------------

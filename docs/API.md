@@ -3592,10 +3592,10 @@ type ScreenshotPostImage = PostImageUpload & {
 1. Auth → 401.
 2. `Limit::PostImage` → 429 `rate_limited` with `Retry-After`.
 3. The body isn't JSON or isn't an object → the JSON extractor's error (as on every JSON endpoint). `screenshotId` missing, not a string, empty or longer than 100 characters → 422 `validation` `screenshotId is required`.
-4. The screenshot doesn't exist, its author isn't the caller, or its game is neither published nor owned by the caller → 404 `not_found` `Screenshot not found`. The token stays spent.
+4. The screenshot doesn't exist, its author isn't the caller, or its game is neither published nor owned by the caller → 404 `not_found` `Screenshot not found`. The token stays spent. A stored screenshot file larger than 16 MiB (16,777,216 bytes, by its recorded size) → 422 `validation` `Screenshot is too large to share`, before any slot or read. The token stays spent.
 5. Up to 20 expired pending images (anyone's) are deleted. This never fails the request.
 6. More than 2 image decodes running server-wide → 503 `unavailable` `The server is busy, try again in a few seconds` with `Retry-After: 5`. The token is refunded.
-7. The stored screenshot file can't be read → 404 `not_found` `Screenshot not found`. The token is refunded.
+7. The stored screenshot file can't be read → 404 `not_found` `Screenshot not found`. The token is refunded. At most 16 MiB + 1 byte is read: a file found larger than 16 MiB → 422 `validation` `Screenshot is too large to share`, and the token stays spent.
 8. The stored full-size screenshot is decoded and re-encoded with the F038 post image rules (EXIF orientation, longer side scaled down to 2,048, PNG stays PNG unless over 4 MiB, else JPEG quality 90; a JPEG quality 80 thumbnail within 960 × 960; no metadata). A 422 keeps the token; a 5xx refunds it.
 9. The new pending image is stored with the review-16 rule: the caller's oldest unexpired pending images beyond the newest 7 are deleted (rows and files) in the same transaction. A 5xx refunds the token.
 10. 201 `ScreenshotPostImage`.

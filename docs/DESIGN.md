@@ -45,6 +45,7 @@ Contrast ratios are WCAG 2.x, computed from the hex values. Surfaces stack upwar
 | `--pf-muted` | `#8b91b0` | meta, hints, placeholders, inactive tabs | 6.33 | 5.72 | 4.59 |
 | `--pf-accent` | `#ff7a3d` | brand orange: primary button, links, eyebrow | 7.57 | 6.84 | 5.49 |
 | `--pf-accent-hover` | `#ff905c` | primary hover | | | |
+| `--pf-accent-tint` | `rgba(255, 122, 61, 0.16)` | brand orange tint: `Staff pick` badge background | | | |
 | `--pf-accent-2` | `#8b6cff` | violet: input focus border, active chip, info | 5.31 | 4.80 | **3.85** |
 | `--pf-accent-3` | `#ff4f8b` | pink: hearts and favorites | 6.30 | 5.69 | 4.57 |
 | `--pf-success` | `#2fd9a6` | success, switch on, Run | 10.84 | 9.79 | 7.86 |
@@ -171,7 +172,7 @@ The half steps (2, 6, 10, 14 px) are allowed only inside a component, for exampl
 | `--pf-max` | 1240px container |
 | `.pf-narrow` | 820px (forms, About, Help, Settings, Notifications) |
 | `.pf-feed` | 760px |
-| `--pf-post-list-max` | 720px, the widest a list of post cards gets (§ 4.4). Only for post lists: other narrow columns (the Home picks `Add a game` form, a literal `720px`) don't use it. |
+| `--pf-post-list-max` | 720px, the widest a list of post cards gets (§ 4.4); the Home picks `Add a game` form shares it. |
 | `.pf-container` padding | 20px, or 14px at 640 px and below |
 | `.pf-page` | 28px top padding (18 px at 640 px and below), 64px bottom padding, a 24px gap (18 px at 640 px and below) |
 
@@ -253,7 +254,7 @@ Where `matchMedia` is missing (jsdom), the layout is wide.
 - **Disabled controls** use `disabled`, or `aria-disabled="true"` when focus must stay on the control (review 3 L1a and review 8 L3). Both show `opacity: .5` and `cursor: not-allowed`.
   - Don't switch a control between the two without running the desktop tests (see the push gate).
   - **Submit buttons while busy** are `aria-disabled` + `aria-busy`, and the handler ignores repeat presses (a ref guard when the state update may lag). They are `disabled` only when the form can't be sent at all (blank text). Shipped on the comment forms and Settings `Save profile` (UI-POLISH-3); Feed `Load more` is the last `disabled`-while-busy control (G14).
-  - New CSS doesn't restyle `[aria-disabled="true"]`; the base `.5` / `not-allowed` look applies. The F051 and F047 surfaces override it with `.55` / `default` (G15).
+  - New CSS doesn't restyle `[aria-disabled="true"]`; the base `.5` / `not-allowed` look applies. The F051 and F047 surfaces use the base rule since the review 19 fixes; busy tag-section controls still use `.7` / `progress` (G15).
 - **Busy buttons** show `<Spinner size={14} />` before the label and keep the label text. For example, `Uploading…` replaces `Upload game`.
 - **Leading glyphs** such as `+`, `✎`, `⚑`, `▶`, `⬆`, `⬇` and `↻` are decorative.
   - Wrap them in `<span aria-hidden="true">`, or give the button an `aria-label` without the glyph.
@@ -739,7 +740,7 @@ Each gap is tracked in the audit with a file:line reference and a fix.
 | G12 | Two counter formats: `{n} / {max}` (posts, replies, editors) and `{n}/{max}` (comment forms) (§ 4.11; AUDIT-2026-12-23-3 L6). |
 | G13 | Mute toasts put two sentences in the title (`Post muted. Replies, hearts …`), against § 4.12 (§ 6.3; AUDIT-2026-12-23-3 L5). |
 | G14 | A disabled-while-busy button that drops focus remains on Feed `Load more` (`FeedPage.tsx`). The comment forms and Settings `Save profile` were fixed in UI-POLISH-3 (§ 4.1, § 4.14). |
-| G15 | Four looks for `[aria-disabled="true"]` buttons: the base `.5` / `not-allowed` (§ 4.1); `.7` / `progress` on busy tag-section load-more and retry controls; `.55` / `default` on the screenshot picker items, Home picks row actions and the Home page panel (F051, F047). New CSS uses the base rule; the overrides migrate when touched. The F051/F047 CSS also adds raw values: the picker's `10px` grid gap and `5px` thumbnail radius, `.pf-home-picks-add { max-width: 720px }`, and the `.pf-badge--pick` tint written as `rgba(255,122,61,.16)` (G3, G4). |
+| G15 | **Narrowed (review 19 fixes):** the F051/F047 `.55` / `default` overrides and raw values are gone (tokens `--pf-space-3`, `--pf-radius-sm`, `--pf-post-list-max`, new `--pf-accent-tint`). Still open: `.7` / `progress` on busy tag-section load-more and retry controls; migrate to the base `.5` / `not-allowed` rule when touched. |
 
 ## 9. Changelog
 - **2026-12-23 (later):**

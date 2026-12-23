@@ -85,5 +85,9 @@ export const HOME_PICKS_FULL_PANEL = "Home picks are full.";
 export const MANAGE_HOME_PICKS_LABEL = "Manage home picks";
 export const FEATURED_ON_HOME_TOAST = "Featured on the home page";
 export const REMOVED_FROM_HOME_TOAST = "Removed from the home page";
+/** The toast detail when the re-read finds all places taken (the panel then shows its full state). */
+export const HOME_PICKS_FULL_TOAST_DETAIL = "Another admin filled the last place. Remove a pick on Manage home picks first.";
+/** The toast detail for a 409/422 from the PUT: the saved list changed under us (the panel is refreshed). */
+export const HOME_PICKS_CHANGED_DETAIL = "The home picks changed meanwhile. The panel is up to date now; try again.";
 /** `Staff pick, place {k} of 4.` (`k` 1-based). */
 export const homePickPlaceText = (k: number) => `Staff pick, place ${k} of ${HOME_PICKS_MAX}.`;

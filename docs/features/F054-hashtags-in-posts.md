@@ -1,6 +1,6 @@
 # F054: #tags in posts
 
-Status: **specced** (2026-12-22). Size: **M** (backend, frontend, desktop verification). Engine: none.
+Status: **shipped** (2026-12-22, 00c0e17). Size: **M** (backend, frontend, desktop verification). Engine: none.
 
 `#puzzle` in a post or a post reply becomes a link to the tag page `/tags/puzzle` (F036). Posts (not replies) that use a tag are listed in a new **Posts** section on that tag page, newest first, 5 at a time. Composers suggest existing game tags after `#`, the way they suggest people after `@` (F046).
 

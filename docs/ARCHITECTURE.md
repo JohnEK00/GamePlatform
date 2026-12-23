@@ -3867,12 +3867,12 @@ There is one migration, `0043_f047.sql` (`0041` is F060's, `0042` F054's), after
 - **Part A, statement** (verbatim; `src/routes/post_images.rs`):
   ```sql
   -- SCREENSHOT_SHARE_SQL (?1 screenshot id, ?2 caller id): the caller's own screenshot whose game is published or theirs
-  SELECT s.id, s.ext, s.caption, s.game_id, g.published
+  SELECT s.id, s.ext, s.caption, s.game_id, s.bytes, g.published
   FROM screenshots s INDEXED BY sqlite_autoindex_screenshots_1
   CROSS JOIN games g INDEXED BY sqlite_autoindex_games_1 ON g.id = s.game_id
   WHERE s.id = ?1 AND s.author_id = ?2 AND (g.published = 1 OR g.owner_id = ?2);
   ```
-- **Part A, the flow** (`share_screenshot`): auth → `Limit::PostImage` → body → `SCREENSHOT_SHARE_SQL` (none → 404) → the F038 expiry sweep (20) → **the shared tail**. The shared tail is one private function used by `upload_post_image` and `share_screenshot`: image slot (`try_acquire_owned`, busy → refund + 503) → `spawn_blocking(process_post_image)` (422 kept, 5xx refunded) → `write_image_set(post_images_dir, new uuid)` → `insert_evicting` (review 16 M1, `BEGIN IMMEDIATE`) → evicted files removed. `share_screenshot` reads `screenshots_dir/{id}.{ext}` with `tokio::fs::read` after taking the slot (a read failure → refund + 404, logged with the id). The response adds `alt` (`posts::validate_alt(Some(caption))`, `""` on error) and `gameId` (`published == 1`). No row links the image to the screenshot.
+- **Part A, the flow** (`share_screenshot`): auth → `Limit::PostImage` → body → `SCREENSHOT_SHARE_SQL` (none → 404) → `s.bytes` over `SHARE_SCREENSHOT_MAX_BYTES` (16 MiB) → 422 `Screenshot is too large to share` (token kept) → the F038 expiry sweep (20) → **the shared tail**. The shared tail is one private function used by `upload_post_image` and `share_screenshot`: image slot (`try_acquire_owned`, busy → refund + 503) → `spawn_blocking(process_post_image)` (422 kept, 5xx refunded) → `write_image_set(post_images_dir, new uuid)` → `insert_evicting` (review 16 M1, `BEGIN IMMEDIATE`) → evicted files removed. `share_screenshot` reads `screenshots_dir/{id}.{ext}` after taking the slot, through `File::take(SHARE_SCREENSHOT_MAX_BYTES + 1)` (a read failure → refund + 404, logged with the id; more than the cap, i.e. a stale row → the same 422, token kept). Review 19 L1: the cap bounds the input a share holds next to one decode's `DECODE_BUDGET`. Stored screenshots are RGB8 up to 4096² re-encoded by fast PNG or JPEG 90, so a ≤ 2 MiB upload can be stored far larger (up to about the raw 48 MiB); 16 MiB is 8× the upload cap and above any realistic screenshot. The response adds `alt` (`posts::validate_alt(Some(caption))`, `""` on error) and `gameId` (`published == 1`). No row links the image to the screenshot.
 - **Part B, statements** (verbatim; `src/routes/home.rs`, new):
   ```sql
   -- HOME_PICKS_SQL: every saved pick in place order, with the picking admin (NULL columns when deleted)

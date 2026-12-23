@@ -1,6 +1,6 @@
 # F051 + F047: Share a screenshot as a post, and curated home picks
 
-Status: **specced** (2026-12-23). Size: **M** (two S items in one round: backend, frontend, desktop verification). Engine: none.
+Status: **shipped** (2026-12-23, db234b9). Size: **M** (two S items in one round: backend, frontend, desktop verification). Engine: none.
 
 Two small platform items that share no files on the backend and only `api/` files on the frontend:
 - **F051 (Part A):** your F015 screenshots become post images in one step. The composer gets `From screenshots` next to `Add images`, and the screenshot lightbox gets `Share as a post`, which opens your composer with the image already added (and the game attached). The server copies the stored screenshot into a pending F038 post image, so the rest of the post flow (alt text, posting, expiry, the pending cap) is unchanged.
@@ -52,10 +52,10 @@ Body `{ "screenshotId": string }` (JSON). Checked in this order:
 1. Auth → 401.
 2. `Limit::PostImage` → 429 with `Retry-After` (the shared F038 bucket: 30 per hour, per user).
 3. Body: not JSON or not an object → the JSON extractor's 400/422 as elsewhere; `screenshotId` missing, not a string, empty or longer than 100 characters → 422 `validation` `screenshotId is required`.
-4. The screenshot (`SCREENSHOT_SHARE_SQL`, § 0.2) → 404 `not_found` `Screenshot not found`. The token stays spent (a 4xx, the F038 rule).
+4. The screenshot (`SCREENSHOT_SHARE_SQL`, § 0.2) → 404 `not_found` `Screenshot not found`. The token stays spent (a 4xx, the F038 rule). Review 19 L1: the row's `bytes` over `SHARE_SCREENSHOT_MAX_BYTES` (16 MiB) → 422 `validation` `Screenshot is too large to share`, token kept, before the sweep, the slot and the read.
 5. Up to 20 expired pending images (anyone's) are swept, as in F038. Never fails the request.
 6. An image slot → 503 `unavailable` `The server is busy, try again in a few seconds` with `Retry-After: 5`; the token is refunded.
-7. Read `{screenshotsDir}/{id}.{ext}`. A missing or unreadable file → 404 `Screenshot not found` (logged at `warn` with the id only); the token is **refunded** (the user did nothing wrong).
+7. Read `{screenshotsDir}/{id}.{ext}`. A missing or unreadable file → 404 `Screenshot not found` (logged at `warn` with the id only); the token is **refunded** (the user did nothing wrong). The read stops at 16 MiB + 1 byte; a file over 16 MiB (a stale row) → the step 4 422, token kept.
 8. `process_post_image(bytes)` off the runtime (`spawn_blocking`). A 422 keeps the token (can't happen for a stored screenshot, but the rule is the F038 one); a 5xx refunds it.
 9. Write the files (`write_image_set` into `post_images_dir`) → 5xx refunded; then the review-16 `insert_evicting` transaction (the user's oldest pending images beyond the newest 7 are evicted; the new row is inserted) → 5xx refunded, files removed; evicted files removed after commit.
 10. **201 `ScreenshotPostImage`**: the `PostImageUpload` fields plus:
@@ -232,7 +232,7 @@ A second entry after `How do I take a screenshot?`, from constants in `screensho
    - `ShareScreenshotBody { screenshot_id: Option<serde_json::Value> }` (camelCase) so a missing or non-string value gives the § 0.3 step 3 message rather than the extractor's;
    - `ScreenshotPostImage` = `#[serde(flatten)] PostImageUpload` + `alt: String` + `game_id: Option<String>` (camelCase);
    - refactor: `async fn finish_pending_image(state, user_id, refund, bytes) -> AppResult<(String, Processed, DateTime)>` (or similar) holding the slot → `process_post_image` → files → `insert_evicting` → evicted files tail; `upload_post_image` calls it (behaviour and every F038/review-16 test unchanged);
-   - `pub async fn share_screenshot` (`POST /api/post-images/from-screenshot`): § 0.3 steps in order. The file path is `state.storage.screenshots_dir().join(format!("{id}.{ext}"))` read with `tokio::fs::read`; `ext` comes from the row (`png`/`jpg`, CHECK-constrained), never from input.
+   - `pub async fn share_screenshot` (`POST /api/post-images/from-screenshot`): § 0.3 steps in order. The file path is `state.storage.screenshots_dir().join(format!("{id}.{ext}"))` read through `tokio::fs::File::take(SHARE_SCREENSHOT_MAX_BYTES + 1)` (review 19 L1); `ext` comes from the row (`png`/`jpg`, CHECK-constrained), never from input.
    - unit tests: `ScreenshotPostImage` serialises camelCase with the flattened fields; the default alt (`validate_alt` ok → caption; a caption with a forbidden character → `""`).
 3. **Part B, `src/routes/home.rs`** (new; `pub mod home;` in `routes/mod.rs`):
    - constants `HOME_PICKS_MAX = 4` (assert `== users::FEATURED_GAMES_MAX` in a unit test), `HOME_TOP_FILL = 8`;

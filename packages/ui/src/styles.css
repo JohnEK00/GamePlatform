@@ -33,6 +33,8 @@
   --pf-post-list-max: 720px;
   /* UI-POLISH-1: design tokens (docs/DESIGN.md section 2). */
   --pf-on-accent: #1a0a00;
+  /* The accent at 16 % on dark surfaces (the Staff pick badge). */
+  --pf-accent-tint: rgba(255, 122, 61, 0.16);
   --pf-on-success: #04221a;
   --pf-danger-strong: #d42a42;
   --pf-danger-strong-hover: #c42a40;
@@ -1170,7 +1172,7 @@ textarea.pf-input {
 }
 /* F047: admin-curated games ("Staff pick"); the existing accent badge tint, never interactive. */
 .pf-badge--pick {
-  background: rgba(255, 122, 61, 0.16);
+  background: var(--pf-accent-tint);
   color: var(--pf-accent);
 }
 /* The side item's badge sits above the title and never widens the item. */
@@ -8329,7 +8331,7 @@ a.pf-tag-tile:focus-visible {
 .pf-shot-picker__grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 10px;
+  gap: var(--pf-space-3);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -8357,7 +8359,8 @@ a.pf-tag-tile:focus-visible {
   width: 100%;
   aspect-ratio: 16 / 9;
   object-fit: cover;
-  border-radius: 5px;
+  /* Nested in the item's padding, so the corners stay concentric with the item's radius. */
+  border-radius: calc(var(--pf-radius-sm) - var(--pf-space-1));
   background: var(--pf-surface-2);
 }
 .pf-shot-picker__label {
@@ -8398,9 +8401,10 @@ a.pf-tag-tile:focus-visible {
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
 }
+/* The base disabled look (DESIGN section 4.1); the picker items aren't .pf-btn, so it is repeated here. */
 .pf-shot-picker__item[aria-disabled="true"] {
-  cursor: default;
-  opacity: 0.55;
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 .pf-shot-picker__item[aria-disabled="true"]:hover {
   border-color: var(--pf-border);
@@ -8430,7 +8434,7 @@ a.pf-tag-tile:focus-visible {
 .pf-home-picks-add {
   display: grid;
   gap: var(--pf-space-2);
-  max-width: 720px;
+  max-width: var(--pf-post-list-max);
 }
 .pf-home-picks-add .pf-section-title,
 .pf-home-picks-add .pf-label {
@@ -8494,10 +8498,6 @@ a.pf-tag-tile:focus-visible {
   gap: var(--pf-space-1);
   flex: none;
 }
-.pf-home-picks__actions .pf-btn[aria-disabled="true"] {
-  cursor: default;
-  opacity: 0.55;
-}
 .pf-home-picks__results {
   margin-top: var(--pf-space-1);
 }
@@ -8506,10 +8506,6 @@ a.pf-tag-tile:focus-visible {
 }
 .pf-home-pick-panel .pf-btn {
   margin-bottom: var(--pf-space-2);
-}
-.pf-home-pick-panel .pf-btn[aria-disabled="true"] {
-  cursor: default;
-  opacity: 0.55;
 }
 .pf-home-pick-panel__manage {
   margin: 0;

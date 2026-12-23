@@ -122,14 +122,106 @@ describe("HomePickPanel F047", () => {
     expect(btn.textContent!.trim()).toBe("Feature on home");
   });
 
-  it("a failed save toasts Couldn't save home picks", async () => {
-    const { press } = await setup({
+  it("a failed save (network/500) toasts Couldn't save home picks with the error", async () => {
+    const { press, button } = await setup({
       put: async () => {
-        throw new ApiError("validation", "gameIds must have at most 4 items", 422);
+        throw new ApiError("internal", "Server exploded", 500);
       },
     });
     await press();
     expect(screen.getByText("Couldn't save home picks")).toBeTruthy();
-    expect(screen.getByText("gameIds must have at most 4 items")).toBeTruthy();
+    expect(screen.getByText("Server exploded")).toBeTruthy();
+    expect(button().textContent!.trim()).toBe("Feature on home");
+    expect(button().hasAttribute("aria-disabled")).toBe(false);
+  });
+
+  it("feature: the re-read finds 4 picks -> no PUT, the full state with Manage home picks, a plain toast", async () => {
+    const { press, put, get, button, panel, setSaved } = await setup({ picks: ["a"] });
+    setSaved(["a", "b", "c", "d"]);
+    const btn = button();
+    await press();
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(put).not.toHaveBeenCalled();
+    expect(button()).toBe(btn);
+    expect(document.activeElement).toBe(btn);
+    expect(btn.getAttribute("aria-disabled")).toBe("true");
+    expect(within(panel()!).getByText("Home picks are full.").className).toBe("pf-muted pf-small");
+    expect(within(panel()!).getByRole("link", { name: "Manage home picks" })).toBeTruthy();
+    expect(screen.getByText(/Another admin filled the last place/)).toBeTruthy();
+    expect(screen.queryByText(/at most 4 items/)).toBeNull();
+  });
+
+  it("feature: the re-read already has the game -> no PUT, done (place text)", async () => {
+    const { press, put, button, panel, setSaved } = await setup({ picks: ["a"] });
+    setSaved(["a", "b", "c", "g1"]);
+    await press();
+    expect(put).not.toHaveBeenCalled();
+    expect(screen.getByText("Featured on the home page")).toBeTruthy();
+    expect(button().textContent!.trim()).toBe("Remove from home");
+    expect(within(panel()!).getByText("Staff pick, place 4 of 4.")).toBeTruthy();
+  });
+
+  it("remove: the re-read no longer has the game -> no PUT, done", async () => {
+    const { press, put, button, setSaved } = await setup({ picks: ["g1", "a"] });
+    setSaved(["a", "b", "c", "d"]);
+    await press();
+    expect(put).not.toHaveBeenCalled();
+    expect(screen.getByText("Removed from the home page")).toBeTruthy();
+    // The fresh list is full, so the panel shows the full state for this game now.
+    expect(button().textContent!.trim()).toBe("Feature on home");
+    expect(button().getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("remove: the re-read still has the game at another place -> PUT without it", async () => {
+    const { press, put, setSaved } = await setup({ picks: ["g1", "a"] });
+    setSaved(["b", "a", "g1"]);
+    await press();
+    expect(put).toHaveBeenCalledWith(["b", "a"]);
+  });
+
+  it.each([422, 409])("a %i from the PUT -> a friendly message (no raw server text) and the panel refreshes", async (status) => {
+    let afterPut = false;
+    const { press, put, get, button, panel, setSaved } = await setup({
+      picks: ["a"],
+      put: async () => {
+        // Another admin filled the places between the re-read and the PUT.
+        afterPut = true;
+        setSaved(["a", "b", "c", "d"]);
+        throw new ApiError(status === 422 ? "validation" : "conflict", "gameIds must have at most 4 items", status);
+      },
+    });
+    await press();
+    expect(put).toHaveBeenCalledWith(["a", "g1"]);
+    expect(afterPut).toBe(true);
+    expect(get).toHaveBeenCalledTimes(3);
+    expect(screen.getByText("Couldn't save home picks")).toBeTruthy();
+    expect(screen.getByText(/The home picks changed meanwhile/)).toBeTruthy();
+    expect(screen.queryByText("gameIds must have at most 4 items")).toBeNull();
+    expect(button().getAttribute("aria-disabled")).toBe("true");
+    expect(within(panel()!).getByText("Home picks are full.")).toBeTruthy();
+  });
+
+  it("a 422 on Remove also refreshes the panel", async () => {
+    const { press, setSaved, panel } = await setup({
+      picks: ["g1", "a"],
+      put: async () => {
+        setSaved(["a", "g1"]);
+        throw new ApiError("validation", "gameIds[0] is not a published game", 422);
+      },
+    });
+    await press();
+    expect(screen.getByText(/The home picks changed meanwhile/)).toBeTruthy();
+    expect(screen.queryByText("gameIds[0] is not a published game")).toBeNull();
+    expect(within(panel()!).getByText("Staff pick, place 2 of 4.")).toBeTruthy();
+  });
+
+  it("a failing re-read toasts and sends nothing", async () => {
+    const { press, put, get } = await setup({ picks: ["a"] });
+    get.mockImplementation(async () => {
+      throw new ApiError("internal", "boom", 500);
+    });
+    await press();
+    expect(put).not.toHaveBeenCalled();
+    expect(screen.getByText("Couldn't save home picks")).toBeTruthy();
   });
 });

@@ -353,8 +353,8 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F055 | Saved posts: bookmark posts privately and read them on a `/me/saved` page (one round with F057) | S | shipped |
 | F057 | Edit comments: the F053 edit window, label and mention diff for game comments and comment replies (one round with F055) | S | shipped |
 | F054 | #tags in posts: link `#tag` to tag pages, and a Posts section on tag pages | M | shipped |
-| F051 | Share a screenshot as a post: pick one of your F015 screenshots in the composer, or `Share as a post` from the lightbox (F038 follow-up; one round with F047) | S | specced |
-| F047 | Curated home picks: admin-chosen Featured games on the home page (one round with F051) | S | specced |
+| F051 | Share a screenshot as a post: pick one of your F015 screenshots in the composer, or `Share as a post` from the lightbox (F038 follow-up; one round with F047) | S | shipped |
+| F047 | Curated home picks: admin-chosen Featured games on the home page (one round with F051) | S | shipped |
 | F058 | Post with a tag: `Post with #{tag}` on tag pages opens the composer prefilled with the tag (F054 follow-up) | S | proposed |
 | F059 | Follow tags: follow `#puzzle` and get its new posts and games in your feed (F054 follow-up) | M | proposed |
 | F061 | Staff pick notifications: tell a creator when their game becomes a home pick (F047 follow-up) | S | proposed |
@@ -916,7 +916,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: people can pull a friend or a creator into a conversation, which makes posts and threads social rather than broadcast.
 - **Areas**: backend (a mention parser shared by three write paths, `post_mentions`/`comment_mentions` tables, a notification kind and setting), frontend (linkify extension, notification text, autocomplete), desktop (verification). No engine changes.
 
-### F047: Curated home picks (S, specced → [spec](features/F051-screenshot-posts-and-home-picks.md), Part B; one round with F051; added 2026-11-19; split out of F032)
+### F047: Curated home picks (S, shipped db234b9 → [spec](features/F051-screenshot-posts-and-home-picks.md), Part B; one round with F051; added 2026-11-19; split out of F032)
 - **Specced 2026-12-23.** Changes from the pitch:
   - **Endpoints:** `GET /api/home/featured` (not `/api/featured`, which reads like F029's profile featured games) returns `{ items: [{ game, source: "pick" | "topRated" }] }`; `GET`/`PUT /api/admin/home-picks` (not `/api/admin/featured`) with the F029 count and duplicate messages.
   - **Hidden picks stay saved:** an unpublished pick is hidden on the home page, shown as `Hidden: unpublished` to admins, and may stay in a PUT, so reordering never fails because of it. New ids must be published.
@@ -932,7 +932,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **Areas**: backend (one table, two endpoints, `AdminUser`), frontend (`Featured` source, game page button, admin list), desktop (verification). No engine changes.
 - **Depends on**: F032.
 
-### F051: Share a screenshot as a post (S, specced → [spec](features/F051-screenshot-posts-and-home-picks.md), Part A; one round with F047; added 2026-12-13; split out of F038)
+### F051: Share a screenshot as a post (S, shipped db234b9 → [spec](features/F051-screenshot-posts-and-home-picks.md), Part A; one round with F047; added 2026-12-13; split out of F038)
 - **Specced 2026-12-23.** Changes from the pitch:
   - **Its own path:** `POST /api/post-images/from-screenshot` with `{ screenshotId }` (JSON), not a JSON variant of the multipart upload.
   - **Re-encoded, not copied byte for byte:** screenshots can be 4,096 px with 480 px thumbnails, and post images are at most 2,048 px with 960 px thumbnails, so the stored file goes through `process_post_image` (the F005 slots and the F038 refund rules). The image is an independent copy.

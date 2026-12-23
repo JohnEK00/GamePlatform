@@ -38,6 +38,17 @@ pub const PENDING_MAX: i64 = 8;
 pub const PENDING_TTL_HOURS: i64 = 24;
 /// Expired pending images (anyone's) deleted by each upload.
 pub const EXPIRED_SWEEP_BATCH: i64 = 20;
+/// Review 19 L1: the largest stored screenshot file a share reads (16 MiB, inclusive).
+///
+/// Stored screenshots are the F005 re-encode of a ≤ 2 MiB upload: RGB8, at most 4,096 px per
+/// side, PNG with the fast encoder or JPEG quality 90. A real screenshot re-encodes to a few
+/// MiB, but a well-compressed upload can grow toward the raw 48 MiB of a 4096² RGB8 image under
+/// the fast PNG encoder. 16 MiB (8× the upload cap) keeps every realistic screenshot and bounds
+/// the input a share holds next to one decode's [`crate::screenshots::DECODE_BUDGET`]. Checked
+/// on the row's `bytes` before the slot is taken, and again while reading (a stale row).
+pub const SHARE_SCREENSHOT_MAX_BYTES: u64 = 16 * 1024 * 1024;
+/// The 422 message of a screenshot over [`SHARE_SCREENSHOT_MAX_BYTES`].
+pub const SHARE_TOO_LARGE: &str = "Screenshot is too large to share";
 
 /// Review 16 M1, the eviction pick (`?1` uploader id, `?2` cutoff = now − 24 h, `?3` keep =
 /// [`PENDING_MAX`] − 1): the user's unexpired pending images except the newest `?3`, i.e. the
@@ -164,11 +175,40 @@ enum ImageInput {
     /// An uploaded file, already size- and type-checked.
     Upload(axum::body::Bytes),
     /// F051: a stored screenshot file, read after the slot is taken. `path` is built from the
-    /// row's id and CHECK-constrained ext, never from the request; `screenshot_id` is for logs.
+    /// row's id and CHECK-constrained ext, never from the request; `screenshot_id` is for logs;
+    /// `size_hint` is the row's `bytes` (already ≤ [`SHARE_SCREENSHOT_MAX_BYTES`]).
     Screenshot {
         path: PathBuf,
         screenshot_id: String,
+        size_hint: u64,
     },
+}
+
+/// How reading a stored screenshot failed.
+enum ReadError {
+    /// Missing or unreadable.
+    Io(std::io::Error),
+    /// Larger than [`SHARE_SCREENSHOT_MAX_BYTES`] although the row said otherwise.
+    TooLarge,
+}
+
+/// Read at most [`SHARE_SCREENSHOT_MAX_BYTES`] + 1 bytes of `path` (review 19 L1), so a file
+/// that grew past its row's `bytes` is refused without being held whole.
+async fn read_capped(path: &std::path::Path, size_hint: u64) -> Result<Vec<u8>, ReadError> {
+    use tokio::io::AsyncReadExt;
+    let file = tokio::fs::File::open(path).await.map_err(ReadError::Io)?;
+    let limit = SHARE_SCREENSHOT_MAX_BYTES + 1;
+    // The hint avoids regrowth for an accurate row; one spare byte detects end of file.
+    let capacity = usize::try_from(size_hint.min(SHARE_SCREENSHOT_MAX_BYTES) + 1).unwrap_or(0);
+    let mut buf = Vec::with_capacity(capacity);
+    file.take(limit)
+        .read_to_end(&mut buf)
+        .await
+        .map_err(ReadError::Io)?;
+    if buf.len() as u64 > SHARE_SCREENSHOT_MAX_BYTES {
+        return Err(ReadError::TooLarge);
+    }
+    Ok(buf)
 }
 
 /// How the shared tail ended without a stored image.
@@ -204,12 +244,18 @@ async fn finish_pending_image(
         ImageInput::Screenshot {
             path,
             screenshot_id,
-        } => match tokio::fs::read(&path).await {
+            size_hint,
+        } => match read_capped(&path, size_hint).await {
             Ok(bytes) => axum::body::Bytes::from(bytes),
-            Err(e) => {
+            Err(ReadError::Io(e)) => {
                 tracing::warn!(screenshot_id, error = %e, "stored screenshot file unreadable");
                 refund();
                 return Err(TailError::App(AppError::not_found("Screenshot")));
+            }
+            Err(ReadError::TooLarge) => {
+                // A 422 keeps the token, like the size check before the slot.
+                tracing::warn!(screenshot_id, "stored screenshot file larger than its row");
+                return Err(TailError::App(AppError::validation(SHARE_TOO_LARGE)));
             }
         },
     };
@@ -319,7 +365,7 @@ pub async fn upload_post_image(
 /// F051 `SCREENSHOT_SHARE_SQL` (`?1` screenshot id, `?2` caller id): the caller's own
 /// screenshot whose game is published or theirs (ARCHITECTURE § F051 + F047 additions).
 pub const SCREENSHOT_SHARE_SQL: &str = "\
-SELECT s.id, s.ext, s.caption, s.game_id, g.published
+SELECT s.id, s.ext, s.caption, s.game_id, s.bytes, g.published
 FROM screenshots s INDEXED BY sqlite_autoindex_screenshots_1
 CROSS JOIN games g INDEXED BY sqlite_autoindex_games_1 ON g.id = s.game_id
 WHERE s.id = ?1 AND s.author_id = ?2 AND (g.published = 1 OR g.owner_id = ?2)";
@@ -366,9 +412,10 @@ fn parse_screenshot_id(raw: Option<serde_json::Value>) -> AppResult<String> {
 }
 
 /// `POST /api/post-images/from-screenshot` (🔒, F051 spec § 0.3): auth → `Limit::PostImage`
-/// (429) → body (422) → `SCREENSHOT_SHARE_SQL` (404, token kept) → sweep 20 expired → the
-/// shared tail with the stored screenshot file as input (busy 503 and an unreadable file 404
-/// refunded) → 201 `ScreenshotPostImage`.
+/// (429) → body (422) → `SCREENSHOT_SHARE_SQL` (404, token kept) → the row's `bytes` over
+/// [`SHARE_SCREENSHOT_MAX_BYTES`] (422, token kept) → sweep 20 expired → the shared tail with the
+/// stored screenshot file as input, read with the same cap (busy 503 and an unreadable file 404
+/// refunded; a file over the cap 422 kept) → 201 `ScreenshotPostImage`.
 pub async fn share_screenshot(
     State(state): State<AppState>,
     user: AuthUser,
@@ -401,6 +448,12 @@ pub async fn share_screenshot(
             "screenshot {id}: unexpected ext"
         )));
     }
+    // Review 19 L1: refuse a file over the share cap before the slot and the read (a 4xx: the
+    // token stays spent). A negative size can't be stored; treat it as over the cap.
+    let size = u64::try_from(row.try_get::<i64, _>("bytes")?).unwrap_or(u64::MAX);
+    if size > SHARE_SCREENSHOT_MAX_BYTES {
+        return Err(AppError::validation(SHARE_TOO_LARGE));
+    }
 
     // 5: expired uploads (anyone's); never fails the request.
     if let Err(e) = sweep_expired_pending(&state, EXPIRED_SWEEP_BATCH).await {
@@ -412,6 +465,7 @@ pub async fn share_screenshot(
     let input = ImageInput::Screenshot {
         path,
         screenshot_id: id,
+        size_hint: size,
     };
     let (new_id, processed, now) = match finish_pending_image(&state, &user.id, input).await {
         Ok(done) => done,
