@@ -3,15 +3,16 @@
 This doc is the source of truth for the visual and interaction rules of `@webgame/ui`. The web app (`apps/web`) and the desktop app (`apps/desktop`, Tauri, hash router) both render this UI.
 
 - **Owner:** ux-designer. Change it in the same round as any UI change that adds a token, a pattern or a rule.
-- **Sources:** `packages/ui/src/styles.css` (one stylesheet, `--pf-*` custom properties), `packages/ui/src/components/`, `packages/ui/src/pages/`, and the F034 and F048 specs and review rounds 1 to 16.
+- **Sources:** `packages/ui/src/styles.css` (one stylesheet, `--pf-*` custom properties), `packages/ui/src/components/`, `packages/ui/src/pages/`, the F034, F048, F053-F057 specs, and review rounds 1 to 18.
 - **Audits and polish rounds:** `docs/design/`.
   - [AUDIT-2026-12-18-1](design/AUDIT-2026-12-18-1.md) and [UI-POLISH-1](design/UI-POLISH-1.md), which shipped in `e09b304`.
-  - [AUDIT-2026-12-21-2](design/AUDIT-2026-12-21-2.md) and [UI-POLISH-2](design/UI-POLISH-2.md).
-  - Feature design: [F056-item-actions-menu](design/F056-item-actions-menu.md).
+  - [AUDIT-2026-12-21-2](design/AUDIT-2026-12-21-2.md) and [UI-POLISH-2](design/UI-POLISH-2.md), which shipped in `8740677`.
+  - [AUDIT-2026-12-23-3](design/AUDIT-2026-12-23-3.md) and [UI-POLISH-3](design/UI-POLISH-3.md).
+  - Feature design: [F056-item-actions-menu](design/F056-item-actions-menu.md), which shipped in `75995cd`.
 
 **Status markers:**
 - *(proposed, <round or feature>)* means the item is specified in that round or feature but isn't in the code yet. Once it ships, remove the marker.
-- Everything else describes the code as of 2026-12-21 (commit `4f923bc`).
+- Everything else describes the code as of 2026-12-23 (commit `cd5e278`).
 
 ---
 
@@ -107,6 +108,7 @@ Gap G4: there are raw radii of 4, 5, 6, 7, 10, 14, 20 and 28 px.
 | Layer | Value | Token |
 |---|---|---|
 | sticky page parts (game sidebar) | auto | |
+| in-page popovers: item actions menu, mention and tag list, Studio Open menu | 30 | `--pf-z-inpage` *(proposed, UI-POLISH-3; the item menu uses 45 today)* |
 | header | 40 | `--pf-z-header` |
 | bell panel, user menu | 45 | `--pf-z-popover` |
 | skip link | 100 | `--pf-z-skiplink` |
@@ -115,6 +117,8 @@ Gap G4: there are raw radii of 4, 5, 6, 7, 10, 14, 20 and 28 px.
 | toasts | 1000 | `--pf-z-toast` |
 
 The desktop offline banner (`apps/desktop/src/desktop.css`) also uses 1000.
+
+**Rule:** a popover that lives inside page content scrolls **under** the sticky header (`--pf-z-inpage`). Only popovers that belong to the header (the user menu and the bell panel) use `--pf-z-popover`.
 
 ### 2.4 Typography
 - **Families:** `--pf-font` is the system UI stack. `--pf-mono` is for eyebrows, group labels, counts, code and `kbd`.
@@ -167,6 +171,7 @@ The half steps (2, 6, 10, 14 px) are allowed only inside a component, for exampl
 | `--pf-max` | 1240px container |
 | `.pf-narrow` | 820px (forms, About, Help, Settings, Notifications) |
 | `.pf-feed` | 760px |
+| `--pf-post-list-max` | 720px, the widest a list of post cards gets (§ 4.4) *(proposed, UI-POLISH-3; written as a literal in the profile rule today)* |
 | `.pf-container` padding | 20px, or 14px at 640 px and below |
 | `.pf-page` | 28px top padding (18 px at 640 px and below), 64px bottom padding, a 24px gap (18 px at 640 px and below) |
 
@@ -204,7 +209,7 @@ Where `matchMedia` is missing (jsdom), the layout is wide.
 | **1100** | **Header:** the user-menu name is visually hidden (it stays the accessible name).<br>**Studio:** two columns, with Run below.<br>**Search people:** one column. |
 | *1000* (exception) | **Game page:** one column, and the sidebar becomes a grid of panels.<br>**Home:** the hero art is hidden.<br>**Featured:** one column.<br>Kept because the 340 px sidebar needs at least about 660 px for the main column. Don't add new 1000 rules; use 1100 or 860. |
 | **860** | **Header:** collapses to the logo, the bell or Log in, and ☰. The nav moves into the menu sheet.<br>**Footer:** the brand takes its own row.<br>**Bell panel:** becomes a fixed sheet.<br>**Dashboard rows:** reflow.<br>**Search tabs:** scroll sideways.<br>**Profile banner:** medium height.<br>**Stats:** two columns. |
-| **640** | **Container:** 14 px padding; `.pf-page` padding and gap shrink.<br>**Forms:** `.pf-form__row2` becomes one column.<br>**Panels:** 16 px padding.<br>**Grid:** `minmax(160px, 1fr)`.<br>**Profile:** compact and centred.<br>**Logo:** the "Arcade" suffix is hidden.<br>**Browse head and Feed head:** stack.<br>**Comment form:** the avatar is hidden.<br>**Touch targets:** the 44 px floor applies from here down. |
+| **640** | **Container:** 14 px padding; `.pf-page` padding and gap shrink.<br>**Forms:** `.pf-form__row2` becomes one column.<br>**Panels:** 16 px padding.<br>**Grid:** `minmax(160px, 1fr)`.<br>**Profile:** compact and centred.<br>**Logo:** the "Arcade" suffix is hidden.<br>**Browse head and Feed head:** stack.<br>**Comment form:** the avatar is hidden, and the footer stacks: the counter, then the buttons right-aligned, like the post editor *(proposed, UI-POLISH-3)*.<br>**Post editor:** the footer stacks.<br>**Touch targets:** the 44 px floor applies from here down. |
 | **480** | **Footer:** two columns.<br>**Menu sheet:** full width.<br>**People rows:** stack.<br>**Search form button:** smaller.<br>**Mention list:** 5 rows. |
 
 **Off-scale queries in use** (gap G5, to be folded into the scale as their components are touched):
@@ -241,7 +246,7 @@ Where `matchMedia` is missing (jsdom), the layout is wide.
 | `--ghost` (transparent, `border`) | secondary actions, Cancel, Log in | most actions in action rows |
 | `--danger` (transparent, red border and text) | destructive submit outside dialogs: Block, Send report today | |
 | `.pf-modal .pf-btn--danger` (filled) | the confirm button of a destructive `ConfirmDialog` | must use `--pf-danger-strong` |
-| `--danger-text` (ghost with `#ff8a98` text) | destructive triggers in rows: Delete, Clear history | opens a confirm |
+| `--danger-text` (ghost with `#ff8a98` text) | destructive triggers in page and collection headers: Clear history, Delete collection | opens a confirm. **Not** on posts, replies or comments: their `Delete` is the quiet `.pf-linkbtn--danger` (§ 4.15) *(the post card moves in UI-POLISH-3 § 3)* |
 | `--run` (success fill) | Studio Run only | the one non-accent filled button. Don't add more. |
 
 **Rules:**
@@ -287,6 +292,17 @@ Where `matchMedia` is missing (jsdom), the layout is wide.
   - An `h2.pf-section-title`, plus `See all →` on the right of `.pf-shelf__head`, which wraps.
   - The shelf is hidden on an error or when it has no items.
 - **Other card families** follow the same shell (`surface`, `border`, radius `lg` or base): creator cards, collection cards, post cards (`.pf-post`), feed items (`.pf-feeditem`), notification rows, person rows and dashboard rows.
+- **Post lists have one reading width** (AUDIT-2026-12-23-3 M1). A list of `PostCard`s is never wider than `--pf-post-list-max` (720 px):
+
+  | List | How |
+  |---|---|
+  | `/feed` | `.pf-feed`, a centred 760 px container |
+  | `/me/saved` | the same centred column *(proposed, UI-POLISH-3 § 1; full width today)* |
+  | profile Posts | `.pf-profile-posts-section > *` capped, left-aligned |
+  | tag, game and collection Posts sections | `.pf-tag-posts > *` and `.pf-attached-posts > *` capped, left-aligned *(proposed, UI-POLISH-3 § 1)* |
+  | `/p/:id` | `.pf-post-page`, a centred 640 px column |
+
+  A new post list follows one of these rows; it never runs the full container width.
 
 ### 4.5 Panels and page sections
 - **`.pf-panel`:** `surface`, `border`, `radius-lg`, 20 px padding (16 px at 640 px and below).
@@ -365,11 +381,21 @@ There are four implementations. Each has a fixed semantics; the visual style is 
   - It locks page scroll, and every row is at least 44 px tall.
   - It closes on a route change, on Escape, on ✕, on a backdrop mousedown and on the breakpoint.
 - **Studio Open menu** and **bell panel**: these are popovers at z 45. The bell panel becomes a fixed sheet at 860 px and below.
-- **Item actions menu** ([design](design/F056-item-actions-menu.md)): the `⋯` button at the end of a post, reply or comment action row.
+- **Item actions menu** (`ItemMenu.tsx`, `useMenuButton.ts`; [design](design/F056-item-actions-menu.md)): the `⋯` button at the end of a post, reply or comment action row.
   - **The same APG model as the user menu,** through one shared `useMenuButton()` hook. Pointer opening also focuses the first item.
-  - **Choosing an item:** close the menu, focus `⋯`, then run the action. Dialogs opened that way return focus to `⋯`.
-  - **Toggle items** change their text (`Mute post` / `Unmute post`) and carry no `aria-checked`.
-  - **Layout:** right-aligned, flipping upward when there's no room below. Items are 44 px tall at 640 px and below.
+  - **Names:** the button is `More actions for {kind} by {name}`, and the menu is `Actions for {kind} by {name}`.
+  - **Choosing an item:** close the menu, focus `⋯`, then run the action. Dialogs and inline editors opened that way return focus to `⋯`.
+  - **Toggle items** change their text (`Save post` / `Unsave post`, `Mute post` / `Unmute post`) and carry no `aria-checked`.
+  - **Contents today,** in the groups of § 4.15:
+    - **Share:** `Copy link`.
+    - **You:** `Edit` (F053, F057), `Save post` (F055, posts), `Mute post` or `Mute thread`, and `Pin to profile` (posts).
+    - **Moderate:** `Pin` and `Lock replies` (comments).
+    - **Safety:** `Block @{u}`, then `Report {kind}`.
+  - **Layout:**
+    - Right-aligned, and items are 44 px tall at 640 px and below. The button is 32 × 28 px with a 44 px `::after` hit area there.
+    - It flips upward when there's no room below and more room above. The room above is measured **from the bottom of the sticky header** (`--pf-header-h`) *(proposed, UI-POLISH-3 § 4; today from the viewport top)*.
+    - It uses `--pf-z-inpage` (§ 2.3).
+  - **Forced colours:** the menu border is `CanvasText` and the focused item gets a `Highlight` outline. The open `⋯` also gets a `Highlight` outline *(proposed, UI-POLISH-3 § 4)*.
 
 ### 4.10 Shared states
 | State | Component | Rule |
@@ -403,7 +429,9 @@ There are four implementations. Each has a fixed semantics; the visual style is 
   - A form-level error goes in an `Alert` (`role="alert"`) above the actions.
   - Settings, Register, `GameFields` (Upload and Edit), `CollectionFormDialog`, `ProfileLinksEditor` and `ReleaseNotesField` follow this.
   - **Dialogs follow it too.** A required field in a dialog shows its error under the field and takes focus. It is never only an `Alert` (the Report dialog's `Other` details).
-- **Counters:** `{n}/{max}` as a hint under textareas.
+- **Counters:** `{n} / {max}` as a hint under textareas, with `tabular-nums`. When over the limit: `{n} / {max} · {k} too many` in `danger`, weight 600.
+  - The posts, replies and post-editor counters do this.
+  - The comment forms still show `{n}/{max}` (gap G12; AUDIT-2026-12-23-3 L6).
 - **Switch (`.pf-switch`):**
   - A visually hidden checkbox with a 44 × 24 track. The track is `success` when on, and the knob moves 20 px.
   - The label text sits next to it, and the focus ring is drawn on the track.
@@ -428,7 +456,9 @@ There are four implementations. Each has a fixed semantics; the visual style is 
   | Player | screenshot announcements |
   | Studio | save state |
   | Search | the `Searching…` / summary status |
-  | Mention autocomplete | result count |
+  | Mention and tag autocomplete | result count (`3 people found. …`, `1 tag found. Press Enter to insert.`) |
+  | Saved posts page | `Loading saved posts` while a refill fetches the next page |
+  | Tag page Posts, profile Posts, AttachedPosts | `LoadMoreStatus`: `Couldn't load more: {message}` + `Retry`, or `No more posts.` |
 
   **Rule:** a region is always mounted and empty until it has something to say. Clear it, then set the text after a delay of 100 ms or more when the same text might repeat.
 
@@ -440,21 +470,29 @@ There are four implementations. Each has a fixed semantics; the visual style is 
 - **Numbered pagination** (`Pagination`): used where results have a total (Browse, Dashboard, Play history, Tag, Search).
   - `‹ Prev`, page numbers with gaps, `Next ›`, all ghost buttons. The current page has `aria-current="page"`.
   - After paging, focus goes to the page's `h1` and it is scrolled into view (the F036 and F043 rule).
-- **Load more:** used for cursor feeds (Feed, Notifications, posts, replies, galleries).
-  - The button reads `Load more`, and `Show more …` for nested lists.
+- **Load more:** used for cursor feeds (Feed, Notifications, Saved posts, posts, replies, galleries).
+  - **A page-level list** (the list is the page: Feed, Notifications, Saved posts): a default `pf-btn` reading `Load more`, with `<Spinner size={14} decorative />` while busy. Saved posts uses `pf-btn--ghost` and a 12 px spinner today *(fixed in UI-POLISH-3 § 5)*.
+  - **A section list** (a list inside a larger page: tag, game and collection Posts, Tag collections): `pf-btn pf-btn--sm` reading `Show more {things}` (`Show more posts`), with a 12 px spinner. Profile Posts reads `Load more` (accepted).
+  - Both are full width at 640 px and below.
   - `LoadMoreStatus` sits under it, and focus follows `applyLoadMoreFocus`.
+  - While a request runs, the button keeps focus: `aria-disabled` and `aria-busy`, never `disabled` (Feed still uses `disabled`).
 - **End of list beyond the last page:** `EmptyState headingLevel={2}` "No more games" with a link back to page 1.
 
 ### 4.15 Per-item actions (posts, replies, comments)
-- **Today:** these inline rows, which are too dense (AUDIT-2026-12-21-2 M1):
-  - posts: heart, replies link, `Mute post`, Pin, `Block`, then `Delete` or `⚑ Report`;
-  - replies: heart, `Reply`, `Delete`, `Block`, `Report`;
-  - comments: `Reply`, heart, `Mute thread`, `Delete`, `Pin`, `Lock`, `Block`, `Report`.
-- **The rule**:
-  - **Inline, in this order on all three:** the heart, then `Reply` or the replies link, then `Delete` (when `canDelete`), then `⋯`.
-  - **Everything else goes in the item actions menu (§ 4.9),** grouped Share, You, Moderate, Safety, with `Report` last.
-  - **No new inline buttons** on items: features add a menu item instead.
-- **Accessible names name the author,** always: `Delete comment by Sam`, `Report reply by Kai`, `Block @sam`, `Heart post by Mia, 2 hearts`. The name starts with the visible text.
+Shipped with F056 (`75995cd`); F053, F055 and F057 added menu items.
+
+- **Inline, in this order on all three:** the heart, then `Reply` or the replies link, then `Delete` (when `canDelete`), then `⋯` at the row's right end.
+- **The inline controls are all borderless and quiet,** so the heart and Reply lead:
+  - the heart pill;
+  - `.pf-linkbtn` for Reply;
+  - the replies link;
+  - `.pf-linkbtn--danger` for Delete, muted at rest and `danger` on hover and focus.
+  - The post card's `Delete` is still a bordered `pf-btn--danger-text` today *(fixed in UI-POLISH-3 § 3)*.
+- **Everything else goes in the item actions menu (§ 4.9),** grouped Share, You, Moderate, Safety, with `Report` last. Block and Report aren't red there; red is for Delete.
+- **No new inline buttons** on items: features add a menu item instead.
+- **Accessible names name the author:** `Delete comment by Sam`, `Report reply by Kai`, `Save post by Kai`, `Block @sam`, `Heart post by Mia, 2 hearts`. The name starts with the visible text.
+  - **The one exception** is your own item, which says "your": `Edit your post`, `Edit your reply`, `Edit your comment`.
+- **Not on item rows yet:** the profile header still shows `Copy link`, `Block` and `Report` as buttons (AUDIT-2026-12-23-3 M4, deferred; a profile `⋯` is the designed next step).
 
 ### 4.16 In-page navigation (`OnThisPage`)
 - **Markup:** `nav.pf-toc.pf-panel[aria-label="On this page"]`, with a `strong` title and a list of links to the section headings. Used on Settings; Help and Docs have their own tables of contents.
@@ -470,6 +508,32 @@ There are four implementations. Each has a fixed semantics; the visual style is 
   - It is decorative (`aria-hidden`) unless it is the only label.
 - **`Thumbnail`:** 16:9, with a `FallbackArt` pixel sprite under the image. A broken image hides itself.
 - **Player bar:** the title, then the icon buttons Restart, Controls (⌨), Mute, Screenshot (📷) and Fullscreen. Mute and Fullscreen keep a stable label with `aria-pressed` (review 17 D2). The game runs in a sandboxed iframe, and the UI never reaches into it.
+
+### 4.18 Inline editors (F053 `PostEditForm`, F057 `CommentEditForm`)
+- **Opening** is from the `Edit` item in `⋯`.
+  - The editor replaces the body (and a post's images) in place.
+  - The head (author, time, `Edited`) stays.
+  - The actions row is hidden.
+  - While a post is edited, its attachment card is hidden too *(proposed, UI-POLISH-3 § 6)*.
+- **Form:**
+  - It has a name: `Edit post`, `Edit reply` or `Edit comment`.
+  - The textarea has a visually hidden label (`Post text`, `Reply text`, `Comment text`) and @mention suggestions. Posts and replies also get `#` tag suggestions.
+  - Under the textarea: the counter, then `Cancel` (ghost) and `Save` (primary), both `--sm`.
+  - At 640 px and below the footer stacks: the counter, then the buttons right-aligned. That holds for the comment editor and every comment form too *(proposed, UI-POLISH-3 § 2)*.
+- **Keys:**
+  - Ctrl/Cmd+Enter saves.
+  - Escape cancels, after an open suggestion list has taken the first Escape.
+  - The comment forms show the shortcut hint (`· Ctrl+Enter to save`) except on touch-only screens *(proposed, UI-POLISH-3 § 2)*.
+- **Focus:**
+  - Opening puts focus in the textarea with the caret at the end.
+  - Save, Cancel and Escape return focus to the item's `⋯`, or to the item's `article` when editing is no longer allowed.
+  - While saving, `Save` is `aria-disabled` + `aria-busy` and keeps focus. The comment editor uses `disabled` today *(fixed in UI-POLISH-3 § 2)*.
+  - A server error shows the server's sentence in the form's `Alert` and leaves focus on `Save` (§ 5.1). A validation failure focuses the textarea (§ 4.11).
+- **Saving unchanged text** closes the editor without a request or a toast.
+- **Toasts:** `Post updated`, `Reply updated`, `Comment updated`.
+- **The `Edited` label** (`EditedLabel`): ` · Edited` after the time.
+  - It is plain text (no link or button), with the exact time as the `title` and the relative time for screen readers.
+  - It is never colour alone.
 
 ---
 
@@ -490,6 +554,8 @@ There are four implementations. Each has a fixed semantics; the visual style is 
 | Form submit fails validation | the first invalid control (dialogs too) |
 | Block from a post, reply or comment (F042b) | the `Show …` button of the placeholder that replaced the item, else the first placeholder for that user, else `#pf-main` (next frame, `preventScroll`) |
 | Item actions menu item chosen | `⋯` first, then the action; dialogs return to `⋯`; Block follows the row above |
+| Inline editor opens / closes (Save, Cancel, Escape) | the textarea (caret at the end) / the item's `⋯`, else its `article` (§ 4.18) |
+| Unsave or delete on the Saved posts page | the `⋯` of the card that took its place, else the previous card's, else the `h1`. Undo focuses the restored card's `⋯`. |
 | Form submit fails on the server | stays on the submit button; the `Alert` (`role="alert"`) is read |
 
 Programmatic focus targets that aren't controls get `tabIndex={-1}` and the CSS pair:
@@ -518,7 +584,7 @@ See § 2.6. Nothing moves, slides, pops or shimmers without `prefers-reduced-mot
 | User menu, item actions menu | APG menu button (§ 4.9), one `useMenuButton` hook |
 | Menu sheet, dialogs | modal dialog: trap, Escape, return focus |
 | Tabs | APG tabs, automatic activation (Feed, Notifications, Admin, Leaderboard); manual where switching is costly |
-| Mention autocomplete | textarea keeps the textbox role; `aria-autocomplete="list"`, `aria-activedescendant` into a `listbox`; ↑/↓ wrap, Enter/Tab insert, Escape closes until the query changes |
+| Mention and tag autocomplete | textarea keeps the textbox role; `aria-autocomplete="list"`, `aria-activedescendant` into a `listbox` (`Suggested people` after `@`, `Suggested tags` after `#` in post, reply and post-edit composers); ↑/↓ wrap, Enter inserts, Tab closes the list and moves on, Escape closes until the query changes. Tag options read `#{tag}` with the game count at the end |
 | Lightbox | ←/→ previous/next, Escape closes |
 | Key capture (controls) | capture mode announced; Escape cancels |
 | Skip link | first Tab stop, `Skip to content` → focuses `#pf-main` (no hash change, so it works under the hash router) |
@@ -584,7 +650,10 @@ See § 2.6. Nothing moves, slides, pops or shimmers without `prefers-reduced-mot
 | destructive | verb + object in the dialog title (`Delete this post?`), the bare verb on the button (`Delete`), `This can't be undone.` when true | Are you sure? |
 | privacy | `Only you can see this …` | |
 | per-item safety | `Block` (visible) / `Block @{u}` (name); `Report` / `Report {kind} by {name}`; the dialog heading `Report {kind} by {name}` | Flag, Hide user |
-| muting | `Mute post`, `Mute thread`, `Mute notifications` (game), `Mute this post` (on a notification); the toast `Post muted.` + what stops | Silence, Ignore |
+| muting | `Mute post`, `Mute thread`, `Mute notifications` (game), `Mute this post` (on a notification). The toast **target** is the title `Post muted` with the message saying what stops (`Replies, hearts and mentions in it won't notify you.`). Today both sentences are in the title (gap G13). | Silence, Ignore |
+| saving posts | menu `Save post` / `Unsave post`; toasts `Post saved` (action `View saved posts`) and `Removed from saved posts` (action `Undo`); page `Saved posts` | Bookmark, Favorite (favorites are games) |
+| editing | menu `Edit` (name `Edit your {kind}`); buttons `Cancel` and `Save`; toasts `Post updated`, `Reply updated`, `Comment updated`; label `Edited` | Modify, Update (as a button) |
+| tags in posts | `#tag` links; section `Posts with #{tag}`; list `Suggested tags`; hint `Only the first 5 #tags are linked.` | hashtag (in UI text) |
 
 ### 6.4 Messages
 - **Load failures:** `Couldn't load {thing}.` + `Retry` (sentence, full stop). Not "Could not", not "Failed to".
@@ -608,6 +677,10 @@ See § 2.6. Nothing moves, slides, pops or shimmers without `prefers-reduced-mot
 - **Shared package:**
   - `apps/desktop/src/__tests__` render the real UI. Selectors they rely on include `main h1`, `.pf-creators h1`, `main a.pf-chip`, `.pf-post__pinned`, `.pf-tag-tile`, `.pf-alert--error`, `[role="alert"]`, `[role="status"]`, `label[for="pf-search-input"]`, the footer and sheet link texts, `Browse games`, `Creators` and `Recently active`.
   - Since F040 they also rely on the accessible names `Mute post by {name}`, `Unmute post by {name}`, `Block @{u}` (posts, replies, profiles) and `Heart reply by {name}, {n} hearts`; the classes `.pf-post__mute`, `.pf-blocked-item[data-blocked-item]`, `li.pf-muted-list__row--post` and `a.pf-muted-list__post`; and the offline banner's `Dismiss` button.
+  - Since F053-F057 they also rely on:
+    - **names:** the menu buttons `More actions for {kind} by {name}` (opened before choosing `Mute post by Kai`, `Block @sam`, `Pin to profile`, `Unpin`, `Edit your post`, `Edit your reply`, `Edit your comment` and `Save post by Kai`); the menu name `Actions for reply by Sam`; and `#more-btn-c1`;
+    - **labels:** the textarea labels `Post text` and `Comment text`, the `Suggested tags` listbox and its options;
+    - **text:** `Copy link` on the permalink page (found by text, so it must stay a visible page action), the h1 `Saved posts`, the h2 `Posts with #puzzle`, `Show more posts`, the toasts `Post saved`, `Link copied`, `Post updated` and `Comment updated`, and the editor's `form [role="alert"]`.
   - A UI change that alters any of these must say so in its spec.
 - **ASCII-only source in new UI files:** non-ASCII text (`…`, `→`, `✎`, `·`) is built with `String.fromCodePoint`.
 - **Desktop chrome:** `apps/desktop/src/desktop.css` (`.pfd-*`) uses the `--pf-*` tokens with fallbacks.
@@ -620,18 +693,33 @@ Each gap is tracked in the audit with a file:line reference and a fix.
 | Id | Gap |
 |---|---|
 | G1 | Spacing tokens exist (UI-POLISH-1), but most rules still use raw px. They migrate when touched (§ 2.5). |
-| G2 | Type tokens exist and there is one `h1` size, but there are still 34 distinct `font-size` values and 34 `!important`s (§ 2.4). |
+| G2 | Type tokens exist and there is one `h1` size, but there are still 36 distinct raw `font-size` values and 34 `!important`s (§ 2.4). |
 | G3 | 38 raw hex colours outside `:root`, including near-duplicate tints and five spellings of on-accent text (§ 2.1). |
 | G4 | Raw radii and z-indexes (§ 2.2, § 2.3). |
 | G5 | Off-scale breakpoints (§ 3). |
 | G6 | Four tab implementations with three selected styles (§ 4.6). |
-| G7 | Focus-reset rules for programmatic targets are written per component, more than 20 times. A shared `.pf-focus-target` class would replace them (review 9's CSS test asserts two of them by name). |
-| G8 | Four local reduced-motion checks instead of `scrollBehavior()`: `PostThread`, `Comments`, `HelpPage` and `OnThisPage` (§ 2.6; UI-POLISH-2 § 9.3). |
+| G7 | Focus-reset rules for programmatic targets are written per component, 18 times. A shared `.pf-app [tabindex="-1"]:focus:not(:focus-visible)` rule would replace them (review 9's CSS test asserts two of them by name). |
+| G8 | ~~Local reduced-motion checks~~. Closed in UI-POLISH-2 § 9.3: every JavaScript scroll uses `scrollBehavior()`. |
 | G9 | No placeholder colour token. Browsers apply their defaults; they currently pass contrast, but nothing guarantees it. |
 | G10 | Docs and the Game stats row keep custom headers (accepted; § 4.7). |
-| G11 | Per-item action rows have no overflow pattern until F056 (§ 4.15). |
+| G11 | ~~No overflow pattern for per-item actions~~. Closed by F056 (§ 4.9, § 4.15). The profile header is the remaining adopter (AUDIT-2026-12-23-3 M4). |
+| G12 | Two counter formats: `{n} / {max}` (posts, replies, editors) and `{n}/{max}` (comment forms) (§ 4.11; AUDIT-2026-12-23-3 L6). |
+| G13 | Mute toasts put two sentences in the title (`Post muted. Replies, hearts …`), against § 4.12 (§ 6.3; AUDIT-2026-12-23-3 L5). |
+| G14 | Disabled-while-busy buttons that drop focus remain on Feed `Load more` and, until UI-POLISH-3, on the comment forms and Settings `Save profile` (§ 4.1, § 4.14). |
 
 ## 9. Changelog
+- **2026-12-23:**
+  - Updated for UI-POLISH-2 (`8740677`), F053 (`5e3256a`), F056 (`75995cd`), F055 + F057 (`3002ab7`), review 18 (`a9579b5`) and F054 (`00c0e17`). The F056 markers are removed.
+  - **New sections and rules:**
+    - § 4.18 inline editors;
+    - the post-list width rule in § 4.4;
+    - the in-page popover layer and its rule in § 2.3;
+    - the page-level and section-level load-more buttons in § 4.14;
+    - § 4.15 rewritten as shipped, with the quiet `Delete` and the "your" naming exception.
+  - **Updated:** the counter format in § 4.11, and the words for saving, editing and tags in § 6.3.
+  - **Desktop selectors** from F053-F057 added to § 7.
+  - **Gaps:** G8 and G11 are closed; G12-G14 are new.
+  - It goes with AUDIT-2026-12-23-3 and UI-POLISH-3.
 - **2026-12-21:**
   - Updated for UI-POLISH-1 (`e09b304`), review 17 (`a408de2`) and F040 + F042b (`4f923bc`); the UI-POLISH-1 markers are removed.
   - New sections: § 4.15 per-item actions, § 4.16 `OnThisPage`, the blocked-item state in § 4.10, and the item actions menu in § 4.9 (shipped with F056, 2026-12-22).

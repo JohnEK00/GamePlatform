@@ -1,6 +1,6 @@
 # F056 design: item actions menu
 
-- **Status:** design ready. The product-planner links this from F056's § 0 (the "Design" section) and decides the open questions in § 9.
+- **Status:** shipped in `75995cd` (2026-12-22). F053, F055 and F057 added `Edit` and `Save post` to the You group. Follow-ups are in [AUDIT-2026-12-23-3](AUDIT-2026-12-23-3.md): L1 (layering and the flip) and M3 (the post `Delete`), both fixed in [UI-POLISH-3](UI-POLISH-3.md), and M4 (the profile `⋯`, deferred).
 - **Author:** ux-designer, from [AUDIT-2026-12-21-2](AUDIT-2026-12-21-2.md) M1, M2, M6 and L7.
 - **Rules:** [DESIGN.md](../DESIGN.md) § 4.9 (menus) and § 4.15 (per-item actions), both *(proposed, F056)*.
 
