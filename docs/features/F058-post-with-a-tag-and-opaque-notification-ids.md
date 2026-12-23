@@ -1,6 +1,6 @@
 # F058 + F062: Post with a tag, and opaque notification ids
 
-Status: **specced** (2026-12-23, against main `797e78a`). Size: **M** (two S items in one round: backend, frontend, desktop verification). Engine: none.
+Status: **shipped** (`bc39e71`, 2026-12-23; specced against main `797e78a`). Size: **M** (two S items in one round: backend, frontend, desktop verification). Engine: none.
 
 Two small items that share no files:
 - **F058 (Part A, frontend only):** a tag page's Posts section gets a `Post with #{tag}` link in its head (signed in, tags that can be #tags only). It opens your own Posts section with the composer already holding `#{tag} ` and the caret after it, through a new `?tag=` parameter. There is no backend change.

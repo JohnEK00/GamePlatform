@@ -7,7 +7,29 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 
 **Interjected (2026-12-22, set by the user): F060 online multiplayer** ([spec](features/F060-online-multiplayer.md)): an engine + platform relay for online co-op and PvP, plus two example games (Volt Arena, Lantern Link). It takes migration `0041`, so F054 moves to **`0042_f054.sql`** and the next free number becomes `0043`.
 
-**Cycle plan (2026-12-23, sixth round):** F051 + F047 shipped (`db234b9`, review 19 fixes in `797e78a`). The next round is **F058 + F062** (post with a tag, and opaque notification ids) as one M round: two S items with one spec ([spec](features/F058-post-with-a-tag-and-opaque-notification-ids.md)). It has backend (Part B only), frontend and a desktop verification test, and one migration, **`0044_f062.sql`** (`0041` is F060's, `0042` F054's, `0043` F047's). The next free number becomes `0045`.
+**Cycle plan (2026-12-23, seventh round):** F058 + F062 shipped (`bc39e71`). The next round is **F059** (follow tags) as one M round ([spec](features/F059-follow-tags.md)): backend, frontend and a desktop verification test, with one migration, **`0045_f059.sql`** (`0041` is reserved by F060, `0042` is F054's, `0043` F047's, `0044` F062's). The next free number becomes `0046`.
+- **Why now:**
+  - The standing direction is posts and pages. F054 and F058 made tag pages a place to read and join a genre's conversation, but you still have to remember to visit them.
+  - Following a tag brings its new posts and games to the feed. Players get a feed about genres, not only people, and creators reach players who never followed them.
+- **Why it's safe while F060 is in flight:** it touches none of F060's areas (`routes/games.rs`, `src/net/`, the player, examples).
+  - The `gamePublished` hook lives in `src/activity.rs`, which `routes/games.rs` already calls.
+  - Game tag edits are handled at read time.
+  - `routes/mod.rs` gains three routes, which may need a trivial rebase.
+- **F063 stays out (decided):** opaque feed ids would change the keyset of all four `FEED_SQL` branches, the statement this round keeps byte-identical to protect the feed budget (about 47 of 60 ms). Together the round would be L. F059 keeps the event id as the one keyset, shared by both feed statements, so F063 changes a single encoding point later.
+- **Decisions:**
+  - **Sources:** new posts whose `post_tags` include a followed tag (edits included, at the post's original position), and `gamePublished` events of games that carried the tag at first publish and still carry it. No updates, scores, screenshots, collections or replies.
+  - **Filters:** not your own; no block in either direction; the game is published now; the `kinds` filter applies.
+  - **Followable tags:** valid #tag names only (the F054 grammar), whether in use or not. Game-only tags like `tower defense` show no Follow button.
+  - **Cap 50 (the pitch said 100):** the feed reads up to `limit + 1` rows per followed tag, so the cap bounds the added cost.
+  - **No `kinds=tags` (changed from the pitch):** `kinds` stays item kinds. Tag items show in Everything, Posts and New games, and unfollowing is the off switch.
+  - **Reason:** `FeedItem.reason` gains `"tag"`, with `FeedItem.tag`. The precedence is following > favorite > tag, and an item is listed once. Old clients show tag items like followed ones, with no label.
+  - **Storage:** `followed_tags`, and `tag_activity` (event id × tag, covering index `(tag, activity_id DESC, kind, actor_id, game_id)`), written by the activity writers and the F054 edit and backfill paths. The migration backfills.
+  - **Feed read:** `FEED_SQL` is untouched. A second statement, with one `LIMIT`ed arm per followed tag (bucketed to 1/2/4/8/16/32/50 arms), runs only for viewers who follow tags and is merged in Rust by event id. That keeps paging exact.
+  - **UI:** `Follow` / `Following` on tag page headers (the `FollowButton` look; signed out → login). Settings → `Followed tags` with `Unfollow`. `From #{tag}` on feed items. Feed texts mention tags. The round also closes DESIGN gap G14 (Feed `Load more` uses `aria-disabled` while busy).
+  - **Query costs:** plan tests (pinned indexes, no arm sorts) and absolute budgets: the existing `feed limit 50` row stays ≤ 60 ms; mia with 50 tags ≤ 75 ms; the tag statement ≤ 12 ms; a blocked-heavy tag ≤ 25 ms; the backfill replay ≤ 15 s.
+- **Next after this cycle:** **F061** (staff pick notifications, S), then **F063** (opaque feed ids, S) and **F027** (featured screenshots, S).
+
+**Earlier plan (2026-12-23, sixth round; shipped `bc39e71`):** F051 + F047 shipped (`db234b9`, review 19 fixes in `797e78a`). The next round is **F058 + F062** (post with a tag, and opaque notification ids) as one M round: two S items with one spec ([spec](features/F058-post-with-a-tag-and-opaque-notification-ids.md)). It has backend (Part B only), frontend and a desktop verification test, and one migration, **`0044_f062.sql`** (`0041` is F060's, `0042` F054's, `0043` F047's). The next free number becomes `0045`.
 - **Why now:**
   - The standing direction is posts and pages. F054 made tag pages list posts, but joining a tag's conversation still means finding your composer and typing the tag. F058 makes it one click from the tag page.
   - F062 is the last global-sequence leak review 18 found in an API response. Users can read site-wide notification volume from the gaps between their own notification ids.
@@ -380,9 +402,9 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F054 | #tags in posts: link `#tag` to tag pages, and a Posts section on tag pages | M | shipped |
 | F051 | Share a screenshot as a post: pick one of your F015 screenshots in the composer, or `Share as a post` from the lightbox (F038 follow-up; one round with F047) | S | shipped |
 | F047 | Curated home picks: admin-chosen Featured games on the home page (one round with F051) | S | shipped |
-| F058 | Post with a tag: `Post with #{tag}` on tag pages opens the composer prefilled with the tag (F054 follow-up; one round with F062) | S | specced |
-| F062 | Opaque notification ids: `Notification.id` becomes a random public id instead of the global rowid (review 18 / F054 follow-up; one round with F058) | S | specced |
-| F059 | Follow tags: follow `#puzzle` and get its new posts and games in your feed (F054 follow-up) | M | proposed |
+| F058 | Post with a tag: `Post with #{tag}` on tag pages opens the composer prefilled with the tag (F054 follow-up; one round with F062) | S | shipped |
+| F062 | Opaque notification ids: `Notification.id` becomes a random public id instead of the global rowid (review 18 / F054 follow-up; one round with F058) | S | shipped |
+| F059 | Follow tags: follow `#puzzle` and get its new posts and games in your feed; Settings → Followed tags (F054 follow-up) | M | specced |
 | F061 | Staff pick notifications: tell a creator when their game becomes a home pick (F047 follow-up) | S | proposed |
 | F063 | Opaque feed ids: `FeedItem.id` and the feed cursor stop exposing the global `activity` rowid (F062 follow-up) | S | proposed |
 | F027 | Featured screenshots: owners pin up to 3 shots on the game page | S | proposed |
@@ -1016,7 +1038,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **Areas**: backend (two endpoints, `edited_at` columns, mention diff), frontend (an `Edit` action on `PostCard` and the reply item, an inline editor reusing `PostComposer`'s field and autocomplete), desktop (verification). No engine changes.
 - **Depends on**: F030, F031, F038, F046.
 
-### F062: Opaque notification ids (S, specced 2026-12-23 → [spec](features/F058-post-with-a-tag-and-opaque-notification-ids.md), Part B; one round with F058; proposed 2026-12-22 as "Follow-up: opaque notification ids", from review 18 / F054)
+### F062: Opaque notification ids (S, shipped bc39e71 → [spec](features/F058-post-with-a-tag-and-opaque-notification-ids.md), Part B; one round with F058; proposed 2026-12-22 as "Follow-up: opaque notification ids", from review 18 / F054)
 - **Specced 2026-12-23.** Decisions:
   - **A stored random id:** `notifications.public_id` holds 24 lowercase hex characters (96 bits), unique. It's set by both production inserts, with a backstop `AFTER INSERT` trigger, and backfilled by migration `0044_f062.sql`. Coalescing keeps it. Internals keep the rowid.
   - **Order and keyset:** `updatedAt desc, id desc` with the public id as the tie-break. `idx_notifications_recipient_updated` is rebuilt under the same name, ending in `public_id DESC`. The cursor is `(updatedAt, public id)` through `src/cursor.rs`.
@@ -1031,6 +1053,11 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value:** the feed stops leaking platform volume, which closes the last known rowid in an API response.
 - **Areas:** backend (the feed cursor and id, plan and cost tests), frontend (regression tests only), desktop (verification).
 - **Depends on:** F002, F062, ideally F059.
+- **Note (2026-12-23, F059 spec):**
+  - F063 is not in the F059 round: it changes the keyset of all four `FEED_SQL` branches, which F059 keeps byte-identical to protect the feed budget.
+  - F059 adds a second feed statement (the per-tag arms) that keys on the same event id and binds the cursor the same way (`?2`). F063 must convert both, and `merge_feed_rows`.
+  - `activity_events` is now referenced by `tag_activity` (`ON DELETE CASCADE`). A migration that rebuilds `activity_events` must rebuild `tag_activity` too.
+  - A design that avoids rebuilding the branch indexes: give each event a random `public_id`. `FeedItem.id` becomes it, and the cursor carries `(createdAt, public_id)` of the last row. The server resolves it to the internal event id through a unique index, and falls back to the stamp when the row was coalesced away. Plan and cost tests as in F062.
 
 ### F054: #tags in posts (M, shipped 2026-12-22 → [spec](features/F054-hashtags-in-posts.md); added 2026-12-18)
 - **Specced 2026-12-22.** Changes from the pitch:
@@ -1100,7 +1127,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **Depends on**: F006, F017, F020, F046, F053, F056.
 - **Note (2026-12-22, F056):** `Edit` is the first entry of the comment's More actions menu (You group), as F056 does for posts and replies; the editor returns focus to `⋯`.
 
-### F058: Post with a tag (S, specced 2026-12-23 → [spec](features/F058-post-with-a-tag-and-opaque-notification-ids.md), Part A; one round with F062; added 2026-12-22 as an F054 follow-up)
+### F058: Post with a tag (S, shipped bc39e71 → [spec](features/F058-post-with-a-tag-and-opaque-notification-ids.md), Part A; one round with F062; added 2026-12-22 as an F054 follow-up)
 - **Specced 2026-12-23.** Changes from the pitch:
   - **`?tag=` instead of `?text=`:** only one valid #tag can be prefilled, never free text.
   - **Drafts:** a draft is extended, never replaced. The tag is appended unless it's already there, there are already 5 tags, or it would go over 500 code points.
@@ -1114,13 +1141,22 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **Areas**: frontend (`TagPosts`, `PostComposer` `?text=`, `posts.ts` path helper), desktop (verification). No backend or engine changes.
 - **Depends on**: F030, F054.
 
-### F059: Follow tags (M, proposed; added 2026-12-22 as an F054 follow-up)
+### F059: Follow tags (M, specced 2026-12-23 → [spec](features/F059-follow-tags.md); added 2026-12-22 as an F054 follow-up)
+- **Specced 2026-12-23.** Changes from the pitch:
+  - **Cap 50, not 100:** the feed reads up to `limit + 1` rows per followed tag. 50 tags × 51 rows bounds the added feed cost.
+  - **No `kinds=tags`:** `kinds` stays item kinds, and unfollowing is the off switch.
+  - **Followable tags:** valid #tag names only (the F054 grammar). Game-only tags such as `tower defense` can't be followed.
+  - **Both block directions:** blocks filter tag items both ways, like follows. Tag pages only collapse blocked authors.
+  - **Games:** first-publish events of games that still carry the tag. Tags added after publishing aren't backfilled.
+  - **Feed shape:** `reason: "tag"` with `FeedItem.tag`, and the precedence following > favorite > tag.
+  - **Storage and cost:** `followed_tags` plus `tag_activity` (migration `0045_f059.sql`, with a backfill). `FEED_SQL` stays byte-identical, and a per-tag-arm statement is merged in Rust. The plan and cost tests use absolute budgets.
+  - **Also closes:** DESIGN gap G14 (Feed `Load more`).
 - **Pitch**:
   - A `Follow #{tag}` toggle in the tag page header (signed in; the F002 follow button's look). `PUT`/`DELETE /api/tags/{tag}/follow` with a cap (100 tags per user) and its own bucket; `GET /api/users/me/followed-tags` for a Settings → Followed tags list with `Unfollow`.
   - The feed (`GET /api/feed`) gains posts that use a followed tag (from F054 `post_tags`) and newly published games carrying it, deduplicated against items already there from followed people. Blocked authors are left out, as for follows. A `kinds` filter value `tags` turns them off.
   - Private: no follower counts on tags, nobody is notified.
 - **User value**: players get a feed about the genres they love, not only the people they know, and creators reach players who never followed them. It's the step that makes tag pages a reason to come back.
-- **Areas**: backend (one table, three endpoints, the feed source with plan and cost tests), frontend (toggle, Settings list, feed item labels), desktop (verification). No engine changes.
+- **Areas**: backend (two tables, three endpoints, the feed source with plan and cost tests), frontend (toggle, Settings list, feed item labels), desktop (verification). No engine changes.
 - **Depends on**: F002, F036, F042a, F054.
 
 ### F061: Staff pick notifications (S, proposed; added 2026-12-23 as an F047 follow-up)

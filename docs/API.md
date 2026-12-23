@@ -3766,3 +3766,86 @@ type MarkReadRequest = {
 ### Unchanged
 - Every other notification endpoint, the unread count, settings, mutes, kinds, paths, retention and rate limits.
 - Retention note: the per-recipient cap of 200 keeps the first 200 notifications of the list order above (tie-break included).
+
+## F059 additions
+Follow tags. Spec: `docs/features/F059-follow-tags.md` (§ 0 is normative). Following a #tag adds new posts that use it, and newly published games that carry it, to the follower's feed. Followed tags are private.
+
+### Types
+```ts
+type TagFollowResponse = {
+  tag: string;          // the canonical tag: trimmed, ASCII-lowercased, without '#'
+  following: boolean;   // the state after the request
+}
+
+type FollowedTag = {
+  tag: string;          // a valid tag name (F054 grammar), lowercase, without '#'
+  followedAt: string;   // RFC3339 UTC, millisecond precision
+}
+
+type FollowedTagsResponse = {
+  items: FollowedTag[]; // 0–50 entries, newest follow first (followedAt desc, then tag asc in byte order)
+  max: number;          // 50: the most tags a user can follow
+}
+
+type FeedItem = {
+  // ...F002 and later fields unchanged
+  reason: "following" | "favorite" | "tag";
+                        // F059 "tag": shown only because the viewer follows a tag the item has.
+                        // Kinds "postCreated" and "gamePublished" only.
+  tag: string | null;   // F059: the followed tag (lowercase, without '#') when reason is "tag"; null otherwise.
+                        // Several followed tags on one item: the first in byte order. Servers before F059 omit it.
+}
+```
+- Clients must treat an unknown `reason` like `"following"` (no label). Every shipped client already does.
+
+### Endpoints
+| Method | Path | Query / Body | Response |
+|---|---|---|---|
+| PUT 🔒 | /api/tags/{tag}/follow | – | 200 `TagFollowResponse` `{ following: true }` (idempotent) |
+| DELETE 🔒 | /api/tags/{tag}/follow | – | 200 `TagFollowResponse` `{ following: false }` (idempotent; 200 when not following) |
+| GET 🔒 | /api/users/me/followed-tags | – | 200 `FollowedTagsResponse` |
+
+**`{tag}`:** percent-decoded, trimmed, then ASCII-lowercased (`A`–`Z` only). It must then be a **valid tag name** under the F054 grammar: 2–24 characters of `[a-z0-9_-]`, at least one letter, not ending in `-` or `_`. `#` is not part of the name, so `%23puzzle` is invalid.
+
+**`PUT /api/tags/{tag}/follow`**, checks in order:
+| # | Condition | Response |
+|---|---|---|
+| 1 | no or invalid token | 401 `unauthorized` |
+| 2 | `Limit::TagFollow` exhausted | 429 `rate_limited` (with `Retry-After`) |
+| 3 | `{tag}` isn't a valid tag name | 422 `validation` `Tags you follow have 2-24 characters: a-z, 0-9, - and _, with at least one letter.` |
+| 4 | already following | 200 `{ tag, following: true }`, no write |
+| 5 | already following 50 tags | 422 `validation` `You can follow at most 50 tags` |
+| 6 | otherwise | the row is written (guarded by the cap in the same statement), 200 `{ tag, following: true }` |
+
+**`DELETE /api/tags/{tag}/follow`:** checks 1–3 as above, then the row is deleted if it exists, and the response is 200 `{ tag, following: false }`.
+
+**`GET /api/users/me/followed-tags`:** check 1, then 200. No rate limit (one indexed read of at most 50 rows). Only ever the caller's own tags: there is no endpoint that lists another user's followed tags, and no response carries a per-tag follower count.
+
+### Feed (`GET /api/feed`, changed)
+- **New source** (F002 "Feed sources" gains a third alternative for condition 1). An event is also included when **all** apply:
+  1. its kind is `postCreated` and the post's F054 tags (`post_tags`: the first 5 distinct #tags of its current body) include a tag the viewer follows; **or** its kind is `gamePublished` and the game carried a followed tag when it was first published **and still carries it**;
+  2. its actor is not the viewer;
+  3. no block exists between the viewer and the actor, **in either direction**;
+  4. for `gamePublished`: the game is currently published;
+  5. its kind is in the requested `kinds`.
+- **Precedence and dedupe:** an event that one of the earlier sources includes keeps that source's `reason` (`following`, then `favorite`) and `tag: null`, and is listed once. `reason: "tag"` marks events that only a followed tag includes.
+- **Edits:** a post edit that adds or removes a followed tag adds or removes the post from this source. The post keeps its position (its event id). Games that gain a tag after their first publish are not included.
+- **Unchanged:**
+  - `cursor`, `nextCursor` and `FeedItem.id`: the event id, a decimal string. Items are still ordered by it, newest first.
+  - `limit`.
+  - `kinds`: the item kinds only. There is no `tags` value, and an unknown value is still 400.
+  - Every other kind and rule, and `Limit::Feed`.
+- `GET /api/feed/suggestions` is unchanged.
+
+### Rate limits
+- `Limit::TagFollow`: `PUT`/`DELETE /api/tags/{tag}/follow`, shared, 60 per 10 min, per user. It's separate from `Limit::Follow` (users).
+
+### Web clients
+- **Tag pages** (`/tags/{tag}`, valid tag names only): the header has a `Follow` / `Following` button (names `Follow #{tag}`, `Following #{tag}`, `Unfollow #{tag}`) before `Copy link`. Signed out, it opens `/login?next=…`. It's hidden on a 404 from an older server.
+- **Settings:** a `Followed tags` panel (between Muted and Blocked users) lists the tags with `Unfollow`.
+- **Feed:** `reason: "tag"` items show `From #{tag}`, linking to the tag page.
+- **Desktop:** the same UI.
+
+### Privacy
+- Who follows which tag is visible only to that user. No notification is sent, and nothing about followed tags appears on profiles, tag pages, search or link previews.
+- Deleting an account deletes its followed tags.

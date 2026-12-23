@@ -4065,3 +4065,186 @@ Post with a tag (F058, Part A, frontend only) and opaque notification ids (F062,
   - backend-dev: `migrations/0044_f062.sql` (new), `src/notifications.rs`, `src/routes/notifications.rs`, `src/cursor.rs` (doc comment), `tests/f062.rs` and `tests/f062/cost.rs` (new), the existing notification tests that assumed decimal ids, `backend/README.md`.
   - frontend-dev: `posts.ts`, `hashtags.ts`, `tags.ts`, `components/TagPosts.tsx`, `components/PostComposer.tsx`, `pages/ProfileSections.tsx`, `api/types.ts` (comment), `styles.css`, `index.ts`, `packages/ui/README.md` and tests.
   - desktop-dev: `src/__tests__/f058.desktop.test.tsx` (new).
+
+## F059 additions
+Follow tags. Spec: `docs/features/F059-follow-tags.md` (§ 0 is normative). Contract: API § F059 additions.
+
+**Scope and constraints:**
+- One migration, `0045_f059.sql` (`0041` is reserved by F060, `0042` is F054's, `0043` F047's, `0044` F062's). The next free number becomes `0046`.
+- Three endpoints, one rate-limit bucket (`Limit::TagFollow`), no new notification kind and no new crates.
+- No engine changes, no desktop source changes and no Tauri capability changes.
+- **`FEED_SQL` is byte-identical.** The tag source is a second statement merged in Rust.
+- Nothing here edits `routes/games.rs`, `src/net/` or the player (F060's areas). The `gamePublished` writer it extends lives in `src/activity.rs`.
+
+- **Migration `0045_f059.sql`** (verbatim, the whole file):
+  ```sql
+  -- F059: follow tags (docs/ARCHITECTURE.md § F059 additions).
+
+  -- 1. The tags a user follows. Private: read only by its owner (Settings, the feed). At most 50 per user, enforced by
+  --    the guarded insert in routes/tag_follows.rs. Removed with the user.
+  CREATE TABLE followed_tags (
+      user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      tag        TEXT NOT NULL CHECK (length(tag) BETWEEN 2 AND 24 AND tag = lower(tag)),
+      created_at TEXT NOT NULL,                                       -- RFC3339 millis Z
+      PRIMARY KEY (user_id, tag)                                      -- sqlite_autoindex_followed_tags_1: feed list, cap count, toggles
+  );
+
+  -- 2. One row per (feed event, tag) for the events a followed tag can bring into the feed: postCreated (the post's
+  --    post_tags, kept in sync on edit) and gamePublished (the game's game_tags at first publish). Written by
+  --    src/activity.rs and src/hashtags.rs; removed with the event. kind, actor_id and game_id copy the event's
+  --    columns (which never change), so the feed's per-tag scan reads idx_tag_activity_tag_id only.
+  --    NOTE: activity_events is now referenced. A future rebuild of activity_events must rebuild this table too
+  --    (dropping the parent with foreign keys on deletes every row here).
+  CREATE TABLE tag_activity (
+      activity_id INTEGER NOT NULL REFERENCES activity_events(id) ON DELETE CASCADE,
+      tag         TEXT NOT NULL,
+      kind        TEXT NOT NULL CHECK (kind IN ('postCreated', 'gamePublished')),
+      actor_id    TEXT NOT NULL,
+      game_id     TEXT,                                               -- gamePublished only
+      PRIMARY KEY (activity_id, tag)                                  -- sqlite_autoindex_tag_activity_1: cascade, edit sync
+  );
+  -- The feed's per-tag scan (newest event first, below the cursor), covering.
+  CREATE INDEX idx_tag_activity_tag_id ON tag_activity(tag, activity_id DESC, kind, actor_id, game_id);
+
+  -- 3. Backfill from the existing events.
+  INSERT OR IGNORE INTO tag_activity (activity_id, tag, kind, actor_id, game_id)
+  SELECT e.id, pt.tag, 'postCreated', e.actor_id, NULL
+  FROM activity_events e JOIN post_tags pt ON pt.post_id = e.post_id
+  WHERE e.kind = 'postCreated' AND e.post_id IS NOT NULL;
+  INSERT OR IGNORE INTO tag_activity (activity_id, tag, kind, actor_id, game_id)
+  SELECT e.id, gt.tag, 'gamePublished', e.actor_id, e.game_id
+  FROM activity_events e JOIN game_tags gt ON gt.game_id = e.game_id
+  WHERE e.kind = 'gamePublished';
+  ```
+- **Writers** (`src/activity.rs`, verbatim):
+  ```sql
+  -- record_game_published: its existing INSERT INTO activity_events … gains RETURNING id (the event id for ?1 below).
+
+  -- TAG_ACTIVITY_POST_FILL_SQL (?1 post id): after the postCreated insert (same savepoint), in
+  -- sync_post_tag_activity, and per post in hashtags::tag_batch.
+  INSERT OR IGNORE INTO tag_activity (activity_id, tag, kind, actor_id, game_id)
+  SELECT e.id, pt.tag, 'postCreated', e.actor_id, NULL
+  FROM activity_events e INDEXED BY idx_activity_post
+  CROSS JOIN post_tags pt INDEXED BY sqlite_autoindex_post_tags_1
+  WHERE e.post_id = ?1 AND e.kind = 'postCreated' AND pt.post_id = e.post_id;
+
+  -- TAG_ACTIVITY_POST_CLEAR_SQL (?1 post id): sync_post_tag_activity runs it before FILL.
+  DELETE FROM tag_activity WHERE activity_id IN (
+    SELECT id FROM activity_events INDEXED BY idx_activity_post
+    WHERE post_id = ?1 AND kind = 'postCreated');
+
+  -- TAG_ACTIVITY_GAME_SQL (?1 the new event id, ?2 owner id, ?3 game id): after the gamePublished insert.
+  INSERT OR IGNORE INTO tag_activity (activity_id, tag, kind, actor_id, game_id)
+  SELECT ?1, gt.tag, 'gamePublished', ?2, ?3
+  FROM game_tags gt INDEXED BY sqlite_autoindex_game_tags_1
+  WHERE gt.game_id = ?3;
+  ```
+  - `record_post_created` and `record_game_published` stay best effort: a failure rolls back the event and its rows (the nested transaction), and is logged.
+  - `hashtags::restore_for_edit` (the post edit transaction) runs `sync_post_tag_activity` (CLEAR, then FILL) after `store`. `hashtags::tag_batch` runs FILL for each post it tags, in its transaction. `routes/posts.rs` and `routes/games.rs` are unchanged: both games call sites already write `game_tags` before `record_game_published`, in the same transaction.
+  - Game tag edits after publication don't touch `tag_activity`. The feed checks `game_tags` at read time.
+- **Tag follows** (`src/routes/tag_follows.rs`, verbatim):
+  ```sql
+  -- TAG_FOLLOW_EXISTS_SQL
+  SELECT 1 FROM followed_tags WHERE user_id = ?1 AND tag = ?2;
+
+  -- TAG_FOLLOW_INSERT_SQL (?1 user, ?2 tag, ?3 now, ?4 FOLLOWED_TAGS_MAX = 50): 0 rows = already there or at the cap
+  INSERT INTO followed_tags (user_id, tag, created_at)
+  SELECT ?1, ?2, ?3
+  WHERE (SELECT COUNT(*) FROM followed_tags WHERE user_id = ?1) < ?4
+  ON CONFLICT (user_id, tag) DO NOTHING;
+
+  -- TAG_FOLLOW_DELETE_SQL
+  DELETE FROM followed_tags WHERE user_id = ?1 AND tag = ?2;
+
+  -- FOLLOWED_TAGS_LIST_SQL (GET /api/users/me/followed-tags)
+  SELECT tag, created_at FROM followed_tags WHERE user_id = ?1 ORDER BY created_at DESC, tag ASC;
+  ```
+  - PUT: EXISTS → 200. Otherwise INSERT: 1 row → 200. 0 rows → EXISTS again (a concurrent PUT) → 200, else 422 for the cap.
+- **Feed** (`src/routes/feed.rs`):
+  ```sql
+  -- FOLLOWED_TAGS_OF_SQL (?1 viewer)
+  SELECT tag FROM followed_tags WHERE user_id = ?1 ORDER BY tag;
+  ```
+  `feed_tags_sql(arms)`, verbatim, with `{ARMS}` = `arms` copies of the arm below joined by `UNION ALL`, where arm `k` (0-based) uses `?{5+k}`:
+  ```sql
+  -- binds: ?1 viewer, ?2 cursor (exclusive, nullable), ?3 limit + 1, ?4 feed_tag_kinds(kinds) as a JSON list,
+  --        ?5 … ?{4+arms} the followed tags in tag order, padded with '' up to the bucket size.
+  WITH picked(id, tag) AS (
+    SELECT id, MIN(tag) FROM ( {ARMS} )
+    GROUP BY id ORDER BY id DESC LIMIT ?3
+  )
+  SELECT e.id, e.kind, e.game_id, e.version, e.score, e.first_score, e.ach_id,
+    e.ach_count, e.created_at, COALESCE(e.from_version, e.version) AS from_version,
+    e.collection_id, e.game_ids, e.day, e.post_id,
+    0 AS followed,
+    a.name AS a_name, a.description AS a_description, a.icon AS a_icon,
+    u.id AS u_id, u.username AS u_username, u.display_name AS u_display_name,
+    u.avatar_ext AS u_avatar_ext, u.avatar_version AS u_avatar_version,
+    p.tag AS via_tag
+  FROM picked p
+  CROSS JOIN activity_events e ON e.id = p.id
+  CROSS JOIN users u ON u.id = e.actor_id
+  LEFT JOIN achievements a ON a.game_id = e.game_id AND a.ach_id = e.ach_id
+  ORDER BY e.id DESC LIMIT ?3
+
+  -- one arm (here for ?5)
+  SELECT id, tag FROM (
+    SELECT t.activity_id AS id, t.tag AS tag
+    FROM tag_activity t INDEXED BY idx_tag_activity_tag_id
+    WHERE t.tag = ?5
+      AND t.activity_id < COALESCE(?2, 9223372036854775807)
+      AND t.kind IN (SELECT value FROM json_each(?4))
+      AND t.actor_id <> ?1
+      AND NOT EXISTS (SELECT 1 FROM user_blocks b1 INDEXED BY sqlite_autoindex_user_blocks_1
+                      WHERE b1.blocker_id = ?1 AND b1.blocked_id = t.actor_id)
+      AND NOT EXISTS (SELECT 1 FROM user_blocks b2 INDEXED BY sqlite_autoindex_user_blocks_1
+                      WHERE b2.blocker_id = t.actor_id AND b2.blocked_id = ?1)
+      AND (t.game_id IS NULL OR (
+            EXISTS (SELECT 1 FROM games g WHERE g.id = t.game_id AND g.published = 1)
+            AND EXISTS (SELECT 1 FROM game_tags gt INDEXED BY sqlite_autoindex_game_tags_1
+                        WHERE gt.game_id = t.game_id AND gt.tag = t.tag)))
+    ORDER BY t.activity_id DESC LIMIT ?3)
+  ```
+  - The outer column list is `FEED_SQL`'s, with `0 AS followed` and the extra `via_tag`. A unit test asserts that `FEED_SQL` contains the column list from `e.id, e.kind` to `u.avatar_version AS u_avatar_version` unchanged, apart from the `followed` expression, so the row readers work on both.
+  - **Buckets:** `arms = feed_tag_arms(n)`, the smallest of `1, 2, 4, 8, 16, 32, 50` that is ≥ `n` (`n` ≤ 50 by the cap). The padding tag `''` can't exist (the `followed_tags` CHECK, and no game or post tag is empty), so each padded arm is one empty seek. At most 7 statement variants are prepared.
+  - **When it runs:** `feed_tag_kinds(kinds)` (the requested kinds ∩ `[gamePublished, postCreated]`, in `KINDS` order) isn't empty, **and** `FOLLOWED_TAGS_OF_SQL` returns at least one tag. Otherwise `get_feed` does exactly what it does on main.
+  - **Merge:** `merge_feed_rows(main = FEED_SQL rows, tags = the rows above)`, both newest first: merged by event id descending, the `FEED_SQL` row kept on equal ids, then truncated to `limit + 1`. `has_more`, the page slice and `nextCursor` (the last row's id) follow the existing code on the merged rows. Rows only from `tags` get `reason = "tag"`, `tag = via_tag`; all others keep the existing reason and `tag = None`.
+  - **Exactness:** each arm and each `FEED_SQL` branch yields its newest `limit + 1` rows below the cursor, after all of its filters. So the merged top `limit + 1` is the feed's top `limit + 1`.
+  - **Cost:** at most `n × (limit + 1)` passing index rows (2,550 at 50 tags and `limit=50`), each with two `user_blocks` primary-key probes, plus a `games` and a `game_tags` primary-key probe for game rows. Failing rows (blocked or own) are read and skipped, so a tag dominated by blocked authors reads further. The cost test has a case for it. The join and the batches run on `limit + 1` rows only.
+- **Plan test** `tests/f059.rs` `f059_query_plans_with_statistics` (populate, `analyze_full`, connections opened before and after `ANALYZE`, real binds):
+  - `feed_tags_sql(1)` and `feed_tags_sql(50)`, first page and a deep cursor:
+    - every arm reads `SEARCH t USING COVERING INDEX idx_tag_activity_tag_id (tag=? AND activity_id<?)`;
+    - the block probes use `sqlite_autoindex_user_blocks_1 (blocker_id=? AND blocked_id=?)`, and `game_tags` uses `sqlite_autoindex_game_tags_1 (game_id=? AND tag=?)`;
+    - `games`, `activity_events` and `users` are searched by primary key;
+    - there's no `SCAN` of `tag_activity`, `activity_events`, `games`, `game_tags`, `user_blocks` or `users`;
+    - the count of `TEMP B-TREE` lines is equal for 1 and 50 arms and at most 2.
+  - `FOLLOWED_TAGS_OF_SQL`: `SEARCH followed_tags USING COVERING INDEX sqlite_autoindex_followed_tags_1 (user_id=?)`, no `TEMP B-TREE`.
+  - `FOLLOWED_TAGS_LIST_SQL`: `(user_id=?)` on the same index. A `TEMP B-TREE FOR ORDER BY` is allowed (at most 50 rows).
+  - `TAG_FOLLOW_INSERT_SQL`'s count: `(user_id=?)` on the same index.
+  - `TAG_ACTIVITY_POST_CLEAR_SQL`: `idx_activity_post (post_id=?)` and `sqlite_autoindex_tag_activity_1 (activity_id=?)`.
+  - `TAG_ACTIVITY_POST_FILL_SQL`: `idx_activity_post (post_id=?)` and `sqlite_autoindex_post_tags_1 (post_id=?)`.
+  - `TAG_ACTIVITY_GAME_SQL`: `sqlite_autoindex_game_tags_1 (game_id=?)`.
+  - `FEED_SQL` is covered by the unchanged `tests/review2.rs` `n1_feed_plan_is_index_driven` and `tests/f049.rs` `feed_statement_equals_the_f046_statement`.
+- **Cost test** `f059_cost` (`#[ignore]`, `tests/f059/cost.rs`):
+  - the `f054_cost` scale, plus the timed backfill, 50 followed tags for mia (5,000 follows) and for a follow-nobody viewer, and a one-tag viewer whose newest 2,000 tag posts are blocked;
+  - the F049 method (`F059_BASELINE=1`);
+  - absolute median budgets (spec § 6): the existing `feed limit 50` row stays at 60 ms; mia with 50 tags ≤ 75 ms; the tag statement alone ≤ 12 ms; the backfill replay ≤ 15 s;
+  - the hand-off prints the no-tags feed's baseline and after medians side by side (spec § 6 "No slower" rule).
+- **UI** (`@webgame/ui`):
+  - `api/types.ts`: `FeedItem.reason` adds `"tag"`; `FeedItem.tag`; `TagFollowResponse`, `FollowedTag`, `FollowedTagsResponse`.
+  - `api/client.ts`: `setTagFollowing`, `getFollowedTags`.
+  - `followedTags.ts` (new): constants, texts, `isValidFollowedTag`.
+  - `components/FollowTag.tsx` (new): `FollowedTagsProvider` (mounted in `WebGameProviders` inside `FollowProvider`; lazy load, reset per user), `useFollowedTags`, `FollowTagButton`.
+  - `components/FollowedTags.tsx` (new): the Settings panel `section#pf-followed-tags`.
+  - `pages/TagPage.tsx`: the header actions.
+  - `pages/SettingsPage.tsx`: the panel, and its `SETTINGS_SECTIONS` entry.
+  - `components/FeedItem.tsx`: the `From #{tag}` chip, and `fromTag` for posts.
+  - `components/PostCard.tsx`: `fromTag` (`p.pf-post__context`).
+  - `pages/FeedPage.tsx`: texts; `Load more` uses `aria-disabled` while busy (DESIGN G14 closed).
+  - `hashtags.ts`: the Help sentence.
+  - `styles.css` and `index.ts`.
+- **Desktop:** no source changes. `f059.desktop.test.tsx` (new) checks the tag page button, the Settings panel, the feed labels and the signed-out login redirect against the configured server.
+- **Ownership:**
+  - backend-dev: `migrations/0045_f059.sql` (new), `src/activity.rs`, `src/hashtags.rs`, `src/routes/tag_follows.rs` (new), `src/routes/mod.rs`, `src/routes/feed.rs` (new items only; `FEED_SQL` untouched), `src/ratelimit.rs`, `tests/f059.rs` and `tests/f059/cost.rs` (new), feed tests that compare whole items (`"tag": null`), `backend/README.md`.
+  - frontend-dev: the UI files above, `WebGameApp.tsx`, `packages/ui/README.md` and tests.
+  - desktop-dev: `src/__tests__/f059.desktop.test.tsx` (new).
