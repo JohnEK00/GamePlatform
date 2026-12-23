@@ -3,6 +3,8 @@
 //! game tags), then the migration's two backfill `INSERT`s (timed), then three viewers: mia
 //! (`u000000`: 5,000 follows, 1,000 blocks) and tia (follows nobody) with the same 50 followed
 //! tags, and bea, who follows only `puzzle` and blocked the authors of its newest 2,000 posts.
+//! Review 20 M1 adds the feed's Games tab (`kinds=gamePublished,gameUpdated`): for tia and bea
+//! while the followed tags carry almost no games, then for tia once about 600 games carry them.
 //!
 //! The F049 method: medians of [`RUNS`] runs after [`WARMUPS`] warm-ups (the first warm-up is
 //! the cold column); the rate limiter is off in tests (`Config::for_data_dir`), so it never
@@ -36,6 +38,9 @@ pub const RUNS: usize = 50;
 /// The kinds a followed tag brings in (`feed_tag_kinds` of every kind).
 const TAG_KINDS: &str = r#"["gamePublished","postCreated"]"#;
 
+/// Review 20 M1: the feed's Games tab (`FeedPage`'s `games` kinds).
+const GAMES_TAB: &str = "/api/feed?limit=20&kinds=gamePublished,gameUpdated";
+
 /// The spec § 6 budgets (median, absolute; no ratio of the baseline). The feed cost round
 /// (ARCHITECTURE § Feed cost round) tightened the first, third and fourth from 60, 15 and 80 ms
 /// to about 1.5× its medians (7.0, 3.9 and 15.4 ms).
@@ -49,6 +54,12 @@ fn budget_of(label: &str) -> Option<Duration> {
         "feed limit 20 (tia, 50 tags)" => ms(15.0),
         "feed limit 20 cursor 10,000 deep (tia)" => ms(15.0),
         "feed limit 20 kinds=postCreated (tia)" => ms(15.0),
+        // Review 20 M1 (the Games tab): about 2× the medians after the fix (2.47, 3.14, 0.74
+        // and 3.47 ms; before it 8.45, 6.46, 3.16 and 4.21 ms).
+        "feed_tag_games_sql(50) (mia, limit + 1 = 51)" => ms(5.0),
+        "feed limit 20 kinds=gamePublished,gameUpdated (tia)" => ms(6.0),
+        "feed limit 20 kinds=gamePublished,gameUpdated (bea)" => ms(1.5),
+        "feed limit 20 kinds=gamePublished,gameUpdated (tia, 600 tagged games)" => ms(7.0),
         "feed limit 20 (bea: one tag, newest 2,000 blocked)" => ms(25.0),
         "PUT tag follow (new, at 49)" => ms(5.0),
         "DELETE tag follow" => ms(5.0),
@@ -353,6 +364,14 @@ async fn f059_cost() {
         let (s, n) = measure_sql(&mut conn, &sql, &binds).await;
         assert_eq!(n, 51);
         rows.push(("feed_tags_sql(50) (mia, limit + 1 = 51)", s));
+        // The followed tags carry almost no games here (the f054 game tags are `p…`/`x…`), so
+        // each arm finds at most a few game rows: the worst case for a seek that can't skip the
+        // tag's posts.
+        let (sql, binds) = tag_games_sql(50, MIA, &tags);
+        let (s, n) = measure_sql(&mut conn, &sql, &binds).await;
+        println!("feed_tag_games_sql(50) (mia): {n} rows");
+        assert!(n <= 51);
+        rows.push(("feed_tag_games_sql(50) (mia, limit + 1 = 51)", s));
         drop(conn);
 
         let (s, v) = measure(
@@ -415,6 +434,25 @@ async fn f059_cost() {
         assert_eq!(items_of(&v).len(), 20);
         assert!(items_of(&v).iter().all(|i| i["kind"] == "postCreated"));
         rows.push(("feed limit 20 kinds=postCreated (tia)", s));
+        // Review 20 M1: the feed's Games tab (few tagged games: every post row of the 50 tags
+        // lies above them).
+        let (s, v) = measure(
+            &router,
+            &state,
+            Method::GET,
+            GAMES_TAB,
+            &tia,
+            StatusCode::OK,
+        )
+        .await;
+        println!("Games tab (tia): items {}", items_of(&v).len());
+        assert!(!items_of(&v).is_empty());
+        assert!(
+            items_of(&v)
+                .iter()
+                .all(|i| i["kind"] == "gamePublished" && i["reason"] == "tag")
+        );
+        rows.push(("feed limit 20 kinds=gamePublished,gameUpdated (tia)", s));
 
         // bea: `puzzle` only, and blocks of the authors of its newest 2,000 posts.
         exec_db(
@@ -463,6 +501,23 @@ async fn f059_cost() {
                 .all(|i| i["reason"] == "tag" && i["tag"] == "puzzle")
         );
         rows.push(("feed limit 20 (bea: one tag, newest 2,000 blocked)", s));
+        let (s, v) = measure(
+            &router,
+            &state,
+            Method::GET,
+            GAMES_TAB,
+            &bea,
+            StatusCode::OK,
+        )
+        .await;
+        println!("Games tab (bea): items {}", items_of(&v).len());
+        assert!(!items_of(&v).is_empty());
+        assert!(
+            items_of(&v).iter().all(|i| i["kind"] == "gamePublished"
+                && i["reason"] == "tag"
+                && i["tag"] == "puzzle")
+        );
+        rows.push(("feed limit 20 kinds=gamePublished,gameUpdated (bea)", s));
 
         // PUT a new tag at 49 and DELETE it again, alternating (each timed).
         exec_db(
@@ -555,6 +610,50 @@ async fn f059_cost() {
     }
     rows.push(("record_game_published (8 tags)", stats(cold, &runs)));
 
+    // Review 20 M1: the Games tab again once about 600 published games, spread over the
+    // history, carry one followed tag each (`pt1`–`pt49`, `puzzle`) with their first-publish
+    // `tag_activity` rows. Measured after every other feed row, so those are unaffected.
+    if f059 {
+        exec_db(
+            db,
+            "INSERT OR IGNORE INTO game_tags (game_id, tag, position) \
+             SELECT game_id, CASE WHEN k % 50 = 0 THEN 'puzzle' ELSE 'pt' || (k % 50) END, 23 \
+             FROM (SELECT e.game_id, ROW_NUMBER() OVER (ORDER BY e.id) AS k \
+                   FROM activity_events e JOIN games g ON g.id = e.game_id \
+                   WHERE e.kind = 'gamePublished' AND g.published = 1) \
+             WHERE k % 45 = 0; \
+             INSERT OR IGNORE INTO tag_activity (activity_id, tag, kind, actor_id, game_id) \
+             SELECT e.id, gt.tag, 'gamePublished', e.actor_id, e.game_id \
+             FROM game_tags gt JOIN activity_events e ON e.game_id = gt.game_id \
+             WHERE gt.position = 23 AND e.kind = 'gamePublished'",
+        )
+        .await;
+        let games = count_db(db, "SELECT COUNT(*) FROM game_tags WHERE position = 23").await;
+        let (s, v) = measure(
+            &router,
+            &state,
+            Method::GET,
+            GAMES_TAB,
+            &tia,
+            StatusCode::OK,
+        )
+        .await;
+        println!(
+            "Games tab (tia, {games} tagged games): items {}",
+            items_of(&v).len()
+        );
+        assert_eq!(items_of(&v).len(), 20);
+        assert!(
+            items_of(&v)
+                .iter()
+                .all(|i| i["kind"] == "gamePublished" && i["reason"] == "tag")
+        );
+        rows.push((
+            "feed limit 20 kinds=gamePublished,gameUpdated (tia, 600 tagged games)",
+            s,
+        ));
+    }
+
     // The migration backfill replay: every row deleted, both INSERTs timed once.
     let mut replay = None;
     if f059 {
@@ -642,6 +741,17 @@ fn followed_tags_of_sql() -> &'static str {
 
 fn tags_sql(arms: usize) -> String {
     webgame_server::routes::feed::feed_tags_sql(arms)
+}
+
+/// Review 20 M1: the game-only tag statement for `viewer` and `tags`, first page, with its
+/// binds (no kinds list).
+fn tag_games_sql<'a>(arms: usize, viewer: &'a str, tags: &'a [String]) -> (String, Vec<B<'a>>) {
+    let mut binds = vec![B::S(viewer), B::Null, B::I(51)];
+    binds.extend(tags.iter().map(|t| B::S(t)));
+    (
+        webgame_server::routes::feed::feed_tag_games_sql(arms),
+        binds,
+    )
 }
 
 /// The migration's two backfill `INSERT`s, verbatim from the file.

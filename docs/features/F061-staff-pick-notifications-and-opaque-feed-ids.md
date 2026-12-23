@@ -24,7 +24,7 @@ Contracts:
 
 Depends on: F007/F018 (notifications, settings, mutes, group dedupe and withdrawal), F047 (home picks), F002/F059 (the feed and both feed statements), the feed cost round (`9ecfef2`), and F062 (the opaque-id precedent). All shipped.
 
-**Migration: `0047_f061_f063.sql`.** `0041` is reserved by F060 (in flight in another session), `0042`–`0046` are taken. The next free number becomes `0048`.
+**Migration: `0047_f061_f063.sql`.** `0041` is reserved by F060 (in flight in another session), `0042`–`0046` are taken. `0048_tag_activity_kind.sql` is the review 20 M1 fix (applied out of order after `0047` on databases that already have it; sqlx applies by version). The next free number becomes `0049`.
 
 **Why this pair, and why it is M and not more:**
 - F061 is the creator-facing half of F047: the platform promotes someone's work and today they never find out. It's small: one kind, one setting and a hook in one handler.
@@ -159,7 +159,7 @@ Tests assert the texts, formats, orders and statuses below verbatim. Texts use t
 ## 4. Per-area tasks
 
 ### backend-dev (`backend/**`)
-1. **Migration** `migrations/0047_f061_f063.sql`: copy ARCHITECTURE § F061 + F063 "Migration" verbatim. Never edit `0001`–`0046`. `0041_f060.sql` may be absent: use `0047` anyway (sqlx applies by version, and gaps are fine).
+1. **Migration** `migrations/0047_f061_f063.sql`: copy ARCHITECTURE § F061 + F063 "Migration" verbatim. Never edit `0001`–`0046` or `0048`. `0041_f060.sql` may be absent: use `0047` anyway (sqlx applies by version, and gaps are fine).
 2. **Part A, `src/notifications.rs`:**
    - `Kind::HomePicked` (`"homePicked"`, setting column `home_picks`), appended to `Kind::ALL` (13 kinds). Every exhaustive `match` gains the arm (`target_of` → `None`, `thread_id` → `None`, `path` → `"/"`).
    - `notify` and `notify_pool`: the early return becomes `if n.recipient_id == n.actor_id && n.kind != Kind::HomePicked`. Document the platform-kind rule (§ 0.3) on `Kind::HomePicked`.
@@ -178,7 +178,7 @@ Tests assert the texts, formats, orders and statuses below verbatim. Texts use t
    - The cursor goes through `parse_feed_cursor`. `Opaque(id)` → `Some(id)`. `Legacy(n)` → `Some(n.min(cap))` with `cap = maxEventId + 1` from `FEED_LEGACY_CAP_SQL` (a missing row → 400 `cursor is invalid`).
    - `FeedItem.id = key.encode(id)` at both item constructors. `next_cursor = key.encode(last row id)`.
    - Remove `parse_cursor` (or keep it private and unused only if a test needs it; say which in the hand-off).
-   - **`FEED_SQL`, `feed_tags_sql`, `feed_tag_arm`, `merge_feed_rows`, `with_ids` and `feed_tag_rows` are not edited.** The diff of `routes/feed.rs` touches only the cursor parse, the two `id:` fields, `next_cursor`, imports and doc comments. Say so in the hand-off, with the diff stat.
+   - **`FEED_SQL`, `feed_tags_sql`, `feed_tag_games_sql`, `feed_tag_arm`, `feed_tag_game_arm`, `merge_feed_rows`, `with_ids` and `feed_tag_rows` are not edited** (as of the review 20 M1 fix). The diff of `routes/feed.rs` touches only the cursor parse, the two `id:` fields, `next_cursor`, imports and doc comments. Say so in the hand-off, with the diff stat.
    - The `FeedItem.id` doc comment: "F063: 40 lowercase hex characters, the keyed encoding of the event id (`feed_ids`); never the rowid."
 7. **Existing tests:** update every assertion that parses `FeedItem.id` or `nextCursor` as an integer, compares them numerically, or sends a made-up decimal cursor expecting a page. Expect: `tests/f002.rs` (paging test; the invalid-cursor list gains the new message), `f004`, `f015`, `f021`, `f030`, `f031`, `f036`, `f038`, `f040`, `f042`, `f046`, `f049`, `f053`, `f055`, `f059` and `review2` where they do.
    - Where a test needs the internal order, compare against the expected item sequence, or decode with `feed_ids::FeedIdKey::from_secret(<the test server's secret>)`.
@@ -316,7 +316,7 @@ None. Not dispatched.
   - with `max_event_id = 0`, any legacy cursor returns an empty page.
 - **Errors:** a tampered token, a token from a server with another `JWT_SECRET`, uppercase hex, `0`, `-5` and `abc` → 400 `bad_request` `cursor is invalid`.
 - **Key:** two servers with the same `JWT_SECRET` on the same database give the same ids. A server with another secret gives different ids, and rejects the first server's cursor.
-- **Statements unchanged:** a unit test in `routes/feed.rs` asserts that `FEED_SQL` and `feed_tags_sql(1)`, `(8)` and `(50)` equal their text at `9ecfef2`. Record a SHA-256 of each from the unmodified file before editing, and assert it. The four feed plan tests pass unedited (§ 4, task 7).
+- **Statements unchanged:** a unit test in `routes/feed.rs` asserts that `FEED_SQL`, `feed_tags_sql(1)`, `(8)` and `(50)`, and `feed_tag_games_sql(1)`, `(8)` and `(50)` equal their text after the review 20 M1 fix (migration `0048_tag_activity_kind.sql`; `FEED_SQL` and `feed_tags_sql` are byte-identical to `9ecfef2`, and `feed_tag_games_sql` is new). Record a SHA-256 of each from the unmodified file before editing, and assert it. The four feed plan tests pass unedited (§ 4, task 7).
 - **Legacy cap plan:** `FEED_LEGACY_CAP_SQL` → `SEARCH feed_legacy_cursor USING INTEGER PRIMARY KEY (rowid=?)`.
 
 ### Cost (`tests/f063/cost.rs`, `#[ignore]`, release, the F049 method, medians)
@@ -330,7 +330,8 @@ None. Not dispatched.
 | `f059_cost` feed limit 50, mia, 50 followed tags (unchanged) | ≤ 32 ms |
 | `f059_cost` feed limit 20, tia, cursor 10,000 deep (now an opaque cursor; unchanged) | ≤ 15 ms |
 
-- **No slower rule:** in the hand-off, report baseline (`main` `9ecfef2` from `git archive`) and after medians, from the same session, for the five feed rows. Each after median must be within **+1.0 ms or +15%, whichever is larger,** of its baseline.
+- **Also re-run (review 20 M1 rows, budgets unchanged):** `f059_cost` `feed_tag_games_sql(50)` and the two `kinds=gamePublished,gameUpdated` (Games tab) rows.
+- **No slower rule:** in the hand-off, report baseline (`main` with the review 20 M1 fix, from `git archive`) and after medians, from the same session, for the five feed rows. Each after median must be within **+1.0 ms or +15%, whichever is larger,** of its baseline.
 - The `f059_cost` deep-cursor row binds a decimal event id today. Convert it to `key.encode(id)` through the HTTP path, or call the statement with the decoded id, and say which.
 
 ### Frontend (vitest, `packages/ui/src/__tests__/`)

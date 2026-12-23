@@ -249,7 +249,7 @@ type FeedItem = {
   kind: FeedItemKind;
   actor: UserRef;                 // the game owner for gamePublished/gameUpdated; the player otherwise
   game: GameSummary;
-  reason: "following" | "favorite";   // "favorite": shown only because the viewer favorited the game (gamePublished/gameUpdated only)
+  reason: "following" | "favorite";   // "favorite": shown only because the viewer favorited the game (gamePublished/gameUpdated only). F059: or "tag" (postCreated/gamePublished shown only through a followed tag; see § F059 additions)
   createdAt: string;              // RFC3339 UTC; for coalesced items, the latest occurrence
   version: number | null;         // gamePublished/gameUpdated: the game version at event time; else null
   score: {                        // personalBest only; else null
@@ -1866,7 +1866,8 @@ type FeedItem = {
   game: GameSummary | null;            // F030: null for postCreated (its attachment is in post); a GameSummary for every other kind
   post: Post | null;                   // F030: postCreated only; null for every other kind. Older servers omit it (treat as null).
 }
-// For postCreated: actor = the post author; reason = "following" (always); createdAt = post.createdAt;
+// For postCreated: actor = the post author; reason = "following", or since F059 "tag" when only a followed tag
+// brings the post in (§ F059 additions); createdAt = post.createdAt;
 // version, score, achievement, update, collection and screenshots are null.
 
 type ProfileStats = {

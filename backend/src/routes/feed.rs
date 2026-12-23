@@ -344,13 +344,42 @@ fn feed_tag_arm(param: usize) -> String {
     )
 }
 
+/// One arm of [`feed_tag_games_sql`] for the tag bound at `?{param}` (review 20 M1): the arm of
+/// [`feed_tags_sql`] on the partial index `idx_tag_activity_game` (`gamePublished` rows only),
+/// with the kind filter as the index's literal `t.kind = 'gamePublished'` instead of `?4`. The
+/// other filters are the same text.
+fn feed_tag_game_arm(param: usize) -> String {
+    format!(
+        "SELECT t.activity_id AS id
+    FROM tag_activity t INDEXED BY idx_tag_activity_game
+    WHERE t.tag = ?{param}
+      AND t.kind = 'gamePublished'
+      AND t.activity_id < COALESCE(?2, 9223372036854775807)
+      AND t.actor_id <> ?1
+      AND NOT EXISTS (SELECT 1 FROM user_blocks b1 INDEXED BY sqlite_autoindex_user_blocks_1
+                      WHERE b1.blocker_id = ?1 AND b1.blocked_id = t.actor_id)
+      AND NOT EXISTS (SELECT 1 FROM user_blocks b2 INDEXED BY sqlite_autoindex_user_blocks_1
+                      WHERE b2.blocker_id = t.actor_id AND b2.blocked_id = ?1)
+      AND (t.game_id IS NULL OR (
+            EXISTS (SELECT 1 FROM games g WHERE g.id = t.game_id AND g.published = 1)
+            AND EXISTS (SELECT 1 FROM game_tags gt INDEXED BY sqlite_autoindex_game_tags_1
+                        WHERE gt.game_id = t.game_id AND gt.tag = t.tag)))"
+    )
+}
+
 /// F059 tag source (ARCHITECTURE § Feed cost round, verbatim): one arm per followed tag, each
 /// scanning `idx_tag_activity_tag_id` for its tag below the cursor, newest first, with every
 /// § 0.1 filter inside the arm. The arms are one `UNION` compound ordered by id descending with
 /// `LIMIT ?3`: SQLite merges the arms (`MERGE (UNION)`), pulling each arm's rows only as the
 /// merge needs them, de-duplicating ids as it goes and stopping at the `limit + 1`th distinct
-/// id, so about `limit + 1 + arms` rows are filtered instead of up to `arms · (limit + 1)`. The
-/// picked ids are joined with [`FEED_SQL`]'s outer columns (`0 AS followed`), and `via_tag` is
+/// id. So the arms deliver about `limit + 1` passing rows plus one look-ahead row per arm,
+/// instead of up to `arms · (limit + 1)`. The index rows read are those plus every row an arm
+/// rejects on the way: the viewer's own and blocked authors' events, games no longer
+/// published or no longer carrying the tag, and rows of a kind not in `?4`. The last are the
+/// tag's `gamePublished` rows when only `postCreated` is requested (a tag has far fewer games
+/// than posts); a request without `postCreated` uses [`feed_tag_games_sql`] instead, which
+/// never reads post rows (review 20 M1). The picked ids are joined with [`FEED_SQL`]'s outer
+/// columns (`0 AS followed`), and `via_tag` is
 /// the event's first followed tag in byte order whose arm accepts it (`MIN(tag)` over its
 /// `tag_activity` rows with a followed tag that the game, for a game event, still carries; the
 /// other § 0.1 filters are the event's own, the same in every arm). Only the number of arms (a
@@ -358,12 +387,31 @@ fn feed_tag_arm(param: usize) -> String {
 /// Binds: ?1 viewer, ?2 cursor (exclusive, nullable), ?3 limit + 1, ?4 [`feed_tag_kinds`] as a
 /// JSON list, ?5 … ?{4+arms} the followed tags in tag order, padded with `''` up to `arms`.
 pub fn feed_tags_sql(arms: usize) -> String {
+    feed_tags_compound(arms, 5, feed_tag_arm)
+}
+
+/// Review 20 M1: [`feed_tags_sql`] for a request whose [`feed_tag_kinds`] is exactly
+/// `["gamePublished"]` (the feed's Games tab, `kinds=gamePublished,gameUpdated`). Each arm
+/// seeks the partial index `idx_tag_activity_game (tag, activity_id DESC, actor_id, game_id)
+/// WHERE kind = 'gamePublished'` (migration `0048_tag_activity_kind.sql`), so it reads only
+/// its tag's game rows; on `idx_tag_activity_tag_id` it walked every post row of the tag
+/// below the cursor first. Same rows, columns, merge and `via_tag` as [`feed_tags_sql`] with
+/// `?4 = ["gamePublished"]`.
+/// Binds: ?1 viewer, ?2 cursor (exclusive, nullable), ?3 limit + 1, ?4 … ?{3+arms} the
+/// followed tags in tag order, padded with `''` up to `arms` (no kinds list).
+pub fn feed_tag_games_sql(arms: usize) -> String {
+    feed_tags_compound(arms, 4, feed_tag_game_arm)
+}
+
+/// The statement of [`feed_tags_sql`] and [`feed_tag_games_sql`]: `arms` copies of `arm`, the
+/// first tag bound at `?{first}`.
+fn feed_tags_compound(arms: usize, first: usize, arm: fn(usize) -> String) -> String {
     let tags = (0..arms)
-        .map(|k| format!("?{}", 5 + k))
+        .map(|k| format!("?{}", first + k))
         .collect::<Vec<_>>()
         .join(", ");
     let arms = (0..arms)
-        .map(|k| feed_tag_arm(5 + k))
+        .map(|k| arm(first + k))
         .collect::<Vec<_>>()
         .join("\n  UNION\n  ");
     format!(
@@ -459,12 +507,17 @@ async fn feed_tag_rows(
         return Ok(None);
     }
     let arms = feed_tag_arms(tags.len());
-    let sql = feed_tags_sql(arms);
-    let mut q = sqlx::query(&sql)
-        .bind(viewer)
-        .bind(cursor)
-        .bind(limit + 1)
-        .bind(json_list(&tag_kinds)?);
+    // Review 20 M1: without `postCreated`, the arms seek the game-only partial index.
+    let games_only = tag_kinds == [KIND_GAME_PUBLISHED];
+    let sql = if games_only {
+        feed_tag_games_sql(arms)
+    } else {
+        feed_tags_sql(arms)
+    };
+    let mut q = sqlx::query(&sql).bind(viewer).bind(cursor).bind(limit + 1);
+    if !games_only {
+        q = q.bind(json_list(&tag_kinds)?);
+    }
     for k in 0..arms {
         q = q.bind(tags.get(k).map_or("", String::as_str));
     }
@@ -1072,6 +1125,63 @@ mod tests {
                 .join(", ");
             assert!(sql.contains(&format!("+v.tag IN ({list})")), "{n}");
             assert!(!sql.contains(&format!("?{}", 5 + n)), "{n}");
+        }
+    }
+
+    /// Review 20 M1: the game-only statement is the same statement with each arm on the
+    /// partial index, the literal kind instead of `?4`, and the tags from `?4`.
+    #[test]
+    fn review20_feed_tag_games_sql_arms_and_binds() {
+        let game_arm = |p: usize| {
+            feed_tag_arm(p)
+                .replace(
+                    "INDEXED BY idx_tag_activity_tag_id",
+                    "INDEXED BY idx_tag_activity_game",
+                )
+                .replace(
+                    "\n      AND t.activity_id < COALESCE(?2, 9223372036854775807)\n      \
+                     AND t.kind IN (SELECT value FROM json_each(?4))",
+                    "\n      AND t.kind = 'gamePublished'\n      \
+                     AND t.activity_id < COALESCE(?2, 9223372036854775807)",
+                )
+        };
+        for p in [4, 5, 53] {
+            assert_eq!(feed_tag_game_arm(p), game_arm(p), "{p}");
+        }
+        for n in FEED_TAG_ARM_BUCKETS {
+            let sql = feed_tag_games_sql(n);
+            assert_eq!(
+                sql.matches("INDEXED BY idx_tag_activity_game\n").count(),
+                n,
+                "{n}"
+            );
+            assert!(!sql.contains("idx_tag_activity_tag_id"), "{n}");
+            assert!(!sql.contains("json_each"), "{n}");
+            assert_eq!(sql.matches("t.kind = 'gamePublished'").count(), n, "{n}");
+            for k in 4..=3 + n {
+                assert_eq!(
+                    sql.matches(&format!("t.tag = ?{k}\n")).count(),
+                    1,
+                    "{n}: ?{k}"
+                );
+            }
+            let list = (4..=3 + n)
+                .map(|k| format!("?{k}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            assert!(sql.contains(&format!("+v.tag IN ({list})")), "{n}");
+            assert!(!sql.contains(&format!("?{}", 4 + n)), "{n}");
+            // Everything after the arms is the other statement's text.
+            let tail = |s: &str| s[s.find("  ORDER BY 1 DESC LIMIT ?3").unwrap()..].to_string();
+            let other_list = (5..=4 + n)
+                .map(|k| format!("?{k}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let other = tail(&feed_tags_sql(n)).replace(
+                &format!("+v.tag IN ({other_list})"),
+                &format!("+v.tag IN ({list})"),
+            );
+            assert_eq!(tail(&sql), other, "{n}");
         }
     }
 

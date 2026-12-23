@@ -87,7 +87,7 @@ Leaderboards 2.0 (spec: `docs/features/F001-leaderboards-2.md`).
 
 ## F002 additions
 Follow creators and an activity feed (spec: `docs/features/F002-follow-and-feed.md`).
-- **Fan-out on read.** Actions append rows to a single `activity_events` table. `GET /api/feed` selects the events whose actor the viewer follows, plus publish/update events of games the viewer favorited, filtered by current visibility at read time. There are no per-follower inbox tables. The 2000-follow cap limits the follow list. Since review round 2 (N1) the query is two index-driven branches (followed creators; favorited games), so its cost grows with the activity of what the viewer follows and favorites, not with total platform activity. **Backfill caveat (N11):** 0005 sets `first_published_at` for currently-published games only, so a game that was unpublished before F002 emits one `gamePublished` item when next published; 0007 creates version rows only for each game's current version (empty notes), so older history starts at the migration.
+- **Fan-out on read.** Actions append rows to a single `activity_events` table. `GET /api/feed` selects the events whose actor the viewer follows, plus publish/update events of games the viewer favorited, filtered by current visibility at read time. There are no per-follower inbox tables. The 2000-follow cap limits the follow list. Since review round 2 (N1) the query is two index-driven branches (followed creators; favorited games), so its cost grows with the activity of what the viewer follows and favorites, not with total platform activity. Since F059 a second statement adds the events of the tags the viewer follows (one arm per followed tag on `tag_activity`), merged with the first in Rust (§ F059 additions, § Feed cost round). **Backfill caveat (N11):** 0005 sets `first_published_at` for currently-published games only, so a game that was unpublished before F002 emits one `gamePublished` item when next published; 0007 creates version rows only for each game's current version (empty notes), so older history starts at the migration.
 - **Write path.** Events are written by a new `backend/src/activity.rs` module, called from the existing handlers (game create/publish/bundle replace, F001 score submit, achievement unlock) after the main write succeeds. Event writes are best effort: they log on failure and never fail the request. Coalescing (delete + re-insert) keeps one row per game per 24h for updates, and one per actor/game/UTC day for personal bests and achievement unlocks.
 - **Data**: migration `backend/migrations/0005_f002.sql` (runs after F001's `0003` and `0004_perf_indices.sql`):
   ```sql
@@ -4357,7 +4357,7 @@ SELECT t.activity_id AS id
             AND EXISTS (SELECT 1 FROM game_tags gt INDEXED BY sqlite_autoindex_game_tags_1
                         WHERE gt.game_id = t.game_id AND gt.tag = t.tag)))
 ```
-- **Merge, not group.** A compound `SELECT` with `ORDER BY` runs as a merge of its arms (`MERGE (UNION)` in the plan, `arms - 1` times). Each arm delivers its rows in `idx_tag_activity_tag_id` order (`tag = ?` fixed, `activity_id DESC`), so no arm is sorted. The merge pulls an arm's next row only when it needs it, drops duplicate ids as they meet, and stops at the `limit + 1`th distinct id. So about `limit + 1` rows plus one look-ahead row per arm are filtered (about 100 at 50 tags and `limit=50`), not up to `arms × (limit + 1)` (2,550).
+- **Merge, not group.** A compound `SELECT` with `ORDER BY` runs as a merge of its arms (`MERGE (UNION)` in the plan, `arms - 1` times). Each arm delivers its rows in `idx_tag_activity_tag_id` order (`tag = ?` fixed, `activity_id DESC`), so no arm is sorted. The merge pulls an arm's next row only when it needs it, drops duplicate ids as they meet, and stops at the `limit + 1`th distinct id. So the arms deliver about `limit + 1` passing rows plus one look-ahead row per arm (about 100 at 50 tags and `limit=50`), not up to `arms × (limit + 1)` (2,550). *(Corrected in review 20 M1.)* The index entries read are those plus every entry an arm rejects on the way to its next passing row: the viewer's own and blocked authors' events, games no longer published or no longer carrying the tag, and entries of a kind not in `?4`. With `postCreated` requested, the last are the tag's `gamePublished` entries, which are few. Without it (the Games tab), each arm used to walk every post entry of its tag below the cursor; such requests now use `feed_tag_games_sql` (below, "Games tab").
 - **Same rows.** The picked ids are the newest `limit + 1` distinct ids that pass some arm, which is what the old `GROUP BY id … LIMIT ?3` over the per-arm newest `limit + 1` rows returned. Every arm applies the same event-level filters (cursor, kind, actor, blocks, published). Only the `game_tags` check depends on the arm's tag. So `via_tag`, the smallest followed tag whose `tag_activity` row passes that check, is the old `MIN(tag)` over the arms that returned the id. `+v.tag` keeps the probe on `(activity_id=?)` (at most 8 rows per event) rather than one seek per bound tag. `tests/f059.rs` `paging_is_exact_against_a_brute_force_reference` and `feed_sources_rules_and_precedence` pass unchanged.
 - **Supersedes:** in § F059 additions, the `feed_tags_sql(arms)` text, "joined by `UNION ALL`", `p.tag AS via_tag`, and the **Exactness** and **Cost** bullets ("at most `n × (limit + 1)` passing index rows").
 
@@ -4388,13 +4388,61 @@ SELECT t.activity_id AS id
 
 - The four targeted budgets are about 2× the new medians (the round proposed 1.5×; widened at the gate for machine noise while builds run). The other rows keep theirs.
 
+### Games tab (review 20 M1)
+**Problem.** The Games tab (`kinds=gamePublished,gameUpdated`, `FeedPage`) gives `feed_tag_kinds = ["gamePublished"]`. `kind` comes after `activity_id` in `idx_tag_activity_tag_id`, so each arm's seek was `(tag=? AND activity_id<?)` and the arm read, and dropped, every `postCreated` entry of its tag below the cursor before it reached a game. Tags have far more posts than games, so the cost followed the followed tags' whole post history on every page.
+
+**Choice (measured).** Two candidates on a scratch copy of the arm SQL (SQLite 3.50, 50 tags, 120,000 tagged posts, 600 tagged games older than the posts, `ANALYZE`): (A) replace the index with `(tag, kind, activity_id DESC, actor_id, game_id)` and emit one arm per (tag, requested kind); (B) keep the index and add a partial index for `gamePublished` rows, used only when `postCreated` isn't requested.
+
+| statement, `limit + 1` = 21 | current | (B) partial index | (A) `(tag, kind, …)`, an arm per kind |
+|---|---|---|---|
+| `["gamePublished"]` | 12.74 | 2.40 | 2.42 |
+| `["postCreated"]` | 2.38 | 2.38 (unchanged) | 1.96 |
+| both kinds (the default feed) | 2.40 | 2.40 (unchanged) | 4.37 |
+
+(A) doubles the arms, and so the merge work, for the default feed. (B) fixes the Games tab and leaves every other request's statement and plan byte-identical, so (B) shipped. A `postCreated`-only request still reads its tags' `gamePublished` entries on the way, which are few.
+
+**Migration `0048_tag_activity_kind.sql`** (`0047` is reserved by F061 + F063; verbatim, the statement):
+```sql
+CREATE INDEX idx_tag_activity_game ON tag_activity(tag, activity_id DESC, actor_id, game_id) WHERE kind = 'gamePublished';
+```
+- It holds only the `gamePublished` rows, so it's small (one row per first-publish tag) and covering: `kind` is the index's `WHERE` constant. The writers (`activity.rs`, `hashtags.rs`, the backfill) are unchanged and SQLite maintains it.
+
+**`feed_tag_games_sql(arms)`** (`routes/feed.rs`). It is `feed_tags_sql(arms)` with each arm changed in three places, and everything after the arms (the merge, the outer columns and `via_tag`) is the same text:
+- `INDEXED BY idx_tag_activity_game` instead of `idx_tag_activity_tag_id`;
+- `AND t.kind = 'gamePublished'` (a literal, so the planner can use the partial index) instead of `AND t.kind IN (SELECT value FROM json_each(?4))`, placed before the cursor term;
+- no kinds bind: `?1` viewer, `?2` cursor, `?3` limit + 1, and the tags from `?4` (so `{TAGS}` = `?4 … ?{3+arms}`).
+- `feed_tag_rows` uses it exactly when `feed_tag_kinds(kinds) == ["gamePublished"]` (the Games tab and `kinds=gamePublished`). Every other request still runs `feed_tags_sql`. `FEED_SQL` and `feed_tags_sql(n)` are byte-identical to `9ecfef2` for every bucket (checked by dumping both texts before and after).
+- **Same rows.** The arm's filters are the same, and the partial index holds exactly the rows that `t.kind IN ('gamePublished')` accepted. `tests/f059.rs`: the brute-force paging test passes with unchanged assertions; it already covered `kinds=gamePublished,gameUpdated`, and now also runs `kinds=gamePublished` and asserts that both game-only kind sets include tag items. The plan test also checks that `feed_tag_games_sql` returns the same `(id, kind, via_tag)` rows as `feed_tags_sql` with `?4 = ["gamePublished"]`, for 1 and 50 arms and both cursors.
+
+**Plan test** (`f059_query_plans_with_statistics`, before and after `ANALYZE`): `feed_tag_games_sql(1)` and `(50)` run the same assertions as `feed_tags_sql`, with each arm reading `SEARCH t USING COVERING INDEX idx_tag_activity_game (tag=? AND activity_id<?)`. The per-arm probes, `MERGE (UNION)` `arms - 1` times, `via_tag`, no `SCAN` and the `TEMP B-TREE` rule are unchanged. A `feed_tags_sql` arm count of 1 with the deep cursor still returns 51 rows. The game-only statement there returns fewer (`puzzle` has fewer game rows below that cursor), so it asserts only that the result isn't empty. The `routes/feed.rs` unit test `review20_feed_tag_games_sql_arms_and_binds` checks the arm text against `feed_tag_arm`, the binds, and the shared tail.
+
+**Costs** (`f059_cost`, release, one machine, same session, two before/after pairs, ABAB; before = this code with the game-only dispatch switched off, i.e. `feed_tags_sql` with `?4 = ["gamePublished"]`):
+
+| Row | before median ms (run 1 / 2) | after median ms (run 1 / 2) | budget ms |
+|---|---|---|---|
+| `feed_tag_games_sql(50)` (mia, statement; 0 rows: the followed tags carry 3 games, and all 3 are filtered out for mia) | 8.46 / 8.44 | 2.47 / 2.47 | new: 5 |
+| Games tab, tia (50 tags, 3 tagged games) | 6.51 / 6.41 | 3.15 / 3.13 | new: 6 |
+| Games tab, bea (`puzzle`, 3 tagged games) | 3.13 / 3.18 | 0.73 / 0.74 | new: 1.5 |
+| Games tab, tia, after about 600 games get a followed tag (the last feed row of the test) | 4.20 / 4.21 | 3.47 / 3.46 | new: 7 |
+| feed limit 50 (mia, no followed tags) | 6.95 / 6.98 | 6.96 / 6.92 | 15 |
+| `feed_tags_sql(50)` (mia, limit + 1 = 51) | 3.96 / 3.97 | 3.96 / 3.93 | 8 |
+| feed limit 50 (mia, 50 followed tags) | 15.41 / 15.70 | 15.59 / 15.51 | 32 |
+| feed limit 20 (tia, 50 tags) | 4.55 / 4.56 | 4.54 / 4.52 | 15 |
+| feed limit 20 cursor 10,000 deep (tia) | 4.25 / 4.26 | 4.23 / 4.23 | 15 |
+| feed limit 20 kinds=postCreated (tia) | 4.60 / 4.54 | 4.54 / 4.52 | 15 |
+| feed limit 20 (bea: one tag, newest 2,000 blocked) | 2.53 / 2.55 | 2.53 / 2.54 | 25 |
+
+- The f054 game tags (`p…`, `x…`) don't overlap the followed tags, so in the first three rows the old arms walked the tags' whole post history (`puzzle`'s 30,000 posts plus about 100 per `pt` tag) for 3 games: the worst case for the old seek. The fourth row is the more typical case, where the merge stops after 21 game rows.
+- The new budgets are about 2× the after medians. The existing rows didn't change beyond noise.
+- **Not done:** rows of games that were later unpublished or untagged still stay in `tag_activity` and are filtered at read time. The partial index bounds that cost by the tag's game rows, not its posts.
+
 ## F061 + F063 additions
 Staff pick notifications (F061, Part A) and opaque feed ids (F063, Part B), one round. Spec: `docs/features/F061-staff-pick-notifications-and-opaque-feed-ids.md` (§ 0 is normative). Contract: API § F061 additions and § F063 additions.
 
 **Scope and constraints:**
-- One migration, `0047_f061_f063.sql` (`0041` is reserved by F060, `0042`–`0046` are taken). The next free number becomes `0048`.
+- One migration, `0047_f061_f063.sql` (`0041` is reserved by F060, `0042`–`0046` are taken, `0048_tag_activity_kind.sql` is the review 20 M1 fix in § Feed cost round). The next free number becomes `0049`.
 - One new notification kind with a setting. No new endpoint, no response shape change for the feed, no new rate-limit bucket and no new crates.
-- **`FEED_SQL`, `feed_tags_sql`, `merge_feed_rows` and every feed index are unchanged.** F063 is a boundary change in `get_feed` only.
+- **`FEED_SQL`, `feed_tags_sql`, `feed_tag_games_sql`, `merge_feed_rows` and every feed index are unchanged** from their state after the review 20 M1 fix. F063 is a boundary change in `get_feed` only.
 - No engine changes, no desktop source changes and no Tauri capability changes.
 - Nothing here touches `routes/games.rs`, `src/net/` or the player (F060's areas).
 
@@ -4486,7 +4534,7 @@ SELECT max_event_id FROM feed_legacy_cursor WHERE id = 1;
   - the cursor goes through `parse_feed_cursor`: `Opaque(id)` → `Some(id)`, and `Legacy(n)` → `Some(min(n, max_event_id + 1))`. A missing cap row → 400 `cursor is invalid`;
   - the resulting `Option<i64>` is bound as `?2` in `FEED_SQL` and passed to `feed_tag_rows` exactly as before;
   - each `FeedItem.id` is `key.encode(id)`. `next_cursor` is `key.encode(<last row's id>)`, still from the last **row**, so a skipped row never stalls paging.
-- **Unchanged and not edited:** `FEED_SQL`, `feed_tags_sql`, `feed_tag_arm`, `feed_tag_kinds`, `feed_tag_arms`, `merge_feed_rows`, `with_ids` and `feed_tag_rows`. A unit test pins the SHA-256 of `FEED_SQL` and of `feed_tags_sql(1)`, `(8)` and `(50)` to their `9ecfef2` text.
+- **Unchanged and not edited:** `FEED_SQL`, `feed_tags_sql`, `feed_tag_games_sql`, `feed_tag_arm`, `feed_tag_game_arm`, `feed_tag_kinds`, `feed_tag_arms`, `merge_feed_rows`, `with_ids` and `feed_tag_rows`. A unit test pins the SHA-256 of `FEED_SQL`, of `feed_tags_sql(1)`, `(8)` and `(50)`, and of `feed_tag_games_sql(1)`, `(8)` and `(50)` to their text after the review 20 M1 fix (§ Feed cost round, "Games tab"; `FEED_SQL` and `feed_tags_sql` are byte-identical to `9ecfef2`).
 - `parse_cursor` (decimal-only) is removed.
 
 ### Plan tests
@@ -4505,8 +4553,9 @@ SELECT max_event_id FROM feed_legacy_cursor WHERE id = 1;
   - `f059_cost` no-tags feed ≤ 15 ms;
   - `feed_tags_sql(50)` ≤ 8 ms;
   - 50-tag feed ≤ 32 ms;
-  - deep cursor ≤ 15 ms.
-- **No slower:** each feed row's after median is within +1.0 ms or +15% (whichever is larger) of its `9ecfef2` baseline, measured in the same session. The hand-off has the table.
+  - deep cursor ≤ 15 ms;
+  - the review 20 M1 rows (`feed_tag_games_sql(50)` and the two Games tab rows), at their § Feed cost round budgets.
+- **No slower:** each feed row's after median is within +1.0 ms or +15% (whichever is larger) of its baseline (`main` with the review 20 M1 fix), measured in the same session. The hand-off has the table.
 
 ### UI (`@webgame/ui`)
 - `api/types.ts`: `NotificationKind` adds `"homePicked"`; `NotificationSettings.homePicks?`; the `FeedItem.id` / `nextCursor` comments.

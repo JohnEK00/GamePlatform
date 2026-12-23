@@ -20,12 +20,14 @@ mod f054_cost;
 use axum::http::{Method, StatusCode};
 use common::*;
 use serde_json::{Value, json};
+use sqlx::Row;
 use webgame_server::activity::{
     KINDS, TAG_ACTIVITY_GAME_SQL, TAG_ACTIVITY_POST_CLEAR_SQL, TAG_ACTIVITY_POST_FILL_SQL,
 };
 use webgame_server::hashtags;
 use webgame_server::routes::feed::{
-    FEED_SQL, FOLLOWED_TAGS_OF_SQL, feed_game_kinds, feed_tag_arms, feed_tags_sql,
+    FEED_SQL, FOLLOWED_TAGS_OF_SQL, feed_game_kinds, feed_tag_arms, feed_tag_games_sql,
+    feed_tags_sql,
 };
 use webgame_server::routes::tag_follows::{
     FOLLOWED_TAGS_LIST_SQL, FOLLOWED_TAGS_MAX, TAG_FOLLOW_INSERT_SQL,
@@ -1236,10 +1238,16 @@ async fn paging_is_exact_against_a_brute_force_reference() {
             Some("gamePublished,gameUpdated"),
             vec!["gamePublished", "gameUpdated"],
         ),
+        (Some("gamePublished"), vec!["gamePublished"]),
         (Some("collectionUpdated"), vec!["collectionUpdated"]),
         (Some("screenshotPosted"), vec!["screenshotPosted"]),
     ] {
         let want = reference(&t, &vee_id, &list).await;
+        if list == ["gamePublished", "gameUpdated"] || list == ["gamePublished"] {
+            // Review 20 M1: the game-only tag statement is exercised.
+            let n = want.iter().filter(|w| w.1 == "tag").count();
+            assert!(n >= 2, "{kinds:?}: {n} tag items");
+        }
         if kinds.is_none() {
             // The fixture covers every source, overlaps and filters.
             for r in ["following", "favorite", "tag"] {
@@ -1440,24 +1448,40 @@ async fn f059_query_plans_with_statistics() {
     )
     .await;
     let kinds = r#"["gamePublished","postCreated"]"#;
+    // Review 20 M1: the game-only statement (the Games tab) seeks the partial index, binds no
+    // kinds list and otherwise has the same plan.
+    type SqlOf = fn(usize) -> String;
+    let variants: [(&str, SqlOf, &str); 2] = [
+        (
+            "feed_tags_sql",
+            feed_tags_sql,
+            "SEARCH t USING COVERING INDEX idx_tag_activity_tag_id (tag=? AND activity_id<?)",
+        ),
+        (
+            "feed_tag_games_sql",
+            feed_tag_games_sql,
+            "SEARCH t USING COVERING INDEX idx_tag_activity_game (tag=? AND activity_id<?)",
+        ),
+    ];
+    let runs: Vec<_> = variants
+        .into_iter()
+        .flat_map(|(name, sql_of, seek)| [1usize, 50].map(|arms| (name, sql_of, seek, arms)))
+        .collect();
     for (when, conn) in [("after", &mut fresh), ("before", &mut stale)] {
         let mut btrees = Vec::new();
-        for arms in [1usize, 50] {
-            let sql = feed_tags_sql(arms);
+        for &(name, sql_of, seek, arms) in &runs {
+            let sql = sql_of(arms);
             for cursor in [B::Null, B::I(deep)] {
-                let label = format!("{when}: feed_tags_sql({arms}), cursor {cursor:?}");
-                let mut binds = vec![B::S(viewer), cursor, B::I(51), B::S(kinds)];
+                let label = format!("{when}: {name}({arms}), cursor {cursor:?}");
+                let mut binds = vec![B::S(viewer), cursor, B::I(51)];
+                if name == "feed_tags_sql" {
+                    binds.push(B::S(kinds));
+                }
                 for k in 0..arms {
                     binds.push(B::S(tags.get(k).map_or("", String::as_str)));
                 }
                 let plan = plan_of(conn, &sql, &binds).await;
-                let arm_seeks = plan
-                    .iter()
-                    .filter(|d| {
-                        *d == "SEARCH t USING COVERING INDEX idx_tag_activity_tag_id \
-                               (tag=? AND activity_id<?)"
-                    })
-                    .count();
+                let arm_seeks = plan.iter().filter(|d| *d == seek).count();
                 assert_eq!(arm_seeks, arms, "{label}: {plan:#?}");
                 for (alias, want) in [
                     (
@@ -1507,17 +1531,45 @@ async fn f059_query_plans_with_statistics() {
                 );
                 let n = temp_btrees(&plan);
                 assert!(n <= 2, "{label}: {n} TEMP B-TREE: {plan:#?}");
-                btrees.push(n);
+                btrees.push((name, n));
                 // The statement runs and keeps every rule.
                 let rows = bind_all(sqlx::query(&sql), &binds)
                     .fetch_all(&mut *conn)
                     .await
                     .unwrap();
-                assert_eq!(rows.len(), 51, "{label}");
+                if name == "feed_tags_sql" || arms == 50 {
+                    assert_eq!(rows.len(), 51, "{label}");
+                } else {
+                    // `puzzle` has fewer than 51 game rows below the deep cursor.
+                    assert!(!rows.is_empty(), "{label}");
+                }
+                if name == "feed_tag_games_sql" {
+                    // The same rows as the general statement asked for games only.
+                    let mut general = binds.clone();
+                    general.insert(3, B::S(r#"["gamePublished"]"#));
+                    let want = bind_all(sqlx::query(&feed_tags_sql(arms)), &general)
+                        .fetch_all(&mut *conn)
+                        .await
+                        .unwrap();
+                    let key = |r: &sqlx::sqlite::SqliteRow| {
+                        (
+                            r.get::<i64, _>("id"),
+                            r.get::<String, _>("kind"),
+                            r.get::<Option<String>, _>("via_tag"),
+                        )
+                    };
+                    assert_eq!(
+                        rows.iter().map(key).collect::<Vec<_>>(),
+                        want.iter().map(key).collect::<Vec<_>>(),
+                        "{label}"
+                    );
+                    assert!(want.iter().all(|r| key(r).1 == "gamePublished"), "{label}");
+                }
             }
         }
+        // The same number of temp B-trees for every arm count and cursor of a statement.
         assert!(
-            btrees.windows(2).all(|w| w[0] == w[1]),
+            btrees.windows(2).all(|w| w[0].0 != w[1].0 || w[0] == w[1]),
             "{when}: {btrees:?}"
         );
 
