@@ -7,7 +7,27 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 
 **Interjected (2026-12-22, set by the user): F060 online multiplayer** ([spec](features/F060-online-multiplayer.md)): an engine + platform relay for online co-op and PvP, plus two example games (Volt Arena, Lantern Link). It takes migration `0041`, so F054 moves to **`0042_f054.sql`** and the next free number becomes `0043`.
 
-**Cycle plan (2026-12-23, seventh round):** F058 + F062 shipped (`bc39e71`). The next round is **F059** (follow tags) as one M round ([spec](features/F059-follow-tags.md)): backend, frontend and a desktop verification test, with one migration, **`0045_f059.sql`** (`0041` is reserved by F060, `0042` is F054's, `0043` F047's, `0044` F062's). The next free number becomes `0046`.
+**Cycle plan (2026-12-23, eighth round):** F059 shipped (`9124357`), and the feed cost round followed (`9ecfef2`). The next round is **F061 + F063** (staff pick notifications, and opaque feed ids) as one M round: two S items with one spec ([spec](features/F061-staff-pick-notifications-and-opaque-feed-ids.md)). It has backend, frontend and a desktop verification test, and one migration, **`0047_f061_f063.sql`** (`0041` is reserved by F060, `0042`–`0046` are taken). The next free number becomes `0048`.
+- **Why now:**
+  - F061 is the creator-facing half of F047: the platform promotes someone's game, and today they never find out.
+  - F063 closes the last known global rowid in an API response (the F062 class of leak). The feed cost round left a lot of room (feed about 7 of 15 ms, 50-tag feed about 15 of 32 ms), and the chosen design doesn't touch the feed statements at all.
+- **Why this pair, and why not F061 + F027:** each item is S, and they share only the migration file. F027 brings a new surface with its own design work, and would leave the leak open another round.
+- **Why it's safe while F060 is in flight:** Part A is in `routes/home.rs`, `notifications.rs` and `routes/notifications.rs`; Part B is in `routes/feed.rs` and a new `feed_ids.rs`. Neither touches `routes/games.rs`, `src/net/`, the player or examples, and `routes/mod.rs` is unchanged.
+- **Decisions:**
+  - **F063, a keyed encoding instead of a stored random id (changed from the pitch and the F059 note):**
+    - `FeedItem.id` and `nextCursor` are a deterministic, authenticated encryption of the event rowid: 40 lowercase hex characters, SIV-style, using HMAC-SHA256 under a key derived from `JWT_SECRET`. The server decrypts the cursor back to the rowid.
+    - So `FEED_SQL`, `feed_tags_sql` and `merge_feed_rows` stay byte-identical, the plan tests pass unedited, and nothing is stored or written per event.
+    - A stored random `public_id` (the F062 approach) would put a random unique-index insert on every event write, including the coalescing re-inserts on score submission (F062's fan-out got about 4× slower from exactly this). It would also leave cursors dangling when coalescing deletes their row, and it would change both feed statements.
+    - The cost accepted: rotating `JWT_SECRET` rotates feed ids (sessions already reset then).
+  - **F063, cursor:** still the per-viewer event-id keyset, not `(createdAt, id)` through `src/cursor.rs`, because the feed is ordered by event id.
+  - **F063, legacy cursors:** decimal cursors are accepted, clamped to the highest event id issued before the migration (`feed_legacy_cursor`). Without the clamp they would be an oracle for any item's rowid. A bad cursor gets 400 `cursor is invalid`.
+  - **F061, no actor stored:** `homePicked` is the first platform kind. Its event's actor is the recipient, so blocks, block purges and the admin's account deletion can't reveal or remove anything, and `pickedBy` stays admin-only. `actors: []`.
+  - **F061, rules:** newly added ids only, once per game (group dedupe), withdrawn while unread when removed, restored on a re-pick. A `homePicks` setting, and F018 game mutes apply. An admin picking their own game isn't notified. Path `/`.
+  - **F061, UI:** `{title} is a staff pick on the home page`, the game thumbnail in the avatar slot, a `★` kind icon, no Mute action, and the settings switch after `collections`. The Home picks page says creators are notified.
+  - **Query costs:** the five feed cost rows keep their absolute budgets, plus a "no slower" rule (+1 ms or +15%) against `9ecfef2`. The encoder has its own budgets.
+- **Next after this cycle:** **F027** (featured screenshots, S), then a **legacy-forms cleanup** (S: remove the F062 and F063 legacy branches) and **F026** ("your record was beaten" notifications, S).
+
+**Earlier plan (2026-12-23, seventh round; shipped `9124357`, feed cost round `9ecfef2`):** F058 + F062 shipped (`bc39e71`). The next round is **F059** (follow tags) as one M round ([spec](features/F059-follow-tags.md)): backend, frontend and a desktop verification test, with one migration, **`0045_f059.sql`** (`0041` is reserved by F060, `0042` is F054's, `0043` F047's, `0044` F062's). The next free number becomes `0046`.
 - **Why now:**
   - The standing direction is posts and pages. F054 and F058 made tag pages a place to read and join a genre's conversation, but you still have to remember to visit them.
   - Following a tag brings its new posts and games to the feed. Players get a feed about genres, not only people, and creators reach players who never followed them.
@@ -15,7 +35,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
   - The `gamePublished` hook lives in `src/activity.rs`, which `routes/games.rs` already calls.
   - Game tag edits are handled at read time.
   - `routes/mod.rs` gains three routes, which may need a trivial rebase.
-- **F063 stays out (decided):** opaque feed ids would change the keyset of all four `FEED_SQL` branches, the statement this round keeps byte-identical to protect the feed budget (about 47 of 60 ms). Together the round would be L. F059 keeps the event id as the one keyset, shared by both feed statements, so F063 changes a single encoding point later.
+- **F063 stays out (decided):** opaque feed ids would change the keyset of every `FEED_SQL` branch (four then; two since the feed cost round: the merged follows branch and the favorites branch), the statement this round keeps byte-identical to protect the feed budget (about 47 of 60 ms then; 7 of 15 ms since the feed cost round). Together the round would be L. F059 keeps the event id as the one keyset, shared by both feed statements, so F063 changes a single encoding point later.
 - **Decisions:**
   - **Sources:** new posts whose `post_tags` include a followed tag (edits included, at the post's original position), and `gamePublished` events of games that carried the tag at first publish and still carry it. No updates, scores, screenshots, collections or replies.
   - **Filters:** not your own; no block in either direction; the game is published now; the `kinds` filter applies.
@@ -405,8 +425,8 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F058 | Post with a tag: `Post with #{tag}` on tag pages opens the composer prefilled with the tag (F054 follow-up; one round with F062) | S | shipped |
 | F062 | Opaque notification ids: `Notification.id` becomes a random public id instead of the global rowid (review 18 / F054 follow-up; one round with F058) | S | shipped |
 | F059 | Follow tags: follow `#puzzle` and get its new posts and games in your feed; Settings → Followed tags (F054 follow-up) | M | shipped |
-| F061 | Staff pick notifications: tell a creator when their game becomes a home pick (F047 follow-up) | S | proposed |
-| F063 | Opaque feed ids: `FeedItem.id` and the feed cursor stop exposing the global `activity` rowid (F062 follow-up) | S | proposed |
+| F061 | Staff pick notifications: tell a creator when their game becomes a home pick (F047 follow-up; one round with F063) | S | specced |
+| F063 | Opaque feed ids: `FeedItem.id` and the feed cursor stop exposing the global `activity` rowid (F062 follow-up; one round with F061) | S | specced |
 | F027 | Featured screenshots: owners pin up to 3 shots on the game page | S | proposed |
 | F011 | Studio sprite tools (sheet slicer and pixel editor) | M | proposed |
 | F014 | Desktop Studio: save to local folder and watch for changes | S | proposed |
@@ -1048,7 +1068,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
   - **Later:** remove the legacy branches (parser only) in a cleanup round.
 - **Pitch:** `Notification.id` is the AUTOINCREMENT rowid, so a user can infer site-wide notification volume from their own ids. Make it an opaque per-row id (API change for `Notification.id` and the cursor key), keeping order and paging. Small backend + client round.
 
-### Follow-up: feed cost headroom (S, done 2026-12-23, not yet committed → [ARCHITECTURE § Feed cost round](ARCHITECTURE.md#feed-cost-round); added 2026-12-23 at the F059 gate)
+### Follow-up: feed cost headroom (S, done 2026-12-23, committed `9ecfef2` → [ARCHITECTURE § Feed cost round](ARCHITECTURE.md#feed-cost-round); added 2026-12-23 at the F059 gate)
 - **Status (2026-12-23):** done, backend only, with no response change. `f049_cost` `feed limit 50` 43.8 → 7.0 ms (budget 45 → 15). F059 no-tags feed 46.7 → 7.0 ms (60 → 15), `feed_tags_sql(50)` 7.9 → 3.9 ms (15 → 8), 50-tag feed 60.7 → 15.4 ms (80 → 32).
   - **Migration `0046_feed_cost.sql`:** `idx_activity_actor_feed (actor_id, id DESC, kind, game_id, post_id)` replaces `idx_activity_actor_kind_id`.
   - **`FEED_SQL`:** the followed branches (a), (c) and (d) are one branch with a per-kind `CASE`, giving one seek per followed user, kind filtering in the index and `EXISTS` probes (no Bloom filter). It now has **two** branches, which matters for F063.
@@ -1057,16 +1077,28 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **Problem:** `f049_cost` `feed limit 50` measures 42.8 ms against its 45 ms budget (95%), and the F059 cost test's no-tags feed is 44.8 of 60 ms. With 50 followed tags the feed is 60.4 ms and the tag statement 10.3 ms; their budgets were raised at the gate to 80 and 15 ms.
 - **Pitch:** a backend-only performance round on `FEED_SQL` and `feed_tags_sql` (per-branch limits, fewer per-row probes, or a narrower covering index) with the existing plan tests kept, aiming for the old budgets with at least 30% headroom. Do it before or with F063, which changes the same keyset.
 
-### F063: Opaque feed ids (S, proposed; added 2026-12-23 as an F062 follow-up)
+### F063: Opaque feed ids (S, specced 2026-12-23 → [spec](features/F061-staff-pick-notifications-and-opaque-feed-ids.md), Part B; one round with F061; added 2026-12-23 as an F062 follow-up)
+- **Specced 2026-12-23.** Decisions (changes from the pitch and the F059 note below):
+  - **Keyed encoding, not a stored `public_id`:** the token is `hex(tag ‖ (id XOR pad))`, 40 characters, where `tag = HMAC(K, 1‖id)[..12]`, `pad = HMAC(K, 2‖tag)[..8]` and `K` is derived from `JWT_SECRET`. The server decodes it back to the rowid, so both feed statements and `merge_feed_rows` stay byte-identical, no event write pays for a random index key, and a cursor whose row was coalesced away still pages exactly.
+  - **The keyset stays the event id** (not `(createdAt, id)` through `src/cursor.rs`): the feed is ordered by event id.
+  - **Legacy decimal cursors** are clamped to the pre-migration high-water mark (`feed_legacy_cursor`, migration `0047`), so they can't be used as an oracle. Bad cursors get 400 `cursor is invalid`.
+  - **Tests:** RFC 4231 vectors, tamper and cross-key tests, the coalesced-cursor case, statement hashes pinned to `9ecfef2`, the feed plan tests unedited, and absolute budgets plus a "no slower" rule.
+  - **Later:** remove the legacy branch and drop the table, in the same cleanup round as the F062 legacy forms.
 - **Pitch:** `FeedItem.id` ("opaque cursor value (decimal string)") and the `GET /api/feed` cursor are the global `activity` rowid, so the gaps between them show platform-wide activity volume. Give the feed the F062 treatment: a per-user keyset cursor through `src/cursor.rs` over the item's own `(createdAt, id)`, and an opaque item id. Coalesced items and the `kinds` filter keep their order, and legacy decimal cursors are accepted during a transition. Do it after or with F059, which rewrites the feed statement anyway.
 - **User value:** the feed stops leaking platform volume, which closes the last known rowid in an API response.
 - **Areas:** backend (the feed cursor and id, plan and cost tests), frontend (regression tests only), desktop (verification).
 - **Depends on:** F002, F062, ideally F059.
 - **Note (2026-12-23, F059 spec):**
-  - F063 is not in the F059 round: it changes the keyset of all four `FEED_SQL` branches, which F059 keeps byte-identical to protect the feed budget. (Since the feed cost round, `FEED_SQL` has two branches: the merged follows branch and the favorites branch; see ARCHITECTURE "Feed cost round".)
+  - F063 is not in the F059 round: it changes the keyset of every `FEED_SQL` branch (four at the time), which F059 keeps byte-identical to protect the feed budget. (Since the feed cost round, `FEED_SQL` has two branches: the merged follows branch and the favorites branch; see ARCHITECTURE "Feed cost round".)
   - F059 adds a second feed statement (the per-tag arms) that keys on the same event id and binds the cursor the same way (`?2`). F063 must convert both, and `merge_feed_rows`.
   - `activity_events` is now referenced by `tag_activity` (`ON DELETE CASCADE`). A migration that rebuilds `activity_events` must rebuild `tag_activity` too.
   - A design that avoids rebuilding the branch indexes: give each event a random `public_id`. `FeedItem.id` becomes it, and the cursor carries `(createdAt, public_id)` of the last row. The server resolves it to the internal event id through a unique index, and falls back to the stamp when the row was coalesced away. Plan and cost tests as in F062.
+
+### Follow-up: legacy id forms cleanup (S, proposed; added 2026-12-23 with the F061 + F063 spec)
+- **Pitch:** remove the transition branches once a release has passed: F062's legacy decimal notification ids and cursors, and F063's legacy decimal feed cursor. The migration drops `feed_legacy_cursor`. After that, old decimal forms get 400 like any other malformed value.
+- **User value:** less code on every hot path, and no remaining way to use pre-upgrade rowids.
+- **Areas:** backend (parsers, one migration, tests). No client changes: no shipped client sends decimal forms it didn't receive.
+- **Depends on:** F062, F063.
 
 ### F054: #tags in posts (M, shipped 2026-12-22 → [spec](features/F054-hashtags-in-posts.md); added 2026-12-18)
 - **Specced 2026-12-22.** Changes from the pitch:
@@ -1168,7 +1200,12 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **Areas**: backend (two tables, three endpoints, the feed source with plan and cost tests), frontend (toggle, Settings list, feed item labels), desktop (verification). No engine changes.
 - **Depends on**: F002, F036, F042a, F054.
 
-### F061: Staff pick notifications (S, proposed; added 2026-12-23 as an F047 follow-up)
+### F061: Staff pick notifications (S, specced 2026-12-23 → [spec](features/F061-staff-pick-notifications-and-opaque-feed-ids.md), Part A; one round with F063; added 2026-12-23 as an F047 follow-up)
+- **Specced 2026-12-23.** Decisions (changes from the pitch):
+  - **No actor stored:** the event's actor is the recipient, and the response has `actors: []`. So the picking admin can't be learned through blocks, block purges or account deletion, and blocks don't suppress it.
+  - **Own game:** an admin picking their own game isn't notified.
+  - **Restore:** a withdrawn notification comes back, with its original position, when the game is picked again (F018 group dedupe). A read one is never changed.
+  - **UI:** the game thumbnail replaces the avatar, there's a `★` kind icon and no Mute action. Setting `homePicks` (`My games picked for the home page`). The Home picks page says creators are notified.
 - **Pitch**: a F007 kind `homePicked` for the game's owner when an admin adds their game to the home picks ("Space Dodge is a staff pick on the home page"), linking to `/`. Once per game (F018 group dedupe), never for removals or reorders, withdrawn if the pick is removed while unread. A `homePicks` setting (default on); F018 game mutes apply. Written by `PUT /api/admin/home-picks` for ids that weren't saved before.
 - **User value**: creators learn when the platform promotes their work, which encourages them to keep shipping and to share the moment.
 - **Areas**: backend (a kind, a setting column, the hook in the PUT), frontend (summary text, icon, setting switch), desktop (verification). No engine changes.

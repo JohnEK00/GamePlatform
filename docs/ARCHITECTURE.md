@@ -4387,3 +4387,142 @@ SELECT t.activity_id AS id
 | `f053_cost` feed limit 50 | 45.45 | 7.54 | 60 |
 
 - The four targeted budgets are about 2× the new medians (the round proposed 1.5×; widened at the gate for machine noise while builds run). The other rows keep theirs.
+
+## F061 + F063 additions
+Staff pick notifications (F061, Part A) and opaque feed ids (F063, Part B), one round. Spec: `docs/features/F061-staff-pick-notifications-and-opaque-feed-ids.md` (§ 0 is normative). Contract: API § F061 additions and § F063 additions.
+
+**Scope and constraints:**
+- One migration, `0047_f061_f063.sql` (`0041` is reserved by F060, `0042`–`0046` are taken). The next free number becomes `0048`.
+- One new notification kind with a setting. No new endpoint, no response shape change for the feed, no new rate-limit bucket and no new crates.
+- **`FEED_SQL`, `feed_tags_sql`, `merge_feed_rows` and every feed index are unchanged.** F063 is a boundary change in `get_feed` only.
+- No engine changes, no desktop source changes and no Tauri capability changes.
+- Nothing here touches `routes/games.rs`, `src/net/` or the player (F060's areas).
+
+- **Migration `0047_f061_f063.sql`** (verbatim, the whole file):
+  ```sql
+  -- F061 + F063 (docs/ARCHITECTURE.md § F061 + F063 additions).
+
+  -- 1. F061: the homePicked kind's switch. No row = everything on, as before.
+  ALTER TABLE notification_settings ADD COLUMN home_picks INTEGER NOT NULL DEFAULT 1 CHECK (home_picks IN (0, 1));
+
+  -- 2. F063: the highest activity event id any pre-F063 response could have contained (activity_events is
+  --    AUTOINCREMENT, so sqlite_sequence holds the highest id ever issued, deleted rows included). routes/feed.rs
+  --    clamps a legacy decimal cursor to max_event_id + 1, so it can only reach events that older servers already
+  --    exposed as decimal ids. Dropped with the legacy branch in a later cleanup round.
+  CREATE TABLE feed_legacy_cursor (
+      id           INTEGER PRIMARY KEY CHECK (id = 1),
+      max_event_id INTEGER NOT NULL
+  );
+  INSERT INTO feed_legacy_cursor (id, max_event_id)
+  SELECT 1, MAX(COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'activity_events'), 0),
+                COALESCE((SELECT MAX(id) FROM activity_events), 0));
+  ```
+
+### Part A: `homePicked`
+- **`src/notifications.rs`:**
+  - `Kind::HomePicked`: `as_str` `"homePicked"`, `setting_column` `"home_picks"`, last in `Kind::ALL` (13 kinds).
+  - `NotificationSettings.home_picks` (`homePicks`, default `true`) is in `load_settings` and the settings upsert.
+- **The platform-kind rule** (spec § 0.3): `homePicked` events store the **recipient** as `actor_id`. The picking admin is never written to `notifications` or `notification_events`.
+  - `notify` / `notify_pool` skip `recipient_id == actor_id` for every kind except `HomePicked`.
+  - Consequences, all intended: `blocks::blocked_either(O, O)` is false, so blocks never suppress it. `blocks::PURGE_EVENTS_SQL` never matches it, because its actor is the blocked user and never the blocker. Deleting the admin's account doesn't touch it.
+  - The page builder leaves `homePicked` out of the actors and users batches. The item is `actors: []`, `actor_count: 0`, `event_count: 1`, `path: "/"`, with the other fields as API § F061.
+  - Future platform kinds should follow the same rule.
+- **Writer** (`src/routes/home.rs`, `admin_put_home_picks`):
+  ```sql
+  -- HOME_PICK_OWNERS_SQL (?1 JSON array of game ids: the added and removed ids), inside the PUT's transaction
+  SELECT g.id, g.owner_id FROM json_each(?1) j
+  CROSS JOIN games g INDEXED BY sqlite_autoindex_games_1 ON g.id = j.value;
+  ```
+  - In the transaction, after validation:
+    - `added` = request ids not in the saved list (request order);
+    - `removed` = saved ids not in the request (saved position order);
+    - `HOME_PICK_OWNERS_SQL` runs once when either list is non-empty.
+  - **After `commit`:**
+    - for each removed id: `withdraw_pool(db, owner, Kind::HomePicked, &game_group(id))`;
+    - then, for each added id whose owner isn't `admin.id`: `notify_pool(db, &NewNotification { recipient_id: owner, kind: HomePicked, group_key: game_group(id), game_id: Some(id), actor_id: owner, dedupe: Dedupe::Group, now, ..None })`, with every other optional field `None`;
+    - then `load_admin_picks` as before.
+  - The existing `restore_sql` / `insert_sql` give the rules for free:
+    - group dedupe (one per (owner, game) while stored);
+    - restore of a withdrawn row, keeping `updated_at`;
+    - the `home_picks` setting;
+    - the F018 game mute (`MUTED`, `?5` = the game).
+  - Best effort: failures are logged, and the response never changes.
+- **Cost:** at most 8 owner probes by primary key, and at most 8 small notification transactions per admin save. That's admin-only and rare, so there's no cost test.
+- **`src/routes/notifications.rs`:** `put_settings` reads `homePicks` (`homePicks must be a boolean`).
+
+### Part B: `src/feed_ids.rs` (new)
+- **API:**
+  ```rust
+  pub const FEED_ID_LEN: usize = 40;
+  pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32];          // RFC 2104 over sha2::Sha256 (block 64)
+  pub struct FeedIdKey([u8; 32]);
+  impl FeedIdKey {
+      pub fn from_secret(secret: &str) -> Self;                     // HMAC-SHA256(secret, "pixelforge feed id v1")
+      pub fn encode(&self, id: i64) -> String;                       // id >= 1 (debug_assert); 40 lowercase hex
+      pub fn decode(&self, token: &str) -> Option<i64>;              // None unless a genuine token of an id >= 1
+  }
+  pub enum FeedCursor { Opaque(i64), Legacy(i64) }
+  pub fn parse_feed_cursor(key: &FeedIdKey, v: Option<&str>) -> AppResult<Option<FeedCursor>>;
+  //   trimmed; blank -> None; 40 chars of [0-9a-f] that decode -> Opaque; 1-19 ASCII digits parsing to i64 >= 1 -> Legacy;
+  //   else 400 bad_request cursor::BAD_CURSOR ("cursor is invalid")
+  ```
+- **The construction** (spec § 0.7): `m = id.to_be_bytes()`, `tag = H(K, [0x01] ‖ m)[..12]`, `pad = H(K, [0x02] ‖ tag)[..8]`, and token = `hex(tag ‖ (m ^ pad))`.
+  - Decoding recomputes both HMACs and compares tags with an OR-fold of XORs (constant time), then requires `i64::from_be_bytes(m) >= 1`.
+  - Hex encode and decode are local helpers (lowercase only).
+- **Why this and not a stored `public_id`** (spec § 0.7):
+  - a stored id would cost a random unique-index insert on every event write, including the coalescing re-inserts on score submission (F062's fan-out regression);
+  - it would break cursors whose row was coalesced away;
+  - and it would change both feed statements.
+  - The keyed encoding stores nothing, keeps both statements byte-identical, and pages exactly even across deleted rows.
+- **Key:** derived per request from `state.config.jwt_secret` (two SHA-256 compressions per block; measured in the cost test). Rotating `JWT_SECRET` rotates feed ids (API § F063).
+
+### Part B: `src/routes/feed.rs` (boundary only)
+```sql
+-- FEED_LEGACY_CAP_SQL (legacy cursors only)
+SELECT max_event_id FROM feed_legacy_cursor WHERE id = 1;
+```
+- `get_feed`:
+  - `key = FeedIdKey::from_secret(&state.config.jwt_secret)`;
+  - the cursor goes through `parse_feed_cursor`: `Opaque(id)` → `Some(id)`, and `Legacy(n)` → `Some(min(n, max_event_id + 1))`. A missing cap row → 400 `cursor is invalid`;
+  - the resulting `Option<i64>` is bound as `?2` in `FEED_SQL` and passed to `feed_tag_rows` exactly as before;
+  - each `FeedItem.id` is `key.encode(id)`. `next_cursor` is `key.encode(<last row's id>)`, still from the last **row**, so a skipped row never stalls paging.
+- **Unchanged and not edited:** `FEED_SQL`, `feed_tags_sql`, `feed_tag_arm`, `feed_tag_kinds`, `feed_tag_arms`, `merge_feed_rows`, `with_ids` and `feed_tag_rows`. A unit test pins the SHA-256 of `FEED_SQL` and of `feed_tags_sql(1)`, `(8)` and `(50)` to their `9ecfef2` text.
+- `parse_cursor` (decimal-only) is removed.
+
+### Plan tests
+- **`tests/f061.rs` `f061_query_plans_with_statistics`:** `HOME_PICK_OWNERS_SQL` → `SEARCH g USING INDEX sqlite_autoindex_games_1 (id=?)` (or `COVERING INDEX`), and no `SCAN games`.
+- **`tests/f063.rs`:** `FEED_LEGACY_CAP_SQL` → `SEARCH feed_legacy_cursor USING INTEGER PRIMARY KEY (rowid=?)`.
+- **Unedited and still passing:**
+  - `tests/review2.rs` `n1_feed_plan_is_index_driven`;
+  - `tests/f049.rs` `f049_query_plans_with_statistics` and `feed_statement_equals_the_f046_statement`;
+  - `tests/f042.rs` `f042_query_plans_with_statistics`;
+  - `tests/f059.rs` `f059_query_plans_with_statistics`.
+
+### Cost test `f063_cost` (`#[ignore]`, `tests/f063/cost.rs`, the F049 method, absolute medians)
+- `feed_ids` encode + decode, 100,000 pairs ≤ 400 ms; `from_secret` × 10,000 ≤ 100 ms.
+- **Re-runs, budgets unchanged from § Feed cost round:**
+  - `f049_cost` feed limit 50 ≤ 15 ms;
+  - `f059_cost` no-tags feed ≤ 15 ms;
+  - `feed_tags_sql(50)` ≤ 8 ms;
+  - 50-tag feed ≤ 32 ms;
+  - deep cursor ≤ 15 ms.
+- **No slower:** each feed row's after median is within +1.0 ms or +15% (whichever is larger) of its `9ecfef2` baseline, measured in the same session. The hand-off has the table.
+
+### UI (`@webgame/ui`)
+- `api/types.ts`: `NotificationKind` adds `"homePicked"`; `NotificationSettings.homePicks?`; the `FeedItem.id` / `nextCursor` comments.
+- `notifications.ts`: `NOTIFICATION_KINDS`, the `homePicked` summary.
+- `components/NotificationItem.tsx`: `img.pf-notif__game-thumb` (or `.pf-notif__game-thumb--empty` with `★`) in the avatar slot, and `.pf-notif__kind--home-pick`. The star comes from `String.fromCodePoint(0x2605)`.
+- `components/NotificationSettings.tsx`: the `homePicks` switch after `collections`.
+- `homePicks.ts`: `HOME_PICKS_DESCRIPTION`.
+- `styles.css`: the three classes (tokens only).
+- The feed has no code change: `FeedPage` already dedupes by `id` and returns `nextCursor` verbatim.
+
+**Desktop:** no source changes. `f061.desktop.test.tsx` (new) checks the staff pick row, its OS notification text, the settings switch, and 40-hex feed ids through `Load more` against the configured server.
+
+### Ownership
+- **backend-dev:**
+  - new: `migrations/0047_f061_f063.sql`, `src/feed_ids.rs`, `tests/f061.rs`, `tests/f063.rs`, `tests/f063/cost.rs`;
+  - changed: `src/lib.rs` (module), `src/notifications.rs`, `src/routes/notifications.rs`, `src/routes/home.rs`, `src/routes/feed.rs` (boundary only), `backend/README.md`;
+  - existing feed and settings tests that assumed decimal feed ids or the 11-field settings.
+- **frontend-dev:** the UI files above, `packages/ui/README.md` (if it lists notification kinds) and tests.
+- **desktop-dev:** `src/__tests__/f061.desktop.test.tsx` (new).

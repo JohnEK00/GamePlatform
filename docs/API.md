@@ -3849,3 +3849,86 @@ type FeedItem = {
 ### Privacy
 - Who follows which tag is visible only to that user. No notification is sent, and nothing about followed tags appears on profiles, tag pages, search or link previews.
 - Deleting an account deletes its followed tags.
+
+## F061 additions
+Staff pick notifications. Spec: `docs/features/F061-staff-pick-notifications-and-opaque-feed-ids.md`, Part A (§ 0.1–0.5 are normative). There's one new notification kind with a setting. No new endpoint, no new rate-limit bucket. Migration `0047_f061_f063.sql`.
+
+### Types
+```ts
+type NotificationKind = ...F040 | "homePicked";
+
+type NotificationSettings = {
+  ...F046,
+  homePicks: boolean;           // "homePicked" kind; default true
+}
+```
+
+### Notifications (`homePicked`)
+- **Meaning:** an admin added one of the recipient's games to the home picks (F047).
+- **Fields:**
+
+| Field | Value |
+|---|---|
+| `actors` | `[]`: the picking admin is never named (F047 keeps `pickedBy` admin-only) |
+| `actorCount` / `eventCount` | `0` / `1` |
+| `game` | the picked game |
+| `path` | `/` |
+| `commentId`, `threadId`, `excerpt`, `collection`, `screenshot`, `postId`, `mentionIn` | `null` |
+| `ownsThread`, `creatorHeart` | `false` |
+
+- **Written** by `PUT /api/admin/home-picks`, after a successful save, for each game id in the request that **wasn't saved before that request**, to the game's owner. Not written:
+  1. for ids that were already saved (kept, moved or reordered);
+  2. when the owner is the admin making the request;
+  3. when the owner's `homePicks` setting is off;
+  4. when the owner muted the game (F018);
+  5. on any error response (nothing is written).
+- **Blocks don't apply.** A block between the owner and the admin, in either direction, neither prevents nor removes it. Nothing about it depends on which admin picked the game, including that admin's account being deleted later.
+- **Once per game:** while a `homePicked` notification for (owner, game) is stored, read or unread, a later pick of the same game writes nothing new.
+- **Withdrawal:** a save that removes the game from the picks (including `gameIds: []`) withdraws the owner's notification **if it is unread**. It's then neither listed nor counted. If the game is picked again later, the withdrawn notification is restored with its original `id` and `updatedAt`, and it's unread. A read notification is never changed.
+- **Game changes:** deleting the game deletes the notification. While the game is unpublished it's listed for its owner only (the F007 rule for game kinds).
+- **Supersedes** the F047 sentences "Picking or unpicking writes no notification, feed item or activity event" (picking now writes this notification; still no feed item or activity event) and "The owner of a picked game isn't notified".
+
+### Settings
+- `GET`/`PUT /api/notifications/settings` gain `homePicks`. A non-boolean → 422 `validation` `homePicks must be a boolean`. Turning it off stops **new** `homePicked` notifications and restores; existing ones stay until they expire (F007).
+
+### Web clients
+- **Summary:** `{game title} is a staff pick on the home page` (`a game` when the title is missing). The desktop OS notification body is the same text.
+- **Row:** the game's thumbnail in the avatar slot (`★` without a thumbnail), and a `★` kind icon. There's no Mute action.
+- **Settings → Notifications:** `My games picked for the home page` (hint `An admin features a game you made on the home page.`), after `My games added to collections`. It's hidden when the server omits `homePicks`.
+- **Home picks page:** the description ends with `Creators are notified when their game is added.`
+- **Older clients** ignore the unknown kind (F007).
+
+## F063 additions
+Opaque feed ids. Spec: `docs/features/F061-staff-pick-notifications-and-opaque-feed-ids.md`, Part B (§ 0.6–0.9 are normative). **No response shape changes:** `FeedItem.id` and `FeedPage.nextCursor` stay `string`. Their format and one validation message change. Clients that treat them as opaque, which includes every shipped web and desktop build, need no change.
+
+### `FeedItem.id` and `nextCursor`
+```ts
+type FeedItem = {
+  id: string;            // F063: 40 lowercase hex characters ([0-9a-f]{40}), opaque. Deterministic: the same item has the
+                         // same id for every viewer and on every request while the server's secret is unchanged.
+                         // Servers before F063 sent a decimal string. Clients compare it for equality only.
+  // ...every other field unchanged
+}
+
+type FeedPage = {
+  items: FeedItem[];
+  nextCursor: string | null;   // F063: the same 40-hex form, for the page's last row (equal to the last item's id when
+                               // that row is listed); null when there are no more items
+}
+```
+- Neither carries information about other users' activity or about platform volume. Neither can be decoded without the server's key.
+- **Key rotation:** changing the server's `JWT_SECRET` changes every feed id and makes earlier cursors invalid (400 below). Clients recover by reloading the first page.
+
+### `GET /api/feed` `cursor`
+- Absent or blank (after trimming) → the first page.
+- A value from an earlier `nextCursor` (or an item's `id`) → the items strictly older than that row, in the unchanged order. This holds even when that row no longer exists, for example after coalescing.
+- **Legacy cursors (transition):** a decimal cursor issued by a server before F063 (1–19 ASCII digits, a positive 64-bit integer) is still accepted, with the old meaning. It only ever reaches items that existed before the server was upgraded: a value above that point acts as the newest pre-upgrade position.
+- Anything else, including a changed character or a cursor from a server with another key → 400 `bad_request` `cursor is invalid` (was `cursor must be a positive integer`).
+- The legacy form will be removed in a later round. New responses never contain it.
+
+### Supersedes
+- F002 `FeedItem.id` "opaque cursor value (decimal string)" and the `cursor` rule "Not a positive integer string → 400" (above).
+- F059 "Unchanged: `cursor`, `nextCursor` and `FeedItem.id`: the event id, a decimal string." The order is unchanged; the format is as above.
+
+### Unchanged
+- `limit`, `kinds`, `reason`, `tag`, the sources, coalescing, `Limit::Feed` and `GET /api/feed/suggestions`.
