@@ -114,21 +114,20 @@ describe("PostCard F053: the Edit button", () => {
 });
 
 describe("PostCard F053: the editor", () => {
-  it("opening replaces the body and the images grid, hides the actions row, keeps the head and attachment; focus in the textarea", async () => {
+  it("opening replaces the body, the images grid and the attachment card (UI-POLISH-3), hides the actions row, keeps the head; focus in the textarea", async () => {
     await setup(myPost({ images: [image("i1")], attachment: gameAttachment() }));
     const card = document.querySelector<HTMLElement>("article.pf-post")!;
     expect(card.querySelector(".pf-post-images")).not.toBeNull();
+    expect(card.querySelector(".pf-post-attachment")).not.toBeNull();
     fireEvent.click(editButton());
     expect(card.querySelector(".pf-post__actions")).toBeNull();
     expect(card.querySelector(".pf-post__body")).toBeNull();
     expect(card.querySelector(".pf-post-images")).toBeNull();
     expect(card.querySelector(".pf-post__head")).not.toBeNull();
-    expect(card.querySelector(".pf-post-attachment")).not.toBeNull();
+    expect(card.querySelector(".pf-post-attachment")).toBeNull();
     const form = within(card).getByRole("form", { name: "Edit post" });
     const input = within(form).getByRole("textbox", { name: "Post text" }) as HTMLTextAreaElement;
     expect(document.activeElement).toBe(input);
-    // The editor sits before the attachment card.
-    expect(form.compareDocumentPosition(card.querySelector(".pf-post-attachment")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("saving shows the new body and Edited, the toast, focus on More actions (F056), and calls onUpdated", async () => {

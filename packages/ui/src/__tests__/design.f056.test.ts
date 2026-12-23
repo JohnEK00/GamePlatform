@@ -44,7 +44,8 @@ describe("styles.css F056 additions", () => {
     const menu = block(css, ".pf-itemmenu__menu");
     expect(menu).toContain("position: absolute;");
     expect(menu).toContain("right: 0;");
-    expect(menu).toContain("z-index: var(--pf-z-popover);");
+    // UI-POLISH-3 section 4.2: in-page popovers scroll under the sticky header.
+    expect(menu).toContain("z-index: var(--pf-z-inpage);");
     expect(menu).toContain("min-width: 200px;");
     expect(menu).toContain("max-width: calc(100vw - 28px);");
     expect(menu).toContain("background: var(--pf-surface);");

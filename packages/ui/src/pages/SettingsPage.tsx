@@ -65,6 +65,8 @@ export function SettingsPage() {
   const [fieldErrorsShown, setFieldErrorsShown] = useState(false);
   const displayNameRef = useRef<HTMLInputElement>(null);
   const bioRef = useRef<HTMLTextAreaElement>(null);
+  // UI-POLISH-3 section 8: Save profile is aria-disabled (focus stays) while saving, so repeat submits stop here.
+  const savingRef = useRef(false);
 
   useEffect(() => {
     setDisplayName(user?.displayName ?? "");
@@ -94,6 +96,7 @@ export function SettingsPage() {
 
   const save = async (e: FormEvent) => {
     e.preventDefault();
+    if (savingRef.current) return;
     const nameErr = validateDisplayName(displayName);
     const bioErr = validateBio(bio);
     if (nameErr || bioErr) {
@@ -119,6 +122,7 @@ export function SettingsPage() {
       }
       body.links = linksForSave(links);
     }
+    savingRef.current = true;
     setSaving(true);
     setError(null);
     try {
@@ -132,6 +136,7 @@ export function SettingsPage() {
     } catch (err) {
       setError(errorMessage(err));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -215,7 +220,7 @@ export function SettingsPage() {
         {linksSupported && <ProfileLinksEditor ref={linksEditor} value={links} onChange={setLinks} errors={linkErrors} labelErrors={linkLabelErrs} />}
         {error && <Alert>{error}</Alert>}
         <div className="pf-form__actions">
-          <button type="submit" className="pf-btn pf-btn--primary" disabled={saving} aria-busy={saving || undefined}>
+          <button type="submit" className="pf-btn pf-btn--primary" aria-disabled={saving || undefined} aria-busy={saving || undefined}>
             {saving ? <Spinner size={14} decorative /> : null} Save profile
           </button>
         </div>

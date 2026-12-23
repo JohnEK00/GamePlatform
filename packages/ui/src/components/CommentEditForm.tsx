@@ -33,8 +33,8 @@ function isUsableComment(x: unknown, id: string): x is RawComment {
 /**
  * Edits the text of `comment` (PATCH /api/comments/{id} with `baseEditedAt`). The same form as a reply (counter,
  * Ctrl/Cmd+Enter, Escape after the mention list, Cancel, mention autocomplete), labelled `Edit comment`, with `Save`.
- * Saving the stored text closes without a request. Errors show the server's sentence in the form's alert, keep the
- * text, and put focus back in the textarea.
+ * Saving the stored text closes without a request. Errors show the server's sentence in the form's alert and keep the
+ * text; focus stays on Save (it is aria-disabled, not disabled, while busy).
  */
 export function CommentEditForm({ comment, onSaved, onCancel, textareaRef }: CommentEditFormProps) {
   const api = useApi();
@@ -95,8 +95,6 @@ export function CommentEditForm({ comment, onSaved, onCancel, textareaRef }: Com
       if (!alive.current) return;
       setBusy(false);
       setError(errorMessage(err));
-      // Save was disabled while busy, so focus can't stay there: back to the text (the alert is read anyway).
-      textarea()?.focus();
     }
   };
 

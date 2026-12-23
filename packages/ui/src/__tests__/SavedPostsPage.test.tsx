@@ -111,7 +111,8 @@ describe("SavedPostsPage: Load more", () => {
   it("sends the cursor, appends, dedupes, and hides at nextCursor null", async () => {
     const { list } = await setup([pageOf([item("p1"), item("p2")], "42"), pageOf([item("p2"), item("p3")], null)]);
     const btn = screen.getByRole("button", { name: "Load more" });
-    expect(btn.className).toBe("pf-btn pf-btn--ghost");
+    // UI-POLISH-3 section 5: the page-level Load more is a default pf-btn (DESIGN 4.14).
+    expect(btn.className).toBe("pf-btn");
     await act(async () => {
       fireEvent.click(btn);
     });
@@ -131,6 +132,7 @@ describe("SavedPostsPage: Load more", () => {
     expect(btn.getAttribute("aria-busy")).toBe("true");
     expect(btn.getAttribute("aria-disabled")).toBe("true");
     expect(btn.querySelector(".pf-spinner")!.getAttribute("aria-hidden")).toBe("true");
+    expect((btn.querySelector(".pf-spinner") as HTMLElement).style.width).toBe("14px");
     await act(async () => d.resolve(pageOf([item("p2")], null)));
     await waitFor(() => expect(document.activeElement).toBe(document.querySelector('article[data-post-id="p2"]')));
   });

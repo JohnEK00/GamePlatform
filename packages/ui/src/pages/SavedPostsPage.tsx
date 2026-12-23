@@ -333,13 +333,13 @@ export function SavedPostsPage() {
           <div className="pf-saved-page__more">
             <button
               type="button"
-              className="pf-btn pf-btn--ghost"
+              className="pf-btn"
               ref={moreRef}
               aria-busy={moreLoading || undefined}
               aria-disabled={moreLoading || undefined}
               onClick={loadMore}
             >
-              {moreLoading ? <Spinner size={12} decorative /> : null} Load more
+              {moreLoading ? <Spinner size={14} decorative /> : null} Load more
             </button>
           </div>
         )}

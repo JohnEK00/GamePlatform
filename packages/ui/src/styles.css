@@ -29,6 +29,8 @@
   --pf-mono: ui-monospace, SFMono-Regular, "Cascadia Code", Menlo, Consolas, monospace;
   --pf-header-h: 64px;
   --pf-max: 1240px;
+  /* UI-POLISH-3: the widest a list of PostCards gets (DESIGN.md 4.4). */
+  --pf-post-list-max: 720px;
   /* UI-POLISH-1: design tokens (docs/DESIGN.md section 2). */
   --pf-on-accent: #1a0a00;
   --pf-on-success: #04221a;
@@ -55,6 +57,8 @@
   --pf-fs-h1-compact: 1.5rem;
   --pf-fs-h1: clamp(1.6rem, 3vw, 2.2rem);
   --pf-fs-display: clamp(2rem, 5vw, 3.4rem);
+  /* UI-POLISH-3: popovers inside page content (item menu, mention list) scroll under the sticky header. */
+  --pf-z-inpage: 30;
   --pf-z-header: 40;
   --pf-z-popover: 45;
   --pf-z-skiplink: 100;
@@ -1775,6 +1779,8 @@ textarea.pf-input {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--pf-space-2) var(--pf-space-3);
 }
 .pf-comments {
   list-style: none;
@@ -6512,7 +6518,7 @@ a.pf-tab {
 }
 .pf-profile-posts-section > *,
 .pf-profile-posts .pf-posts {
-  max-width: 720px;
+  max-width: var(--pf-post-list-max);
 }
 .pf-posts__more {
   display: flex;
@@ -8665,7 +8671,7 @@ a.pf-tag-tile:focus-visible {
   position: absolute;
   right: 0;
   top: calc(100% + var(--pf-space-1));
-  z-index: var(--pf-z-popover);
+  z-index: var(--pf-z-inpage);
   min-width: 200px;
   max-width: calc(100vw - 28px);
   padding: 6px;
@@ -8729,6 +8735,10 @@ a.pf-tag-tile:focus-visible {
   .pf-itemmenu__menu [role="menuitem"]:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: -2px;
+  }
+  .pf-itemmenu__btn[aria-expanded="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
   }
 }
 .pf-itemmenu__fallback {
@@ -8950,7 +8960,7 @@ a.pf-tag-tile:focus-visible {
   left: 0;
   right: 0;
   top: calc(100% + 4px);
-  z-index: 30;
+  z-index: var(--pf-z-inpage);
   margin: 0;
   padding: 6px;
   list-style: none;
@@ -9184,7 +9194,7 @@ a.pf-tag-tile:focus-visible {
   width: 48px;
   height: 48px;
   object-fit: cover;
-  border-radius: 6px;
+  border-radius: var(--pf-radius-sm);
   background: var(--pf-surface-2);
 }
 .pf-post-edit__image-text {
@@ -9202,7 +9212,7 @@ a.pf-tag-tile:focus-visible {
   white-space: nowrap;
 }
 .pf-post-edit__describe {
-  font-size: 0.85rem;
+  font-size: var(--pf-fs-small);
   font-weight: 600;
   color: var(--pf-text-2);
   text-decoration: none;
@@ -9234,7 +9244,7 @@ a.pf-tag-tile:focus-visible {
 
 /* The Edited label: text paired with the time (never colour alone); wraps with the head like the time. */
 .pf-post__edited {
-  font-size: 0.88rem;
+  font-size: var(--pf-fs-ui);
 }
 .pf-post__edited time,
 .pf-post-reply__edited time {
@@ -9273,7 +9283,7 @@ a.pf-tag-tile:focus-visible {
 .pf-saved-page__list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--pf-space-3);
 }
 .pf-saved-page__more {
   display: flex;
@@ -9301,7 +9311,53 @@ a.pf-tag-tile:focus-visible {
 }
 .pf-comment__head > span[aria-hidden="true"] {
   color: var(--pf-muted);
-  margin-inline: -6px;
+  margin-inline: calc(var(--pf-space-1) - 10px);
+}
+
+/* ---------- UI-POLISH-3 ---------- */
+
+/* UI-POLISH-3 section 1: post sections never run wider than the profile's Posts list. */
+.pf-tag-posts > *,
+.pf-attached-posts > * {
+  max-width: var(--pf-post-list-max);
+}
+/* A centred column like .pf-feed: 760 px including the container's 20 px padding = 720 px of cards. */
+.pf-saved-page {
+  max-width: calc(var(--pf-post-list-max) + 40px);
+}
+
+/* UI-POLISH-3 section 2: the comment form footer stacks like the post editor's (DESIGN.md 4.18). */
+@media (max-width: 640px) {
+  .pf-comment-form__actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .pf-comment-form__buttons {
+    justify-content: flex-end;
+  }
+}
+/* The Ctrl/Cmd+Enter hint is for keyboards: hidden on touch-only screens. */
+@media (hover: none) and (pointer: coarse) {
+  .pf-comment-form__kbd {
+    display: none;
+  }
+}
+
+/* UI-POLISH-3 section 3: Delete on a post looks like the replies link (DESIGN.md 4.15). */
+.pf-post__delete {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 2px 6px;
+  border-radius: var(--pf-radius-sm);
+  font-weight: 600;
+  text-decoration: none;
+}
+.pf-post__delete:hover,
+.pf-post__delete:focus-visible {
+  color: var(--pf-danger);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 /* ---------- F060: online multiplayer ---------- */

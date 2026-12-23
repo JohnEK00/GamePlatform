@@ -112,15 +112,17 @@ describe("CommentEditForm", () => {
     [422, "validation", "Comments can be edited for 24 hours after posting"],
     [429, "rate_limited", "Too many requests. Try again in a minute."],
   ] as const) {
-    it(`${status}: the server's sentence in the alert, the text kept, focus in the textarea`, async () => {
+    it(`${status}: the server's sentence in the alert, the text kept, focus stays on Save`, async () => {
       const { onSaved } = await setup(comment(), async () => {
         throw new ApiError(code, message, status);
       });
       type("Great game");
+      // A real click focuses the button; fireEvent.click doesn't, so focus it first.
+      screen.getByRole("button", { name: "Save" }).focus();
       await save();
       expect(screen.getByRole("alert").textContent).toContain(message);
       expect(box().value).toBe("Great game");
-      expect(document.activeElement).toBe(box());
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Save" }));
       expect(onSaved).not.toHaveBeenCalled();
     });
   }

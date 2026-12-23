@@ -148,7 +148,7 @@ describe("PostCard actions (F030 sections 0.13 and 0.14)", () => {
     expect(menuItem("More actions for post by Mia", /^Report post by /, article).textContent).toBe("Report post");
     const del = within(article).getByRole("button", { name: /^Delete post by / });
     expect(del.getAttribute("aria-haspopup")).toBe("dialog");
-    expect(del.className).toContain("pf-btn--danger-text");
+    expect(del.className).toBe("pf-linkbtn pf-linkbtn--danger pf-post__delete");
   });
 
   it("delete: the confirm text, then the toast and onDeleted", async () => {

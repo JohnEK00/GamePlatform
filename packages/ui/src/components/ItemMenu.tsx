@@ -33,6 +33,8 @@ export type ItemMenuProps = {
 
 /** Room kept below the menu before it flips up (px). */
 const PLACEMENT_MARGIN = 8;
+/** --pf-header-h when CSS isn't loaded (tests). */
+const HEADER_FALLBACK = 64;
 
 function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
   if (!ref) return;
@@ -70,7 +72,11 @@ export function ItemMenu({ kind, authorName, groups, buttonId, buttonRef }: Item
     if (!btn || !el || typeof window === "undefined") return;
     const rect = btn.getBoundingClientRect();
     const below = window.innerHeight - rect.bottom;
-    setUp(below < el.scrollHeight + PLACEMENT_MARGIN && rect.top > below);
+    // The sticky header covers the top of the viewport: the room above starts under it.
+    const header =
+      parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--pf-header-h")) || HEADER_FALLBACK;
+    const above = rect.top - header;
+    setUp(below < el.scrollHeight + PLACEMENT_MARGIN && above > below);
   }, [open, hookButtonRef, menuRef]);
 
   const visible = groups.filter((g) => g.length > 0);

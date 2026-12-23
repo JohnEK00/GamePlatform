@@ -341,7 +341,7 @@ function PostCardView({
           <PostImages post={post} />
         </>
       )}
-      {post.attachment && !hideAttachment ? <PostAttachmentCard attachment={post.attachment} /> : null}
+      {post.attachment && !hideAttachment && !editing ? <PostAttachmentCard attachment={post.attachment} /> : null}
       {!editing && (
         <div className={`pf-post__actions${social ? " pf-post__actions--social" : ""}`}>
           {social && (
@@ -360,7 +360,7 @@ function PostCardView({
           {canDelete && (
             <button
               type="button"
-              className="pf-btn pf-btn--ghost pf-btn--sm pf-btn--danger-text"
+              className="pf-linkbtn pf-linkbtn--danger pf-post__delete"
               aria-haspopup="dialog"
               aria-label={`Delete post by ${name}`}
               onClick={() => setConfirm(true)}

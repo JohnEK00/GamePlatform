@@ -38,11 +38,11 @@ const row = (article: HTMLElement) =>
 const more = (name = SAM_MORE) => screen.getByRole("button", { name });
 
 describe("PostCard F056: the row (section 0.2)", () => {
-  it("heart, replies link, Delete, More; Delete keeps its markup", async () => {
+  it("heart, replies link, Delete, More; Delete is a danger link button (UI-POLISH-3)", async () => {
     const { article } = await show(samPost({ canDelete: true }), rootUser);
     expect(row(article)).toEqual(["heart", "replies", "Delete", "more"]);
     const del = within(article).getByRole("button", { name: "Delete post by Sam" });
-    expect(del.className).toBe("pf-btn pf-btn--ghost pf-btn--sm pf-btn--danger-text");
+    expect(del.className).toBe("pf-linkbtn pf-linkbtn--danger pf-post__delete");
     expect(del.getAttribute("aria-haspopup")).toBe("dialog");
     // Nothing else stays inline.
     for (const cls of ["pf-post__mute", "pf-post__edit", "pf-post__pin", "pf-post__block", "pf-post__report"])
