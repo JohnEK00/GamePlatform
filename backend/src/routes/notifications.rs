@@ -194,6 +194,7 @@ pub async fn put_settings(
         post_replies: field("postReplies")?,
         post_hearts: field("postHearts")?,
         mentions: field("mentions")?,
+        home_picks: field("homePicks")?,
     };
     if !patch.is_empty() {
         notif::update_settings(&state.db, &user.id, patch, Utc::now()).await?;

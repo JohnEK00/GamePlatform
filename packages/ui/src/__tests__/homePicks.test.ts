@@ -84,7 +84,7 @@ describe("homePicks F047", () => {
 
   it("texts verbatim", () => {
     expect(HOME_PICKS_TITLE).toBe("Home picks");
-    expect(HOME_PICKS_DESCRIPTION).toBe("Choose up to 4 games for the Featured block on the home page. Empty places show the top-rated games.");
+    expect(HOME_PICKS_DESCRIPTION).toBe("Choose up to 4 games for the Featured block on the home page. Empty places show the top-rated games. Creators are notified when their game is added.");
     expect(HOME_PICKS_EMPTY).toBe("No picks. The Featured block shows the top-rated games.");
     expect(HOME_PICKS_FULL_TEXT).toBe("Remove a pick to add another.");
     expect(HOME_PICK_HIDDEN_BADGE).toBe("Hidden: unpublished");

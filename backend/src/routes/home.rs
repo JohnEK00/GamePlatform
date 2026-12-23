@@ -19,6 +19,7 @@ use crate::auth::AdminUser;
 use crate::error::{AppError, AppResult};
 use crate::extract::ApiJson;
 use crate::models::{GAME_SELECT, GameSummary, UserRef, game_row_from_row, user_ref_from_row};
+use crate::notifications::{self as notif, Dedupe, Kind, NewNotification};
 use crate::routes::users::validate_featured_ids;
 
 /// Places on the home page (positions 0–3); equals `users::FEATURED_GAMES_MAX`.
@@ -58,6 +59,29 @@ pub const HOME_PICKS_CLEAR_SQL: &str = "DELETE FROM home_picks";
 /// `?1` game id, `?2` position, `?3` picked_by or NULL, `?4` picked_at.
 pub const HOME_PICKS_INSERT_SQL: &str = "\
 INSERT INTO home_picks (game_id, position, picked_by, picked_at) VALUES (?1, ?2, ?3, ?4)";
+
+/// F061 (`?1` JSON array of game ids: the added and removed ids), inside the PUT's
+/// transaction: each existing game's owner, for the `homePicked` notification and its
+/// withdrawal (ARCHITECTURE § F061 + F063 additions, verbatim).
+pub const HOME_PICK_OWNERS_SQL: &str = "\
+SELECT g.id, g.owner_id FROM json_each(?1) j
+CROSS JOIN games g INDEXED BY sqlite_autoindex_games_1 ON g.id = j.value";
+
+/// F061 (pure): the ids of `new` not in `saved` (in `new` order: "added") and the ids of
+/// `saved` not in `new` (in `saved` order, which is position order: "removed").
+pub fn pick_changes(saved: &[String], new: &[String]) -> (Vec<String>, Vec<String>) {
+    let added = new
+        .iter()
+        .filter(|id| !saved.contains(id))
+        .cloned()
+        .collect();
+    let removed = saved
+        .iter()
+        .filter(|id| !new.contains(id))
+        .cloned()
+        .collect();
+    (added, removed)
+}
 
 /// `HomeFeaturedItem` (API § F047 "Types").
 #[derive(Debug, Clone, Serialize)]
@@ -258,7 +282,10 @@ pub async fn admin_get_home_picks(
 /// `PUT /api/admin/home-picks` (admin, spec § 0.12): `AdminUser` → `ApiJson` → the F029 count
 /// and duplicate checks → one `BEGIN IMMEDIATE` transaction: the saved picks, the published
 /// ids, the first id neither published nor saved → 422 (rollback), else delete all and insert
-/// in order (kept ids keep `picked_at`/`picked_by`) → commit → the GET shape.
+/// in order (kept ids keep `picked_at`/`picked_by`) → commit → the GET shape. F061: the same
+/// transaction computes the added and removed ids and reads their owners
+/// ([`HOME_PICK_OWNERS_SQL`]); after the commit the removed picks' notifications are withdrawn
+/// and the added picks' owners notified. No 4xx path writes anything.
 pub async fn admin_put_home_picks(
     State(state): State<AppState>,
     admin: AdminUser,
@@ -293,6 +320,21 @@ pub async fn admin_put_home_picks(
             "gameIds[{i}] is not a published game"
         )));
     }
+    // F061: the transitions against the list this transaction read, and their games' owners
+    // (a game deleted meanwhile has no row, so it neither notifies nor withdraws).
+    let saved_ids: Vec<String> = saved.iter().map(|p| p.game_id.clone()).collect();
+    let (added, removed) = pick_changes(&saved_ids, &ids);
+    let owners: HashMap<String, String> = if added.is_empty() && removed.is_empty() {
+        HashMap::new()
+    } else {
+        let changed: Vec<String> = added.iter().chain(&removed).cloned().collect();
+        sqlx::query_as::<_, (String, String)>(HOME_PICK_OWNERS_SQL)
+            .bind(ids_json(&changed)?)
+            .fetch_all(&mut *tx)
+            .await?
+            .into_iter()
+            .collect()
+    };
     sqlx::query(HOME_PICKS_CLEAR_SQL).execute(&mut *tx).await?;
     for (position, id) in ids.iter().enumerate() {
         let (picked_by, picked_at) = match saved_by_id.get(id.as_str()) {
@@ -311,7 +353,56 @@ pub async fn admin_put_home_picks(
             .await?;
     }
     tx.commit().await?;
+    notify_pick_changes(&state, &admin.id, &added, &removed, &owners).await;
     Ok(Json(load_admin_picks(&state).await?))
+}
+
+/// F061 (after the PUT's commit; best effort, never fails the request): withdraw each removed
+/// pick's unread `homePicked` notification, then notify the owner of each added pick unless the
+/// owner is the picking admin. The event's actor is the owner (the platform-kind rule,
+/// `notifications::Kind::HomePicked`): the admin is never stored. Group dedupe, the restore of
+/// a withdrawn notification, the `homePicks` setting and game mutes are the write statements'
+/// own rules.
+async fn notify_pick_changes(
+    state: &AppState,
+    admin_id: &str,
+    added: &[String],
+    removed: &[String],
+    owners: &HashMap<String, String>,
+) {
+    for id in removed {
+        if let Some(owner) = owners.get(id) {
+            notif::withdraw_pool(&state.db, owner, Kind::HomePicked, &notif::game_group(id)).await;
+        }
+    }
+    for id in added {
+        let Some(owner) = owners.get(id) else {
+            continue;
+        };
+        if owner == admin_id {
+            continue;
+        }
+        notif::notify_pool(
+            &state.db,
+            &NewNotification {
+                recipient_id: owner.clone(),
+                kind: Kind::HomePicked,
+                group_key: notif::game_group(id),
+                game_id: Some(id.clone()),
+                comment_id: None,
+                actor_id: owner.clone(),
+                event_comment_id: None,
+                event_screenshot_id: None,
+                dedupe: Dedupe::Group,
+                thread_id: None,
+                collection_id: None,
+                post_id: None,
+                event_post_reply_id: None,
+                now: chrono::Utc::now(),
+            },
+        )
+        .await;
+    }
 }
 
 #[cfg(test)]
@@ -323,6 +414,24 @@ mod tests {
     fn home_picks_max_matches_featured_max() {
         assert_eq!(HOME_PICKS_MAX, FEATURED_GAMES_MAX);
         assert!(HOME_TOP_FILL as usize >= 2 * HOME_PICKS_MAX);
+    }
+
+    #[test]
+    fn f061_pick_changes() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        // Reorder: nothing.
+        assert_eq!(
+            pick_changes(&s(&["a", "b"]), &s(&["b", "a"])),
+            (vec![], vec![])
+        );
+        // Added in request order, removed in saved order.
+        assert_eq!(
+            pick_changes(&s(&["a", "b", "c"]), &s(&["d", "b", "e"])),
+            (s(&["d", "e"]), s(&["a", "c"]))
+        );
+        // Clear all.
+        assert_eq!(pick_changes(&s(&["a", "b"]), &[]), (vec![], s(&["a", "b"])));
+        assert_eq!(pick_changes(&[], &s(&["x"])), (s(&["x"]), vec![]));
     }
 
     fn game(id: &str, published: bool) -> GameSummary {

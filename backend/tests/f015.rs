@@ -293,7 +293,8 @@ async fn feed_item_coalesces_per_day_and_follows_only_body() {
     assert_eq!(shot["canDelete"], false);
     assert_eq!(item["createdAt"], shot["createdAt"]);
     assert_eq!(item["createdAt"], first["createdAt"]);
-    let first_item_id: i64 = s(&item["id"]).parse().unwrap();
+    // F063: ids are opaque; the server key gives the event id back.
+    let first_item_id: i64 = feed_event_id(&t, &s(&item["id"]));
 
     // Two more the same day → still one item, with a higher id, count 3, newest first.
     let mut posted = vec![sid(&first)];
@@ -303,7 +304,7 @@ async fn feed_item_coalesces_per_day_and_follows_only_body() {
     let items = shot_items(&t, &fan).await;
     assert_eq!(items.len(), 1);
     let item = &items[0];
-    let id: i64 = s(&item["id"]).parse().unwrap();
+    let id: i64 = feed_event_id(&t, &s(&item["id"]));
     assert!(id > first_item_id);
     assert_eq!(item["screenshots"]["count"], 3);
     let got = item["screenshots"]["items"].as_array().unwrap();

@@ -707,7 +707,10 @@ export type FeedCollection = {
 };
 
 export type FeedItem = {
-  /** Opaque cursor value (decimal string). */
+  /**
+   * Opaque; 40 lowercase hex characters since F063 (older servers: a decimal string). Equality only; never parse or
+   * sort it.
+   */
   id: string;
   /** Clients must ignore unknown kinds (more may be added later). */
   kind: FeedItemKind;
@@ -762,7 +765,14 @@ export type FeedScreenshots = {
   items: Screenshot[];
 };
 
-export type FeedPage = { items: FeedItem[]; nextCursor: string | null };
+export type FeedPage = {
+  items: FeedItem[];
+  /**
+   * Opaque; 40 lowercase hex characters since F063 (older servers: a decimal string). Equality only; never parse or
+   * sort it. Send it back verbatim as `cursor`; null when there are no more items.
+   */
+  nextCursor: string | null;
+};
 
 export type FeedQuery = {
   /** A FeedItem.id from a previous page; returns strictly older items. */
@@ -877,7 +887,9 @@ export type NotificationKind =
   /** F046 */
   | "mention"
   /** F040: a heart on the recipient's post reply (setting `postHearts`). */
-  | "postReplyHeart";
+  | "postReplyHeart"
+  /** F061: an admin added the recipient's game to the home picks (no actors; setting `homePicks`). */
+  | "homePicked";
 
 /** F024: the newest remaining screenshot of a `screenshotPosted` notification. */
 export type NotificationScreenshot = {
@@ -989,6 +1001,8 @@ export type NotificationSettings = {
   postHearts?: boolean;
   /** F046: "mention" kind. Older servers omit it: hide the switch. */
   mentions?: boolean;
+  /** F061: "homePicked" kind. Older servers omit it: hide the switch. */
+  homePicks?: boolean;
 };
 
 // ---- F018: notification mutes ----

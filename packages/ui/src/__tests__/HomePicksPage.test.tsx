@@ -89,7 +89,7 @@ describe("HomePicksPage F047", () => {
     expect(within(crumbs).getByRole("link", { name: "Moderation" }).getAttribute("href")).toBe("/admin");
     expect(within(crumbs).getByText("Home picks").getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("heading", { level: 1, name: "Home picks" })).toBeTruthy();
-    expect(screen.getByText("Choose up to 4 games for the Featured block on the home page. Empty places show the top-rated games.")).toBeTruthy();
+    expect(screen.getByText("Choose up to 4 games for the Featured block on the home page. Empty places show the top-rated games. Creators are notified when their game is added.")).toBeTruthy();
     const h2 = listSection().querySelector("h2")!;
     expect(h2.id).toBe("pf-home-picks-title");
     expect(h2.className).toBe("pf-section-title");

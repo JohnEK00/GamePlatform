@@ -15,9 +15,10 @@ export const NOTIFICATION_SETTINGS_TITLE_ID = "pf-notif-settings-title";
 
 /**
  * The switches, in display order (F007 spec § 2.4; F018 adds `pins`, F021 `collections`, F024 adds `screenshots`,
- * F031 `postReplies` and `postHearts` right after `pins`, F046 `mentions` after `postHearts`).
+ * F031 `postReplies` and `postHearts` right after `pins`, F046 `mentions` after `postHearts`, F061 `homePicks` after
+ * `collections`).
  * A switch is shown only when the server's settings have its field (older servers omit `pins` / `collections` /
- * `screenshots`).
+ * `screenshots` / `homePicks`).
  */
 export const NOTIFICATION_SETTING_FIELDS: readonly { key: Key; label: string; hint: string }[] = [
   { key: "comments", label: "Comments on my games", hint: "Someone comments on a game you made." },
@@ -30,6 +31,7 @@ export const NOTIFICATION_SETTING_FIELDS: readonly { key: Key; label: string; hi
   { key: "follows", label: "New followers", hint: "Someone starts following you." },
   { key: "newGames", label: "New games from creators I follow", hint: "A creator you follow publishes a new game." },
   { key: "collections", label: "My games added to collections", hint: "Someone adds a game you made to a public collection." },
+  { key: "homePicks", label: "My games picked for the home page", hint: "An admin features a game you made on the home page." },
   { key: "screenshots", label: "Screenshots of my games", hint: "Someone posts a screenshot of a game you made." },
 ];
 

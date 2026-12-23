@@ -431,6 +431,24 @@ pub async fn time_sql(
     (start.elapsed() / runs, n)
 }
 
+/// F063: the test server's feed id key (`FeedItem.id` and `nextCursor` are its tokens).
+pub fn feed_key(t: &TestApp) -> webgame_server::feed_ids::FeedIdKey {
+    webgame_server::feed_ids::FeedIdKey::from_secret(&t.state.config.jwt_secret)
+}
+
+/// F063: the event id (`activity_events.id`) of a `FeedItem.id` or `nextCursor` of the test
+/// server; panics on anything else.
+pub fn feed_event_id(t: &TestApp, id: &str) -> i64 {
+    feed_key(t)
+        .decode(id)
+        .unwrap_or_else(|| panic!("not a feed id of this server: {id}"))
+}
+
+/// F063: the token of event id `id` on the test server (a cursor a client could hold).
+pub fn feed_token(t: &TestApp, id: i64) -> String {
+    feed_key(t).encode(id)
+}
+
 pub fn has(plan: &[String], pred: impl Fn(&str) -> bool) -> bool {
     plan.iter().any(|d| pred(d))
 }

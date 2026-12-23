@@ -1433,7 +1433,8 @@ fn statement_texts() {
         );
     }
     assert_eq!(notif::MUTES_PER_USER, 500);
-    assert_eq!(Kind::ALL.len(), 12);
+    // F061: `homePicked` is the 13th kind.
+    assert_eq!(Kind::ALL.len(), 13);
     assert_eq!(notif::reply_heart_group("r1"), "reply:r1");
     assert_eq!(
         explore_rows_sql(),

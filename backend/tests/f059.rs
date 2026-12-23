@@ -819,7 +819,8 @@ async fn feed_sources_rules_and_precedence() {
     assert_eq!(late_at, all.len() - 1, "{all:?}");
     assert!(pos(&all, &p_puzzle) < late_at);
     // Newest first, by event id.
-    let ids: Vec<i64> = all.iter().map(|i| i.0.parse().unwrap()).collect();
+    // F063: ids are opaque; the server key gives the event ids back.
+    let ids: Vec<i64> = all.iter().map(|i| feed_event_id(&t, &i.0)).collect();
     let mut sorted = ids.clone();
     sorted.sort_by(|a, b| b.cmp(a));
     assert_eq!(ids, sorted);
@@ -922,7 +923,8 @@ async fn feed_sources_rules_and_precedence() {
         .fetch_all(&t.state.db)
         .await
         .unwrap();
-    let got: Vec<i64> = all.iter().map(|i| i.0.parse().unwrap()).collect();
+    // F063: ids are opaque; the server key gives the event ids back.
+    let got: Vec<i64> = all.iter().map(|i| feed_event_id(&t, &i.0)).collect();
     assert_eq!(got, direct);
     assert!(all.iter().all(|i| i.2 != "tag" && i.3.is_none()));
 }
@@ -1186,8 +1188,9 @@ async fn reference(
     .fetch_all(&t.state.db)
     .await
     .unwrap();
+    // F063: the feed sends the server's token of each event id.
     rows.into_iter()
-        .map(|(id, r, tag)| (id.to_string(), r, tag))
+        .map(|(id, r, tag)| (feed_token(t, id), r, tag))
         .collect()
 }
 

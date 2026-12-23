@@ -15,6 +15,21 @@ export function NotificationShot({ thumbUrl }: { thumbUrl: string }) {
   return <img className="pf-notif__shot" src={api.url(thumbUrl)} alt="" loading="lazy" width={48} height={48} />;
 }
 
+/** F061 section 0.5: the star of `homePicked` rows (U+2605), built here so this file adds no non-ASCII literal. */
+const STAR = String.fromCodePoint(0x2605);
+
+/**
+ * F061 section 0.5: the avatar slot of an actorless `homePicked` row: the game's 36 px thumbnail, or a star placeholder
+ * without one. Decorative (the avatars span is aria-hidden; the summary names the game).
+ */
+export function NotificationGameThumb({ thumbnailUrl }: { thumbnailUrl: string | null | undefined }) {
+  const api = useApi();
+  if (typeof thumbnailUrl !== "string" || thumbnailUrl === "") {
+    return <span className="pf-notif__game-thumb pf-notif__game-thumb--empty">{STAR}</span>;
+  }
+  return <img className="pf-notif__game-thumb" src={api.url(thumbnailUrl)} alt="" loading="lazy" width={36} height={36} />;
+}
+
 export type NotificationItemProps = {
   item: Notification;
   /** Called on activation (before the link navigates). Mark the item read and close containers here. */
@@ -37,7 +52,9 @@ export function NotificationItem({ item, onActivate, variant = "panel", showMute
   if (!isKnownNotification(item)) return null;
   const parts = notificationParts(item);
   const unread = !item.read;
-  const actors = item.actors.slice(0, 2);
+  // F061: a platform kind has no actors; its avatar slot shows the game instead.
+  const homePick = item.kind === "homePicked";
+  const actors = homePick ? [] : item.actors.slice(0, 2);
   const mute = showMute && onMute ? muteActionFor(item) : null;
   const shot = screenshotThumb(item);
   return (
@@ -47,6 +64,7 @@ export function NotificationItem({ item, onActivate, variant = "panel", showMute
           {actors.map((a) => (
             <Avatar key={a.id} user={a} size={actors.length > 1 ? 28 : 36} />
           ))}
+          {homePick && <NotificationGameThumb thumbnailUrl={item.game?.thumbnailUrl} />}
         </span>
         <span className="pf-notif__body">
           <span className="pf-notif__text" id={mute ? `pf-notif-text-${item.id}` : undefined}>
@@ -98,6 +116,11 @@ export function NotificationItem({ item, onActivate, variant = "panel", showMute
             {item.kind === "mention" && (
               <span className="pf-notif__kind pf-notif__kind--mention" aria-hidden="true">
                 @
+              </span>
+            )}
+            {homePick && (
+              <span className="pf-notif__kind pf-notif__kind--home-pick" aria-hidden="true">
+                {STAR}
               </span>
             )}
             <time dateTime={item.updatedAt}>{timeAgo(item.updatedAt)}</time>

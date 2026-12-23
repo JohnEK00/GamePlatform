@@ -14,6 +14,7 @@ pub mod db;
 pub mod error;
 pub mod export;
 pub mod extract;
+pub mod feed_ids;
 pub mod fts;
 pub mod hashtags;
 pub mod locks;

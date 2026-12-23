@@ -1179,7 +1179,11 @@ async fn feed_shows_posts_to_followers_only_body() {
             "gamePublished"
         ]
     );
-    let ids: Vec<i64> = items.iter().map(|i| s(&i["id"]).parse().unwrap()).collect();
+    // F063: ids are opaque; the server key gives the event ids back.
+    let ids: Vec<i64> = items
+        .iter()
+        .map(|i| feed_event_id(&t, &s(&i["id"])))
+        .collect();
     assert!(ids.windows(2).all(|w| w[0] > w[1]), "{ids:?}");
     let item = &items[0];
     assert_eq!(item["post"]["id"], p2["id"]);

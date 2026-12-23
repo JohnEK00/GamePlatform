@@ -1,6 +1,6 @@
 # F061 + F063: Staff pick notifications, and opaque feed ids
 
-Status: **specced** (2026-12-23, against main `9ecfef2`). Size: **M** (two S items in one round: backend, frontend, desktop verification). Engine: none.
+Status: **shipped** (2026-12-23, against main `9ecfef2`). Size: **M** (two S items in one round: backend, frontend, desktop verification). Engine: none.
 
 Two small items that share no code paths:
 - **F061 (Part A, the F047 follow-up):** when an admin adds a game to the home picks, its creator gets a notification: `Space Dodge is a staff pick on the home page`. It's sent once per game, never for reorders, and withdrawn if the pick is removed while it's still unread. There's a new `homePicks` setting (default on), and game mutes apply. The picking admin is never named or stored in the notification.

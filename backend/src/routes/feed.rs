@@ -14,8 +14,10 @@ use crate::activity::{
     KIND_PERSONAL_BEST, KIND_POST_CREATED, KIND_SCREENSHOT_POSTED, KINDS,
 };
 use crate::auth::AuthUser;
+use crate::cursor::BAD_CURSOR;
 use crate::error::{AppError, AppResult};
 use crate::extract::ApiQuery;
+use crate::feed_ids::{FeedCursor, FeedIdKey, parse_feed_cursor};
 use crate::models::{
     AchievementDef, FeedCollection, FeedCollectionGame, GAME_SELECT, GameRow, GameSummary,
     LeaderboardConfig, UserRef, achievement_icon_url, game_row_from_row, user_ref_from_row,
@@ -72,6 +74,8 @@ pub struct FeedUpdate {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FeedItem {
+    /// F063: 40 lowercase hex characters, the keyed encoding of the event id (`feed_ids`); never
+    /// the rowid.
     pub id: String,
     pub kind: String,
     pub actor: UserRef,
@@ -122,19 +126,25 @@ fn nonempty(v: Option<&str>) -> Option<&str> {
     v.map(str::trim).filter(|s| !s.is_empty())
 }
 
-/// `cursor`: absent/blank → none; otherwise a decimal positive i64, else 400.
-pub fn parse_cursor(v: Option<&str>) -> AppResult<Option<i64>> {
-    let Some(s) = nonempty(v) else {
-        return Ok(None);
-    };
-    let bad = || AppError::BadRequest("cursor must be a positive integer".into());
-    if !s.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(bad());
-    }
-    match s.parse::<i64>() {
-        Ok(n) if n > 0 => Ok(Some(n)),
-        _ => Err(bad()),
-    }
+/// F063 (no binds): the highest event id issued before migration `0047_f061_f063.sql`, read
+/// only for a legacy decimal cursor (spec § 0.8).
+pub const FEED_LEGACY_CAP_SQL: &str = "SELECT max_event_id FROM feed_legacy_cursor WHERE id = 1";
+
+/// F063: the event id bound as `?2` for the request's `cursor` (spec § 0.9): an opaque token
+/// gives its id; a legacy decimal `n` gives `min(n, max_event_id + 1)`, so it never reaches an
+/// event created after the upgrade (no rowid oracle). A missing cap row → 400.
+async fn feed_cursor(state: &AppState, key: &FeedIdKey, v: Option<&str>) -> AppResult<Option<i64>> {
+    Ok(match parse_feed_cursor(key, v)? {
+        None => None,
+        Some(FeedCursor::Opaque(id)) => Some(id),
+        Some(FeedCursor::Legacy(n)) => {
+            let max: Option<i64> = sqlx::query_scalar(FEED_LEGACY_CAP_SQL)
+                .fetch_optional(&state.db)
+                .await?;
+            let max = max.ok_or_else(|| AppError::BadRequest(BAD_CURSOR.into()))?;
+            Some(n.min(max.saturating_add(1)))
+        }
+    })
 }
 
 /// `limit`: default 20, clamped to 1-50; non-integer → 400.
@@ -531,7 +541,9 @@ pub async fn get_feed(
     ApiQuery(query): ApiQuery<FeedQuery>,
 ) -> AppResult<Json<FeedPage>> {
     limit_user(&state, Limit::Feed, &user.id)?;
-    let cursor = parse_cursor(query.cursor.as_deref())?;
+    // F063: ids and cursors are the keyed encoding of the event id (`feed_ids`).
+    let key = FeedIdKey::from_secret(&state.config.jwt_secret);
+    let cursor = feed_cursor(&state, &key, query.cursor.as_deref()).await?;
     let limit = parse_feed_limit(query.limit.as_deref())?;
     let kinds = parse_kinds(query.kinds.as_deref())?;
 
@@ -753,7 +765,7 @@ pub async fn get_feed(
                 continue; // deleted since the page query
             };
             items.push(FeedItem {
-                id: id.to_string(),
+                id: key.encode(id),
                 actor: user_ref_from_row(r, "u_")?,
                 game: None,
                 reason: if tag.is_some() { "tag" } else { "following" },
@@ -891,7 +903,7 @@ pub async fn get_feed(
             None
         };
         items.push(FeedItem {
-            id: id.to_string(),
+            id: key.encode(id),
             actor: user_ref_from_row(r, "u_")?,
             game: Some(game.summary()),
             reason: if tag.is_some() {
@@ -917,11 +929,12 @@ pub async fn get_feed(
         });
     }
     // The cursor is the last *row* of this page, so a row skipped above never stalls paging.
+    // F063: the same token as that row's `FeedItem.id`.
     let next_cursor = if has_more {
         rows.last()
             .map(|r| r.try_get::<i64, _>("id"))
             .transpose()?
-            .map(|id| id.to_string())
+            .map(|id| key.encode(id))
     } else {
         None
     };
@@ -1208,6 +1221,64 @@ mod tests {
             "u.avatar_version AS u_avatar_version, (SELECT MIN(v.tag) FROM tag_activity v"
         ));
         assert!(sql.contains("AS via_tag FROM picked p"));
+    }
+
+    /// F063: the feed statements are byte-identical to their text after the review 20 M1 fix
+    /// (migration `0048_tag_activity_kind.sql`; `FEED_SQL` and `feed_tags_sql` as of `9ecfef2`).
+    /// The digests were recorded from the unmodified file before F063 touched `get_feed`.
+    #[test]
+    fn f063_feed_statements_are_unchanged() {
+        use sha2::{Digest, Sha256};
+        let sha = |s: &str| {
+            Sha256::digest(s.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        };
+        let cases = [
+            (
+                "FEED_SQL",
+                FEED_SQL.to_string(),
+                "4d4a5c0d750fb7cfafdceb31d8a9d2a3865ac77f8b0db24d6e302ba205ec47ed",
+            ),
+            (
+                "feed_tags_sql(1)",
+                feed_tags_sql(1),
+                "0acd98fbfc611a3ce5c6c82bc299cdfe321a6f7a219dc803dde7b335d7491293",
+            ),
+            (
+                "feed_tags_sql(8)",
+                feed_tags_sql(8),
+                "8de140a64710e48a8c7b1d68c606b8bd9f590223c5010e08e9e395bfe5adb7e8",
+            ),
+            (
+                "feed_tags_sql(50)",
+                feed_tags_sql(50),
+                "f6a0fcb8259c115a8bb787728bb14a16bf4a1499982cd2d275156f3ad5b6560f",
+            ),
+            (
+                "feed_tag_games_sql(1)",
+                feed_tag_games_sql(1),
+                "328421943c257ce82df68b4e90faab6f25453903bdce86731181ff43a6d04c23",
+            ),
+            (
+                "feed_tag_games_sql(8)",
+                feed_tag_games_sql(8),
+                "87bef92d40c2ae94344a48ca088e7b9bf7dcd9af49841d62cb005bc020882f44",
+            ),
+            (
+                "feed_tag_games_sql(50)",
+                feed_tag_games_sql(50),
+                "b98ce405a1c641579953efce029d26852103cfe535c109ed376f6ec5108ed932",
+            ),
+        ];
+        let got: Vec<String> = cases
+            .iter()
+            .map(|(name, sql, _)| format!("{name} {}", sha(sql)))
+            .collect();
+        for (name, sql, want) in &cases {
+            assert_eq!(sha(sql), *want, "{name}; all: {got:#?}");
+        }
     }
 
     fn merged(main: &[i64], tags: &[i64], keep: usize) -> Vec<(i64, bool)> {

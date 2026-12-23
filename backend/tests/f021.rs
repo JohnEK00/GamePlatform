@@ -515,7 +515,8 @@ async fn feed_item_coalesces_per_collection_and_day_body() {
     for k in ["version", "score", "achievement", "update"] {
         assert_eq!(it[k], Value::Null, "{k}");
     }
-    let first_id: i64 = s(&it["id"]).parse().unwrap();
+    // F063: ids are opaque; the server key gives the event id back.
+    let first_id: i64 = feed_event_id(t, &s(&it["id"]));
     assert_eq!(event_rows(t, &cid).await, 1);
 
     // A 4th and 5th add on the same day: still one item, moved up, 4 shown of 5.
@@ -524,7 +525,7 @@ async fn feed_item_coalesces_per_collection_and_day_body() {
     let items = coll_items(t, &w.finn).await;
     assert_eq!(items.len(), 1);
     let it = &items[0];
-    let id: i64 = s(&it["id"]).parse().unwrap();
+    let id: i64 = feed_event_id(t, &s(&it["id"]));
     assert!(id > first_id);
     assert_eq!(it["collection"]["gameCount"], 5);
     assert_eq!(

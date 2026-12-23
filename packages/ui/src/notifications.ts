@@ -2,7 +2,7 @@
 import type { Notification, NotificationKind, UserRef } from "./api/types";
 
 /** Kinds this client knows how to render. Others are ignored (API § F007). */
-export const NOTIFICATION_KINDS: readonly NotificationKind[] = ["comment", "reply", "heart", "follow", "gamePublished", "pinned", "addedToCollection", "screenshotPosted", "postReply", "postHeart", "mention", "postReplyHeart"];
+export const NOTIFICATION_KINDS: readonly NotificationKind[] = ["comment", "reply", "heart", "follow", "gamePublished", "pinned", "addedToCollection", "screenshotPosted", "postReply", "postHeart", "mention", "postReplyHeart", "homePicked"];
 
 export function isKnownNotification(n: unknown): n is Notification {
   if (!n || typeof n !== "object") return false;
@@ -98,6 +98,9 @@ export function notificationParts(n: Notification): NotificationPart[] {
         default:
           return [name(a), t(" mentioned you")];
       }
+    case "homePicked":
+      // F061 section 0.5: a platform kind, no actor is ever named (the picking admin stays private).
+      return [title, t(" is a staff pick on the home page")];
     default:
       return [];
   }

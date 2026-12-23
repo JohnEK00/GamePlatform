@@ -9443,6 +9443,31 @@ a.pf-tag-tile:focus-visible {
   text-underline-offset: 2px;
 }
 
+/* ---------- F061: staff pick notifications ---------- */
+/* The avatar slot of an actorless homePicked row: the game's thumbnail at the avatar size. Tokens only. */
+.pf-notif__game-thumb {
+  display: block;
+  width: 36px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: var(--pf-radius-sm);
+  border: 1px solid var(--pf-border);
+  background: var(--pf-surface-2);
+}
+/* No thumbnail: a centred star on the raised surface. */
+.pf-notif__game-thumb--empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--pf-surface-2);
+  color: var(--pf-muted);
+  font-size: 1rem;
+  line-height: 1;
+}
+.pf-notif__kind--home-pick {
+  color: var(--pf-warning);
+}
+
 /* ---------- F060: online multiplayer ---------- */
 
 /* Badges: co-op is a success (green) tint, PvP the heart pink (DESIGN.md 4.3, text 8:1 or better). */

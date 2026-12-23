@@ -415,7 +415,7 @@ async fn f059_cost() {
             &router,
             &state,
             Method::GET,
-            &format!("/api/feed?limit=20&cursor={deep}"),
+            &format!("/api/feed?limit=20&cursor={}", feed_cursor_of(&state, deep)),
             &tia,
             StatusCode::OK,
         )
@@ -731,6 +731,14 @@ async fn f059_cost() {
         }
     }
     assert!(over.is_empty(), "over budget:\n{}", over.join("\n"));
+}
+
+// --- F063 item -------------------------------------------------------------------------------
+
+/// F063: the deep-cursor row sends the opaque cursor of event `id` through the HTTP path, as a
+/// client holding that `nextCursor` would (a pre-F063 baseline sends `id` as a decimal).
+fn feed_cursor_of(state: &webgame_server::AppState, id: i64) -> String {
+    webgame_server::feed_ids::FeedIdKey::from_secret(&state.config.jwt_secret).encode(id)
 }
 
 // --- F059 items (the baseline copy stubs these three) ---------------------------------------

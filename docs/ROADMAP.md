@@ -425,8 +425,8 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F058 | Post with a tag: `Post with #{tag}` on tag pages opens the composer prefilled with the tag (F054 follow-up; one round with F062) | S | shipped |
 | F062 | Opaque notification ids: `Notification.id` becomes a random public id instead of the global rowid (review 18 / F054 follow-up; one round with F058) | S | shipped |
 | F059 | Follow tags: follow `#puzzle` and get its new posts and games in your feed; Settings → Followed tags (F054 follow-up) | M | shipped |
-| F061 | Staff pick notifications: tell a creator when their game becomes a home pick (F047 follow-up; one round with F063) | S | specced |
-| F063 | Opaque feed ids: `FeedItem.id` and the feed cursor stop exposing the global `activity` rowid (F062 follow-up; one round with F061) | S | specced |
+| F061 | Staff pick notifications: tell a creator when their game becomes a home pick (F047 follow-up; one round with F063) | S | shipped |
+| F063 | Opaque feed ids: `FeedItem.id` and the feed cursor stop exposing the global `activity` rowid (F062 follow-up; one round with F061) | S | shipped |
 | F027 | Featured screenshots: owners pin up to 3 shots on the game page | S | proposed |
 | F011 | Studio sprite tools (sheet slicer and pixel editor) | M | proposed |
 | F014 | Desktop Studio: save to local folder and watch for changes | S | proposed |

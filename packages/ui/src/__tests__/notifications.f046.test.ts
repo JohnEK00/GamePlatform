@@ -34,8 +34,8 @@ const commentMention = (over: Partial<Notification> = {}): Notification =>
 describe("mention notifications (F046 section 0.5)", () => {
   it("is a known kind", () => {
     expect(NOTIFICATION_KINDS).toContain("mention");
-    // F040 appends "postReplyHeart" after it.
-    expect(NOTIFICATION_KINDS.slice(-2)).toEqual(["mention", "postReplyHeart"]);
+    // F040 appends "postReplyHeart" after it; F061 appends "homePicked".
+    expect(NOTIFICATION_KINDS.slice(-3)).toEqual(["mention", "postReplyHeart", "homePicked"]);
     expect(isKnownNotification(postMention())).toBe(true);
   });
 

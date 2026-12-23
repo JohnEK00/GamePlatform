@@ -52,7 +52,7 @@ export function featuredBadge(item: Pick<HomeFeaturedItem, "source">, index: num
 // ---- The Home picks page (section 0.14) ----
 
 export const HOME_PICKS_TITLE = "Home picks";
-export const HOME_PICKS_DESCRIPTION = "Choose up to 4 games for the Featured block on the home page. Empty places show the top-rated games.";
+export const HOME_PICKS_DESCRIPTION = "Choose up to 4 games for the Featured block on the home page. Empty places show the top-rated games. Creators are notified when their game is added.";
 export const HOME_PICKS_LIST_TITLE = "Picks";
 export const HOME_PICKS_EMPTY = "No picks. The Featured block shows the top-rated games.";
 export const HOME_PICKS_ADD_TITLE = "Add a game";

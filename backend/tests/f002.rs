@@ -800,7 +800,8 @@ async fn feed_cursor_paging_and_params() {
         let page = feed(&t, &me, &q).await;
         pages += 1;
         for i in page["items"].as_array().unwrap() {
-            seen.push(i["id"].as_str().unwrap().parse().unwrap());
+            // F063: ids are opaque tokens; the server key gives the event ids back.
+            seen.push(feed_event_id(&t, i["id"].as_str().unwrap()));
         }
         match page["nextCursor"].as_str() {
             Some(c) => {
@@ -880,6 +881,10 @@ async fn feed_cursor_paging_and_params() {
         let r = t.get(&format!("/api/feed{bad}"), Some(&me)).await;
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {}", r.text());
         assert_eq!(r.error_code(), "bad_request");
+        // F063: the cursor message is the other keyset lists' one.
+        if bad.starts_with("?cursor=") {
+            assert_eq!(r.json()["error"]["message"], "cursor is invalid", "{bad}");
+        }
     }
 }
 

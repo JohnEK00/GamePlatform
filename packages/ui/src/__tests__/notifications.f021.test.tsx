@@ -75,6 +75,8 @@ describe("F021: addedToCollection notifications", () => {
       notif({ id: "8", kind: "mention", mentionIn: "comment", threadId: "c1" }),
       // F040
       notif({ id: "10", kind: "postReplyHeart", game: null, postId: "p1", excerpt: "SECRET reply" }),
+      // F061
+      notif({ id: "11", kind: "homePicked", actors: [], actorCount: 0, eventCount: 1, commentId: null, excerpt: null, path: "/" }),
     ];
     const kinds = new Set(others.map((n) => n.kind));
     // F031 kinds have their own suite (notifications.f031.test.ts).

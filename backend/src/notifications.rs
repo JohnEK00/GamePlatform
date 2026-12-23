@@ -46,10 +46,22 @@ pub enum Kind {
     Mention,
     /// F040: someone hearted the recipient's post reply.
     PostReplyHeart,
+    /// F061: an admin added the recipient's game to the home picks (written by
+    /// `PUT /api/admin/home-picks`, group `game:{id}`, `Dedupe::Group`).
+    ///
+    /// **The first platform kind** (spec § 0.3): no person is the actor. The event stores the
+    /// **recipient** as `actor_id`, so the picking admin is never written to `notifications` or
+    /// `notification_events`, and nothing about the notification depends on that admin: the
+    /// block check is `blocked_either(O, O)` (false), `blocks::PURGE_EVENTS_SQL` never matches
+    /// (its actor is someone the recipient blocked, never the recipient), and deleting the
+    /// admin's account doesn't touch it. [`notify`] / [`notify_pool`] skip `recipient == actor`
+    /// for every kind except this one. The page builder lists it with `actors: []`,
+    /// `actorCount: 0` and `eventCount: 1`. Future platform kinds should follow the same rule.
+    HomePicked,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 12] = [
+    pub const ALL: [Kind; 13] = [
         Kind::Comment,
         Kind::Reply,
         Kind::Heart,
@@ -62,6 +74,7 @@ impl Kind {
         Kind::PostHeart,
         Kind::Mention,
         Kind::PostReplyHeart,
+        Kind::HomePicked,
     ];
 
     /// The `NotificationKind` string (also the stored `kind` column). Since F018 the column has
@@ -80,6 +93,7 @@ impl Kind {
             Kind::PostHeart => "postHeart",
             Kind::Mention => "mention",
             Kind::PostReplyHeart => "postReplyHeart",
+            Kind::HomePicked => "homePicked",
         }
     }
 
@@ -100,6 +114,8 @@ impl Kind {
             Kind::Mention => "mentions",
             // F040: reply hearts share the `postHearts` setting.
             Kind::PostReplyHeart => "post_hearts",
+            // F061
+            Kind::HomePicked => "home_picks",
         }
     }
 
@@ -309,8 +325,11 @@ pub fn insert_sql(kind: Kind) -> String {
 
 /// Record one event for one recipient (best effort; failures are logged). `conn` must not be
 /// inside a transaction: the write runs in its own `BEGIN IMMEDIATE` transaction (M1).
+///
+/// F061: an event whose actor is its recipient is skipped, except for the platform kind
+/// [`Kind::HomePicked`], which stores the recipient as its actor by design.
 pub async fn notify(conn: &mut SqliteConnection, n: &NewNotification) {
-    if n.recipient_id == n.actor_id {
+    if n.recipient_id == n.actor_id && n.kind != Kind::HomePicked {
         return;
     }
     if let Err(e) = try_notify(conn, n).await {
@@ -320,7 +339,7 @@ pub async fn notify(conn: &mut SqliteConnection, n: &NewNotification) {
 
 /// [`notify`] on a fresh pooled connection.
 pub async fn notify_pool(pool: &SqlitePool, n: &NewNotification) {
-    if n.recipient_id == n.actor_id {
+    if n.recipient_id == n.actor_id && n.kind != Kind::HomePicked {
         return;
     }
     if let Some(mut conn) = crate::activity::acquire(pool).await {
@@ -1352,6 +1371,8 @@ pub struct NotificationSettings {
     pub post_hearts: bool,
     /// F046: the `mention` kind.
     pub mentions: bool,
+    /// F061: the `homePicked` kind.
+    pub home_picks: bool,
 }
 
 impl Default for NotificationSettings {
@@ -1368,6 +1389,7 @@ impl Default for NotificationSettings {
             post_replies: true,
             post_hearts: true,
             mentions: true,
+            home_picks: true,
         }
     }
 }
@@ -1637,7 +1659,8 @@ async fn mark_read_ids(
 pub async fn load_settings(db: &SqlitePool, user_id: &str) -> sqlx::Result<NotificationSettings> {
     let row = sqlx::query(
         "SELECT comments, replies, hearts, follows, new_games, pins, collections, screenshots, \
-         post_replies, post_hearts, mentions FROM notification_settings WHERE user_id = ?",
+         post_replies, post_hearts, mentions, home_picks FROM notification_settings \
+         WHERE user_id = ?",
     )
     .bind(user_id)
     .fetch_optional(db)
@@ -1656,6 +1679,7 @@ pub async fn load_settings(db: &SqlitePool, user_id: &str) -> sqlx::Result<Notif
             post_replies: r.try_get("post_replies")?,
             post_hearts: r.try_get("post_hearts")?,
             mentions: r.try_get("mentions")?,
+            home_picks: r.try_get("home_picks")?,
         },
     })
 }
@@ -1679,6 +1703,8 @@ pub struct SettingsPatch {
     pub post_hearts: Option<bool>,
     /// F046
     pub mentions: Option<bool>,
+    /// F061
+    pub home_picks: Option<bool>,
 }
 
 impl SettingsPatch {
@@ -1694,6 +1720,7 @@ impl SettingsPatch {
             && self.post_replies.is_none()
             && self.post_hearts.is_none()
             && self.mentions.is_none()
+            && self.home_picks.is_none()
     }
 }
 
@@ -1707,10 +1734,10 @@ pub async fn update_settings(
     sqlx::query(
         "INSERT INTO notification_settings \
            (user_id, comments, replies, hearts, follows, new_games, pins, collections, \
-            screenshots, post_replies, post_hearts, mentions, updated_at) \
+            screenshots, post_replies, post_hearts, mentions, home_picks, updated_at) \
          VALUES (?1, COALESCE(?2, 1), COALESCE(?3, 1), COALESCE(?4, 1), COALESCE(?5, 1), \
            COALESCE(?6, 1), COALESCE(?8, 1), COALESCE(?9, 1), COALESCE(?10, 1), \
-           COALESCE(?11, 1), COALESCE(?12, 1), COALESCE(?13, 1), ?7) \
+           COALESCE(?11, 1), COALESCE(?12, 1), COALESCE(?13, 1), COALESCE(?14, 1), ?7) \
          ON CONFLICT (user_id) DO UPDATE SET \
            comments = COALESCE(?2, comments), replies = COALESCE(?3, replies), \
            hearts = COALESCE(?4, hearts), follows = COALESCE(?5, follows), \
@@ -1719,7 +1746,8 @@ pub async fn update_settings(
            screenshots = COALESCE(?10, screenshots), \
            post_replies = COALESCE(?11, post_replies), \
            post_hearts = COALESCE(?12, post_hearts), \
-           mentions = COALESCE(?13, mentions), updated_at = ?7",
+           mentions = COALESCE(?13, mentions), \
+           home_picks = COALESCE(?14, home_picks), updated_at = ?7",
     )
     .bind(user_id)
     .bind(patch.comments)
@@ -1734,6 +1762,7 @@ pub async fn update_settings(
     .bind(patch.post_replies)
     .bind(patch.post_hearts)
     .bind(patch.mentions)
+    .bind(patch.home_picks)
     .execute(db)
     .await?;
     Ok(())
@@ -1842,7 +1871,19 @@ pub async fn list_page(
     .map(|(id, events, actors)| (id, (events, actors)))
     .collect();
 
-    // Up to 3 most recent distinct actors (ties by insertion order, newest first).
+    // Up to 3 most recent distinct actors (ties by insertion order, newest first). F061: the
+    // platform kind `homePicked` has no actors (its stored actor is the recipient), so its rows
+    // are left out here, and so out of the users batch below.
+    let actor_ids: Vec<i64> = bases
+        .iter()
+        .filter(|b| b.kind != Kind::HomePicked)
+        .map(|b| b.id)
+        .collect();
+    let actor_ids_json = if actor_ids.len() == ids.len() {
+        ids_json.clone()
+    } else {
+        serde_json::to_string(&actor_ids).unwrap_or_else(|_| "[]".into())
+    };
     let actor_rows: Vec<(i64, String)> = sqlx::query_as(
         "SELECT notification_id, actor_id FROM ( \
            SELECT notification_id, actor_id, ROW_NUMBER() OVER (PARTITION BY notification_id \
@@ -1852,7 +1893,7 @@ pub async fn list_page(
            GROUP BY notification_id, actor_id) \
          WHERE rn <= 3 ORDER BY notification_id, rn",
     )
-    .bind(&ids_json)
+    .bind(&actor_ids_json)
     .fetch_all(db)
     .await?;
     let mut actors_of: HashMap<i64, Vec<String>> = HashMap::new();
@@ -1997,7 +2038,8 @@ pub async fn list_page(
             | Kind::ScreenshotPosted
             | Kind::PostReply
             | Kind::PostHeart
-            | Kind::PostReplyHeart => None,
+            | Kind::PostReplyHeart
+            | Kind::HomePicked => None,
         }
     };
     let mut comment_ids: HashSet<String> = HashSet::new();
@@ -2129,7 +2171,8 @@ pub async fn list_page(
             | Kind::ScreenshotPosted
             | Kind::PostReply
             | Kind::PostHeart
-            | Kind::PostReplyHeart => None,
+            | Kind::PostReplyHeart
+            | Kind::HomePicked => None,
         };
         let gid = b.game_id.as_deref().unwrap_or("");
         let path = match b.kind {
@@ -2160,6 +2203,8 @@ pub async fn list_page(
                     _ => format!("/p/{pid}"),
                 }
             }
+            // F061: the home page, where the pick shows.
+            Kind::HomePicked => "/".to_string(),
         };
         let collection = match (b.kind, &b.collection_id, &b.collection_title) {
             (Kind::AddedToCollection, Some(cid), Some(title)) => Some(NotificationCollection {
@@ -2169,13 +2214,15 @@ pub async fn list_page(
             }),
             _ => None,
         };
-        let event_count = match b.kind {
+        // F061: the platform kind has no actors and one event (spec § 0.4).
+        let (actor_count, event_count) = match b.kind {
+            Kind::HomePicked => (0, 1),
             Kind::Comment
             | Kind::Reply
             | Kind::ScreenshotPosted
             | Kind::PostReply
-            | Kind::Mention => events,
-            _ => actor_count,
+            | Kind::Mention => (actor_count, events),
+            _ => (actor_count, actor_count),
         };
         let screenshot = match b.kind {
             Kind::ScreenshotPosted => newest_shot.get(&b.id).map(|id| NotificationScreenshot {
@@ -2373,7 +2420,12 @@ mod tests {
         assert_eq!(Kind::Pinned.as_str(), "pinned");
         assert_eq!(Kind::Pinned.setting_column(), "pins");
         assert_eq!(pin_group("c1"), "pin:c1");
-        assert_eq!(Kind::ALL.len(), 12);
+        // F061: the 13th kind.
+        assert_eq!(Kind::ALL.len(), 13);
+        assert_eq!(Kind::HomePicked.as_str(), "homePicked");
+        assert_eq!(Kind::HomePicked.setting_column(), "home_picks");
+        assert_eq!(Kind::parse("homePicked"), Some(Kind::HomePicked));
+        assert_eq!(Kind::ALL.last(), Some(&Kind::HomePicked));
         assert_eq!(Kind::PostReplyHeart.as_str(), "postReplyHeart");
         assert_eq!(Kind::PostReplyHeart.setting_column(), "post_hearts");
         assert_eq!(Kind::parse("postReplyHeart"), Some(Kind::PostReplyHeart));

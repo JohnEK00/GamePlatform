@@ -41,9 +41,10 @@ afterEach(() => {
 
 describe("Settings → Notifications (F024)", () => {
   it("the field list ends with the screenshots switch, right after collections (F031 adds two after pins)", () => {
-    // F046 adds `mentions` after `postHearts`.
-    expect(NOTIFICATION_SETTING_FIELDS).toHaveLength(11);
-    expect(NOTIFICATION_SETTING_FIELDS[10]).toEqual({ key: "screenshots", label: NAME, hint: HINT });
+    // F046 adds `mentions` after `postHearts`; F061 adds `homePicks` between `collections` and `screenshots`.
+    expect(NOTIFICATION_SETTING_FIELDS).toHaveLength(12);
+    expect(NOTIFICATION_SETTING_FIELDS[11]).toEqual({ key: "screenshots", label: NAME, hint: HINT });
+    expect(NOTIFICATION_SETTING_FIELDS[10].key).toBe("homePicks");
     expect(NOTIFICATION_SETTING_FIELDS[9].key).toBe("collections");
   });
 
