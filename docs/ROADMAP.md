@@ -7,7 +7,36 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 
 **Interjected (2026-12-22, set by the user): F060 online multiplayer** ([spec](features/F060-online-multiplayer.md)): an engine + platform relay for online co-op and PvP, plus two example games (Volt Arena, Lantern Link). It takes migration `0041`, so F054 moves to **`0042_f054.sql`** and the next free number becomes `0043`.
 
-**Cycle plan (2026-12-23, eighth round):** F059 shipped (`9124357`), and the feed cost round followed (`9ecfef2`). The next round is **F061 + F063** (staff pick notifications, and opaque feed ids) as one M round: two S items with one spec ([spec](features/F061-staff-pick-notifications-and-opaque-feed-ids.md)). It has backend, frontend and a desktop verification test, and one migration, **`0047_f061_f063.sql`** (`0041` is reserved by F060, `0042`–`0046` are taken). `0048_tag_activity_kind.sql` is taken by the review 20 M1 fix (the feed's Games tab with followed tags, [ARCHITECTURE § Feed cost round](ARCHITECTURE.md#feed-cost-round)). The next free number becomes `0049`.
+**Cycle plan (2026-12-23, ninth round):** F061 + F063 shipped (`f413051`). The next round is **F064** (explore posts) as one M round ([spec](features/F064-explore-posts.md)). It covers backend, frontend and desktop: a menu item plus tests. It has one migration, **`0049_f064.sql`**, which adds one index (`0041` is reserved by F060, `0042`–`0048` are taken). The next free number becomes `0050`.
+- **Why now:** the standing direction is more pages, UI, profiles and posts.
+  - Fifteen rounds built posts (F030–F059), but a post still reaches only followers, tag followers, and people already on a profile, game, collection or tag page.
+  - Signed-out visitors and new accounts (an empty feed) never see the conversation, and the home page shows only games.
+  - A public `/posts` page (Popular this week, and Latest) and a `Popular posts` home section put every earlier posts feature in front of everyone.
+- **Why F064 beats the queued candidates (a new item, proposed and specced in one step):**
+  - **F027** (featured screenshots, S) is game-page curation for creators: useful, but it reaches fewer people. It's next.
+  - **F026** (record beaten notifications, S) is notification plumbing, the bottom of the direction.
+  - **The legacy id forms cleanup** is too early. The F062 and F063 legacy forms shipped today, so it now has a start condition (see its entry).
+  - Splitting F064 into two S items would ship half a feature, because the page, the home section and the nav all need the same endpoint and list.
+- **Why it's safe while F060 is in flight:** it touches none of `routes/games.rs`, `src/net/`, the player or examples. Shared files are `src/lib.rs` (one `AppState` field) and `src/routes/mod.rs` (one route line), so expect at most a trivial rebase.
+- **Decisions:**
+  - **One endpoint:** `GET /api/posts?sort=popular|latest&cursor=&limit=` → `{ items, nextCursor }` (the F054 shape). It's public, with no rate limit and no `total`.
+  - **Latest:** every post by `(createdAt desc, id desc)`, the F054 keyset cursor, over a new covering `idx_posts_created (created_at DESC, id DESC, author_id)`.
+  - **Popular:**
+    - score `hearts + replyCount ≥ 1`, over posts from the last 7 days;
+    - at most 2 posts per author and 100 in total;
+    - a snapshot on the creators refresh loop (`CREATORS_TTL_SECS`), with live post fields;
+    - an offset cursor (1–100);
+    - 503 when it has never been built.
+  - **Blocks:** both lists filter both directions for signed-in viewers (the F059 rule for strangers' posts). Other post lists still collapse on the client.
+  - **UI:**
+    - `/posts` with `Popular` / `Latest` tabs (the `/creators` markup), `Write a post` when signed in, `Show more posts`, and three empty states;
+    - a `Popular posts` home section (3 posts, hidden when empty or on error) after the creator spotlight;
+    - `Posts` in the header (between Creators and Feed), the menu sheet, the footer and desktop View;
+    - the `TagPosts` list logic extracted into a shared hook, with its tests unedited.
+  - **Query costs:** plan tests (pinned indexes, no sort on Latest) and absolute budgets: Latest ≤ 15 ms (limit 20), a blocked-heavy viewer ≤ 20 ms, Popular ≤ 15 ms, the snapshot build ≤ 80 ms for 50,000 posts in the window (≤ 400 ms for 300,000), and the post create row unchanged (≤ 15 ms, no slower).
+- **Next after this cycle:** **F027** (featured screenshots, S), then **F065** (search posts, S/M) and **F026** ("your record was beaten" notifications, S). The **legacy id forms cleanup** (S) starts once its condition holds (not before 2027-01-06), and it can join any round.
+
+**Earlier plan (2026-12-23, eighth round; shipped `f413051`):** F059 shipped (`9124357`), and the feed cost round followed (`9ecfef2`). The next round is **F061 + F063** (staff pick notifications, and opaque feed ids) as one M round: two S items with one spec ([spec](features/F061-staff-pick-notifications-and-opaque-feed-ids.md)). It has backend, frontend and a desktop verification test, and one migration, **`0047_f061_f063.sql`** (`0041` is reserved by F060, `0042`–`0046` are taken). `0048_tag_activity_kind.sql` is taken by the review 20 M1 fix (the feed's Games tab with followed tags, [ARCHITECTURE § Feed cost round](ARCHITECTURE.md#feed-cost-round)). The next free number becomes `0049`.
 - **Why now:**
   - F061 is the creator-facing half of F047: the platform promotes someone's game, and today they never find out.
   - F063 closes the last known global rowid in an API response (the F062 class of leak). The feed cost round left a lot of room (feed about 7 of 15 ms, 50-tag feed about 15 of 32 ms), and the chosen design doesn't touch the feed statements at all.
@@ -427,6 +456,8 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F059 | Follow tags: follow `#puzzle` and get its new posts and games in your feed; Settings → Followed tags (F054 follow-up) | M | shipped |
 | F061 | Staff pick notifications: tell a creator when their game becomes a home pick (F047 follow-up; one round with F063) | S | shipped |
 | F063 | Opaque feed ids: `FeedItem.id` and the feed cursor stop exposing the global `activity` rowid (F062 follow-up; one round with F061) | S | shipped |
+| F064 | Explore posts: a public `/posts` page (Popular this week, Latest), a Popular posts home section and `Posts` nav links | M | specced |
+| F065 | Search posts: a Posts tab on `/search` (F064 follow-up) | S | proposed |
 | F027 | Featured screenshots: owners pin up to 3 shots on the game page | S | proposed |
 | F011 | Studio sprite tools (sheet slicer and pixel editor) | M | proposed |
 | F014 | Desktop Studio: save to local folder and watch for changes | S | proposed |
@@ -1078,7 +1109,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **Problem:** `f049_cost` `feed limit 50` measures 42.8 ms against its 45 ms budget (95%), and the F059 cost test's no-tags feed is 44.8 of 60 ms. With 50 followed tags the feed is 60.4 ms and the tag statement 10.3 ms; their budgets were raised at the gate to 80 and 15 ms.
 - **Pitch:** a backend-only performance round on `FEED_SQL` and `feed_tags_sql` (per-branch limits, fewer per-row probes, or a narrower covering index) with the existing plan tests kept, aiming for the old budgets with at least 30% headroom. Do it before or with F063, which changes the same keyset.
 
-### F063: Opaque feed ids (S, specced 2026-12-23 → [spec](features/F061-staff-pick-notifications-and-opaque-feed-ids.md), Part B; one round with F061; added 2026-12-23 as an F062 follow-up)
+### F063: Opaque feed ids (S, shipped f413051 → [spec](features/F061-staff-pick-notifications-and-opaque-feed-ids.md), Part B; one round with F061; added 2026-12-23 as an F062 follow-up)
 - **Specced 2026-12-23.** Decisions (changes from the pitch and the F059 note below):
   - **Keyed encoding, not a stored `public_id`:** the token is `hex(tag ‖ (id XOR pad))`, 40 characters, where `tag = HMAC(K, 1‖id)[..12]`, `pad = HMAC(K, 2‖tag)[..8]` and `K` is derived from `JWT_SECRET`. The server decodes it back to the rowid, so both feed statements and `merge_feed_rows` stay byte-identical, no event write pays for a random index key, and a cursor whose row was coalesced away still pages exactly.
   - **The keyset stays the event id** (not `(createdAt, id)` through `src/cursor.rs`): the feed is ordered by event id.
@@ -1096,6 +1127,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
   - A design that avoids rebuilding the branch indexes: give each event a random `public_id`. `FeedItem.id` becomes it, and the cursor carries `(createdAt, public_id)` of the last row. The server resolves it to the internal event id through a unique index, and falls back to the stamp when the row was coalesced away. Plan and cost tests as in F062.
 
 ### Follow-up: legacy id forms cleanup (S, proposed; added 2026-12-23 with the F061 + F063 spec)
+- **Start condition (2026-12-23, F064 planning):** not before **2027-01-06**, and only once production has run `f413051` (F061 + F063) or later for at least 14 days. That's two session lifetimes (`TOKEN_TTL_SECS` = 7 days), so no signed-in tab can still hold a decimal notification id or cursor, or a decimal feed cursor. F062's forms (`bc39e71`) pass the same date. It's a small backend-only item that can join any round once the condition holds.
 - **Pitch:** remove the transition branches once a release has passed: F062's legacy decimal notification ids and cursors, and F063's legacy decimal feed cursor. The migration drops `feed_legacy_cursor`. After that, old decimal forms get 400 like any other malformed value.
 - **User value:** less code on every hot path, and no remaining way to use pre-upgrade rowids.
 - **Areas:** backend (parsers, one migration, tests). No client changes: no shipped client sends decimal forms it didn't receive.
@@ -1201,7 +1233,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **Areas**: backend (two tables, three endpoints, the feed source with plan and cost tests), frontend (toggle, Settings list, feed item labels), desktop (verification). No engine changes.
 - **Depends on**: F002, F036, F042a, F054.
 
-### F061: Staff pick notifications (S, specced 2026-12-23 → [spec](features/F061-staff-pick-notifications-and-opaque-feed-ids.md), Part A; one round with F063; added 2026-12-23 as an F047 follow-up)
+### F061: Staff pick notifications (S, shipped f413051 → [spec](features/F061-staff-pick-notifications-and-opaque-feed-ids.md), Part A; one round with F063; added 2026-12-23 as an F047 follow-up)
 - **Specced 2026-12-23.** Decisions (changes from the pitch):
   - **No actor stored:** the event's actor is the recipient, and the response has `actors: []`. So the picking admin can't be learned through blocks, block purges or account deletion, and blocks don't suppress it.
   - **Own game:** an admin picking their own game isn't notified.
@@ -1211,3 +1243,35 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **User value**: creators learn when the platform promotes their work, which encourages them to keep shipping and to share the moment.
 - **Areas**: backend (a kind, a setting column, the hook in the PUT), frontend (summary text, icon, setting switch), desktop (verification). No engine changes.
 - **Depends on**: F007, F018, F047.
+
+### F064: Explore posts (M, specced 2026-12-23 → [spec](features/F064-explore-posts.md); added 2026-12-23)
+- **Pitch:**
+  - A public **`/posts`** page with two tabs:
+    - **Popular:** the most hearted and replied-to posts of the last 7 days, at most 2 per author, up to 100;
+    - **Latest:** every post, newest first, with `Show more posts`.
+  - A **Popular posts** section on the home page (3 posts, `See all posts →`).
+  - **`Posts`** in the header (between Creators and Feed), the menu sheet, the footer and desktop View.
+  - One endpoint, `GET /api/posts?sort=popular|latest`. Blocks filter both lists in both directions.
+- **User value:** posts stop being visible only to followers. Signed-out visitors and new players with an empty feed can read the community, discover people to follow, and see that the arcade is alive. Posters reach an audience beyond their followers.
+- **Decisions:** see the ninth-round cycle plan above and spec § 0. In short:
+  - Popular: score `hearts + replyCount`, a snapshot on the creators refresh loop, an offset cursor;
+  - Latest: the F054 keyset over a new covering index (`0049_f064.sql`);
+  - no `total` and no rate limit;
+  - the `TagPosts` list logic becomes a shared hook.
+- **Areas:**
+  - backend: one index, a snapshot module, one endpoint, plan and cost tests;
+  - frontend: a page, a home section, nav, a shared list hook, Help text;
+  - desktop: View → Posts, and tests.
+  - No engine changes.
+- **Depends on:** F030, F031, F038, F042a, F054, F059 (all shipped).
+
+### F065: Search posts (S, proposed; added 2026-12-23 as an F064 follow-up)
+- **Pitch:**
+  - A **Posts** tab on `/search` (after People): posts whose body matches `q`, newest first, with the F064 list and `Show more posts`.
+  - `GET /api/search/posts?q=&cursor=&limit=` and a `posts` count in `GET /api/search`.
+  - Matching mirrors F049: a `posts_fts` trigram candidate index (kept by triggers, with the startup repair check), re-checked with the `LIKE` predicate. Short queries use `LIKE` under the search gate.
+  - Blocks filter both directions (the F064 rule).
+- **User value:** players can find what was said about a game, a bug or a tip. Search covers games, people, collections and tags today, but not the conversation.
+- **Areas:** backend (a migration with the FTS table and triggers, one endpoint, the count, plan and cost tests with absolute budgets at the 300,000-post scale), frontend (the tab on the search page), desktop (verification). No engine changes.
+- **Size note:** S if it reuses `search.rs`' FTS helpers unchanged. If it needs a new gate or a `search.rs` refactor, split the count off.
+- **Depends on:** F033, F049, F064.

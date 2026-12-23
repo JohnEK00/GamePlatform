@@ -3933,3 +3933,74 @@ type FeedPage = {
 
 ### Unchanged
 - `limit`, `kinds`, `reason`, `tag`, the sources, coalescing, `Limit::Feed` and `GET /api/feed/suggestions`.
+
+## F064 additions
+Explore posts: a public Posts page with Popular (this week) and Latest. Spec: `docs/features/F064-explore-posts.md` (§ 0 is normative). All earlier rules apply, including F030/F031/F038 (posts), F042 (blocks), F054 (the tag posts keyset) and F059 (blocks on strangers' posts). There's one new endpoint and no new rate-limit bucket. **No request or response shape changes on existing endpoints.** Migration `0049_f064.sql` (one index).
+
+### Types
+```ts
+type PostSort = "popular" | "latest";
+
+type ExplorePostsPage = {
+  items: Post[];                // as the caller sees them, in the list's order
+  nextCursor: string | null;    // opaque; only valid for the same sort; null when there are no more items
+}
+```
+
+### Endpoints
+| Method | Path | Body / Query | Response |
+|---|---|---|---|
+| GET 🔓 | /api/posts | `sort`, `cursor`, `limit` | 200 `ExplorePostsPage` |
+
+`POST /api/posts` (create) is unchanged. It shares the path.
+
+**`GET /api/posts`**, checked in this order:
+1. `sort`: absent, blank or `popular` → Popular; `latest` → Latest. Anything else → 400 `bad_request` `Unknown sort '{sort}' (expected popular or latest)`, with `{sort}` cut to its first 40 characters.
+2. `cursor`: absent or blank → the first page. Otherwise it must be a `nextCursor` this endpoint issued for the same sort (the forms are below). Anything else → 400 `bad_request` `cursor is invalid`.
+3. `limit`: 1–50, clamped, default 20. A non-integer → 400 `bad_request` `limit must be an integer`.
+4. **Popular only:** if the popular snapshot has never been built and an inline build fails → 503 `unavailable` with `Retry-After` (1–60 s) and `The popular posts list is temporarily unavailable; try again in {n} seconds`.
+5. 200 `ExplorePostsPage`.
+
+**Latest:**
+- Every post, ordered by `createdAt` desc, then post id desc, strictly after `cursor`.
+- `nextCursor` comes from the page's last row when more rows exist, else `null`. It's the opaque keyset form of `GET /api/tags/{tag}/posts` (§ F054): the shared base64url encoding of the last row's `createdAt` and post id.
+- Editing a post never changes its position. A post deleted between the two reads of one request is skipped without changing `nextCursor`, so a page can be shorter than `limit`.
+
+**Popular:**
+- **Eligible posts** have `createdAt` within the 7 days before the snapshot was built, and `hearts + replyCount ≥ 1`.
+- **Order:** `hearts + replyCount` desc, then `createdAt` desc, then post id desc.
+- **Per author:** at most 2 posts per author (their first 2 in that order).
+- **Size:** at most 100 posts in total.
+- **Freshness:** the list (membership and order) is a snapshot refreshed every `CREATORS_TTL_SECS` (default 60 s), so it can be up to one interval stale. The `Post` objects are read on every request, so counts, edits and images are current. Posts deleted since the snapshot are skipped, so a page can be shorter than `limit`.
+- **Cursor:** an opaque value carrying the number of posts already returned (1–100) and the snapshot's build time.
+  - If the snapshot was rebuilt between two pages, the next page continues at the same offset in the new snapshot, so a post can repeat or be skipped at that boundary. Clients dedupe by `id`.
+  - `nextCursor` is `null` when no visible posts are left.
+
+**Both sorts:**
+- **Blocks (signed in):** posts whose author the caller has blocked, or who has blocked the caller, are left out. In Popular, offsets count only the posts the caller can see. Anonymous requests aren't filtered. The caller's own posts are included.
+- `Post` fields that depend on the viewer (`canDelete`, `canEdit`, `myHeart`, `saved`, the attachment's visibility) follow their features.
+- **No `total`**, no rate limit and no search gate.
+
+### Clarifies
+- F042 "Unchanged: every post … list" and F054 "Blocks don't filter the list (as on every post list)" now apply to every post list **except** `GET /api/posts`, which filters as above. Profile, game, collection, tag and saved posts lists are unchanged: clients collapse.
+
+### Web routes
+- `/posts`: the Posts page, public. `?sort=latest` selects Latest. Any other or missing `sort` shows Popular, and the Popular link omits it. With `WEB_DIST` set it falls back to `index.html`, like every SPA route. F041 previews don't match it, so it gets the unchanged `index.html`.
+
+### Web clients
+- **Posts page:**
+  - title `Posts`, description `What players and creators are posting.`;
+  - tabs `Popular` / `Latest` (`nav` `Sort posts`);
+  - on Popular, the hint `The most hearted and replied-to posts of the last 7 days.`;
+  - signed in, `Write a post` (to the caller's profile Posts section);
+  - 20 posts per page with `Show more posts`, and `No more posts.` at the end;
+  - empty states (spec § 0.5): `No popular posts yet` / `No posts yet`.
+- **Home page:** a `Popular posts` section after the creator spotlight, with 3 posts and `See all posts →` (to `/posts`). It's hidden while loading, on any error and when empty.
+- **Navigation:** `Posts` in the header (between Creators and Feed), in the menu sheet's Explore group, in the footer's Play column, and in the desktop app's View menu (after Creators). It's shown signed out too.
+- **Help:** `Who sees my posts?` now reads `Posts are public: they show on your profile, in your followers' feeds and on the Posts page. A post about a game or a collection also appears on that game's or collection's page.`
+- **Desktop:** the same UI. View → Posts opens `/posts`.
+
+### Privacy
+- Every post is already public on its author's profile. These lists show nothing new about anyone, and reveal no totals, rowids or other users' blocks.
+- The per-viewer block filter is computed per request, and the popular snapshot never depends on a viewer.
+- Logs never contain bodies.

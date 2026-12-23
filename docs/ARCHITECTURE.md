@@ -4575,3 +4575,172 @@ SELECT max_event_id FROM feed_legacy_cursor WHERE id = 1;
   - existing feed and settings tests that assumed decimal feed ids or the 11-field settings.
 - **frontend-dev:** the UI files above, `packages/ui/README.md` (if it lists notification kinds) and tests.
 - **desktop-dev:** `src/__tests__/f061.desktop.test.tsx` (new).
+
+## F064 additions
+Explore posts: `GET /api/posts?sort=popular|latest`, the `/posts` page, a home section and nav links. Spec: `docs/features/F064-explore-posts.md` (§ 0 is normative). Contract: API § F064 additions.
+
+**Scope and constraints:**
+- One migration, `0049_f064.sql`: one index. `0041` is reserved by F060, and `0042`–`0048` are taken. The next free number becomes `0050`.
+- One new endpoint, and one new snapshot on the existing refresh loop.
+- No new rate-limit bucket, no new crates, no engine changes and no Tauri capability changes.
+- **Nothing here touches** `routes/games.rs`, `src/net/` or the player (F060's areas). Shared files: `src/lib.rs` (one `AppState` field, the startup build) and `src/routes/mod.rs` (one route line).
+- Every existing posts statement, index and plan test is unchanged (spec § 4, backend task 7).
+
+- **Migration `0049_f064.sql`** (verbatim, the whole file):
+  ```sql
+  -- F064: explore posts (docs/ARCHITECTURE.md § F064 additions).
+
+  -- Every post, newest first: the Latest keyset of GET /api/posts (created_at DESC, id DESC), covering author_id for the
+  -- two per-row block probes, and the created_at range of the popular snapshot. author_id never changes, so hearts and
+  -- replies (trigger-kept counters) never write to this index.
+  CREATE INDEX idx_posts_created ON posts(created_at DESC, id DESC, author_id);
+  ```
+
+### Statements
+```sql
+-- EXPLORE_LATEST_SQL (src/routes/explore_posts.rs)
+-- ?1 viewer id or NULL, ?2 cursor createdAt or hashtags::FIRST_PAGE_AT, ?3 cursor post id or '', ?4 limit + 1.
+-- The two NOT EXISTS are blocks::not_blocked_either("?1", "p.author_id"), written out.
+SELECT p.id, p.created_at
+FROM posts p INDEXED BY idx_posts_created
+WHERE p.created_at <= ?2 AND (p.created_at < ?2 OR p.id < ?3)
+  AND NOT EXISTS (SELECT 1 FROM user_blocks bl INDEXED BY sqlite_autoindex_user_blocks_1
+                  WHERE bl.blocker_id = ?1 AND bl.blocked_id = p.author_id)
+  AND NOT EXISTS (SELECT 1 FROM user_blocks bk INDEXED BY sqlite_autoindex_user_blocks_1
+                  WHERE bk.blocker_id = p.author_id AND bk.blocked_id = ?1)
+ORDER BY p.created_at DESC, p.id DESC
+LIMIT ?4;
+
+-- POPULAR_POSTS_SQL (src/popular_posts_snapshot.rs)
+-- ?1 window start (notifications::stamp(now - POPULAR_WINDOW_DAYS days)), ?2 POPULAR_CANDIDATES (1000).
+SELECT p.id, p.author_id
+FROM posts p INDEXED BY idx_posts_created
+WHERE p.created_at >= ?1 AND p.hearts + p.reply_count > 0
+ORDER BY p.hearts + p.reply_count DESC, p.created_at DESC, p.id DESC
+LIMIT ?2;
+
+-- BLOCKED_AUTHORS_SQL (src/routes/explore_posts.rs)
+-- ?1 viewer id, ?2 JSON array of the snapshot's distinct author ids (at most 100): the authors with a block either way.
+SELECT j.value FROM json_each(?2) j
+WHERE EXISTS (SELECT 1 FROM user_blocks bl INDEXED BY sqlite_autoindex_user_blocks_1
+              WHERE bl.blocker_id = ?1 AND bl.blocked_id = j.value)
+   OR EXISTS (SELECT 1 FROM user_blocks bk INDEXED BY sqlite_autoindex_user_blocks_1
+              WHERE bk.blocker_id = j.value AND bk.blocked_id = ?1);
+```
+- The posts of a page are then read with the existing `posts::posts_by_ids_sql()` and assembled by `posts::posts_for`, as the tag posts and saved posts lists do.
+
+### Popular snapshot (`src/popular_posts_snapshot.rs`, new)
+```rust
+pub const POPULAR_WINDOW_DAYS: i64 = 7;
+pub const POPULAR_CANDIDATES: i64 = 1000;
+pub const POPULAR_PER_AUTHOR: usize = 2;
+pub const POPULAR_POSTS_MAX: usize = 100;
+
+#[derive(Debug, Clone)]
+pub struct PopularRow { pub post_id: String, pub author_id: String }
+
+#[derive(Debug, Default, Clone)]
+pub struct PopularPostsSnapshot {
+    pub built_at: String,        // notifications::stamp(now) of the build
+    pub rows: Vec<PopularRow>,   // at most POPULAR_POSTS_MAX, in Popular order
+}
+
+/// Keep each author's first `per_author` rows, in order, and stop at `max`. Pure.
+pub fn pick(rows: Vec<PopularRow>, per_author: usize, max: usize) -> Vec<PopularRow>;
+/// POPULAR_POSTS_SQL with the window ending at `now`, then `pick`.
+pub async fn build(db: &SqlitePool, now: DateTime<Utc>) -> sqlx::Result<PopularPostsSnapshot>;
+
+impl Snapshot for PopularPostsSnapshot { const NAME: &'static str = "popular posts"; /* load = build(db, Utc::now()) */ }
+pub type PopularPostsCache = SnapshotCache<PopularPostsSnapshot>;
+```
+- **`AppState.popular_posts: PopularPostsCache`.** Built at startup when `CREATORS_TTL_SECS > 0`, after the tags snapshot. Refreshed every tick of `creators_snapshot::spawn_refresh`, after `tags`, folded into the tick's `ok`. With TTL 0, every read rebuilds inline (the `snapshot.rs` rules: single flight, failure backoff, and 503 when never built).
+- **Memory:** at most 100 rows of two UUIDs.
+
+### Handler (`src/routes/explore_posts.rs`, new)
+```rust
+#[derive(Deserialize, Default)]
+pub struct ExplorePostsQuery { pub sort: Option<String>, pub cursor: Option<String>, pub limit: Option<String> }
+
+pub enum PostSort { Popular, Latest }
+impl PostSort { pub fn parse(raw: Option<&str>) -> AppResult<Self>; }   // the F035 CreatorSort pattern and message form
+
+/// Popular `cursor`: blank -> None; cursor::parse, then a key of 1-3 ASCII digits with a value of 1..=POPULAR_POSTS_MAX
+/// -> Some(offset); else 400 cursor::BAD_CURSOR.
+pub fn parse_popular_cursor(v: Option<&str>) -> AppResult<Option<usize>>;
+
+/// GET /api/posts (public, no rate limit).
+pub async fn list_posts(State<AppState>, MaybeAuthUser, ApiQuery<ExplorePostsQuery>) -> AppResult<Json<ExplorePostsPage>>;
+```
+**Flow** (the API § F064 check order):
+1. `sort = PostSort::parse(sort)` → 400.
+2. The cursor, parsed for that sort → 400:
+   - Latest: `routes::tags::parse_tag_cursor` (the `cursor.rs` keyset; a key with `_` is rejected);
+   - Popular: `parse_popular_cursor`.
+3. `limit = routes::feed::parse_feed_limit(limit)` (1–50, default 20) → 400.
+4. **Latest:**
+   - `EXPLORE_LATEST_SQL` with `(viewer or NULL, at or FIRST_PAGE_AT, post id or '', limit + 1)`;
+   - truncate to `limit`, and when a row was cut, `nextCursor = cursor::encode(last.created_at, last.id)`;
+   - then `posts_by_ids_sql` and `posts_for`, mapped to page order, skipping missing posts.
+5. **Popular:**
+   - `snap = state.popular_posts.read(&state.db, state.config.creators_ttl).await?` → 503 when never built;
+   - when signed in and `snap.rows` is non-empty, run `BLOCKED_AUTHORS_SQL` once over the distinct authors and filter `snap.rows` in Rust;
+   - `offset = cursor.unwrap_or(0)`, and the page is `visible[min(offset, len) .. min(offset + limit, len)]`;
+   - `nextCursor = (offset + limit < len).then(|| cursor::encode(&snap.built_at, &(offset + limit).to_string()))`. The value is always ≤ 100, because `len ≤ 100`;
+   - then `posts_by_ids_sql` and `posts_for`, mapped to page order, skipping missing posts.
+- **Response:** `{ items, nextCursor }` (camelCase): the `TagPostsPage` serde shape, reused or mirrored.
+- **Route:** `.route("/posts", get(explore_posts::list_posts).post(posts::create_post))` in `routes/mod.rs`.
+
+### Plan tests (`tests/f064.rs` `f064_query_plans_with_statistics`; populate, `analyze_full`, real binds)
+- **`EXPLORE_LATEST_SQL`** (binds: anonymous, and a signed-in viewer with blocks):
+  - `SEARCH p USING COVERING INDEX idx_posts_created` with a `created_at` range;
+  - no `USE TEMP B-TREE`;
+  - `bl` and `bk` each as `SEARCH … USING COVERING INDEX sqlite_autoindex_user_blocks_1 (blocker_id=? AND blocked_id=?)`.
+- **`POPULAR_POSTS_SQL`:** `SEARCH p USING INDEX idx_posts_created (created_at>?)`, and no `SCAN p`. `USE TEMP B-TREE FOR ORDER BY` is expected (the score order, over the window only).
+- **`BLOCKED_AUTHORS_SQL`:** `SCAN j` (`json_each`) plus the two primary-key searches. No `SCAN user_blocks`.
+- **Unedited and still passing:** every existing posts plan test (`tests/f030.rs`, `f043.rs`, `f049.rs`, `f053.rs`, `f054.rs`, `f055.rs`). If the planner moves an existing posts statement to `idx_posts_created`, pin it to its current index with `INDEXED BY`. Don't edit the test.
+
+### Cost test `f064_cost` (`#[ignore]`, `tests/f064/cost.rs`, the F049 method, absolute medians)
+- **Scale:** the `f054_cost` scale (300,000 posts at 1-second steps from `2026-04-01`, 300,000 replies on `p0`–`p1499`, mia with 1,000 blocks), plus `hearts = n % 17` on posts `p{n}` with `n % 3 = 0`, and **bea**, who blocked the distinct authors of the newest 1,000 posts.
+- **Budgets:**
+  - Latest limit 20, anonymous ≤ 15 ms;
+  - Latest limit 20, mia ≤ 15 ms;
+  - Latest limit 50, mia ≤ 30 ms;
+  - Latest limit 20, mia, 100,000 deep ≤ 15 ms;
+  - Latest limit 20, bea ≤ 20 ms;
+  - `EXPLORE_LATEST_SQL` alone, bea, limit 21 ≤ 6 ms;
+  - Popular limit 20, mia (warm) ≤ 15 ms;
+  - Popular limit 3, anonymous (warm) ≤ 6 ms;
+  - `build` with a window covering all 300,000 posts ≤ 400 ms;
+  - `build` with a window covering the newest 50,000 posts ≤ 80 ms;
+  - migration `0049` replay ≤ 3 s.
+- **Re-run:** `f054_cost` `POST post (5 tags, 2 mentions)` ≤ 15 ms (unchanged), plus the "no slower" rule: within +1.0 ms or +15% (whichever is larger) of `main` at `f413051`, measured in the same session.
+
+### UI (`@webgame/ui`)
+- **`api/types.ts`:** `PostSort` and `ExplorePostsPage`. **`api/client.ts`:** `listPosts({ sort?, cursor?, limit? })`. It sends `sort` only for `latest`, and `cursor` only when it's non-empty.
+- **`components/usePostCursorList.ts`** (new): the keyset list state machine, extracted from `TagPosts.tsx`:
+  - dedupe by id;
+  - follow empty pages;
+  - the review 18 M1 stall guard (`POST_LIST_STALLED`, with `TAG_POSTS_STALLED` kept as an alias);
+  - refill after deleting the last card;
+  - pending focus;
+  - reload on viewer change;
+  - an optional `hideOn404`.
+  `TagPosts` uses it with no behaviour change, and its tests are unedited.
+- **`explorePosts.ts`** (new, pure): the texts, `EXPLORE_POSTS_PATH`, `explorePostsPath`, `parsePostSort`, `POST_SORTS`, `POST_SORT_LABELS`, `EXPLORE_POSTS_PER_PAGE = 20` and `HOME_POSTS_SIZE = 3`.
+- **`pages/ExplorePostsPage.tsx`** (new): route `posts` in `WebGameApp.tsx`.
+- **`components/HomeSections.tsx`:** `PopularPostsSection` (`.pf-home-posts`, `#pf-home-posts-title`). It's rendered in `HomePage.tsx` after `CreatorSpotlightSection`.
+- **`nav.ts`:** `posts` in `MAIN_NAV` (after creators), in `SHEET_GROUPS` Explore (after creators), and in `FOOTER_COLUMNS` Play (after Creators, `exact: true`).
+- **`pages/HelpPage.tsx`:** the `Who sees my posts?` answer.
+- Every new or changed UI source is ASCII-only.
+
+**Desktop:**
+- `src-tauri/src/menu.rs`: `posts` is forwarded, and View gets `P&osts` after `Crea&tors`, with no accelerator.
+- `src/nativeMenu.ts`: `posts: "/posts"`.
+- `src/__tests__/f064.desktop.test.tsx` (new), and the Rust unit test `posts_is_forwarded_without_an_accelerator`.
+
+### Ownership
+- **backend-dev:**
+  - new: `migrations/0049_f064.sql`, `src/popular_posts_snapshot.rs`, `src/routes/explore_posts.rs`, `tests/f064.rs`, `tests/f064/cost.rs`;
+  - changed: `src/lib.rs`, `src/routes/mod.rs`, `src/creators_snapshot.rs` (refresh loop), `src/snapshot.rs` (module doc only), `backend/README.md`. Possibly `INDEXED BY` pins on existing posts statements (spec § 4, backend task 7).
+- **frontend-dev:** the UI files above, `TagPosts.tsx` (switched to the hook), the nav, home and Help tests that list items or texts, and new tests.
+- **desktop-dev:** `src-tauri/src/menu.rs`, `src/nativeMenu.ts`, `src/__tests__/f064.desktop.test.tsx` (new).
