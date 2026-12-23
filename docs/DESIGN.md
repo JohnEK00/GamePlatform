@@ -3,16 +3,16 @@
 This doc is the source of truth for the visual and interaction rules of `@webgame/ui`. The web app (`apps/web`) and the desktop app (`apps/desktop`, Tauri, hash router) both render this UI.
 
 - **Owner:** ux-designer. Change it in the same round as any UI change that adds a token, a pattern or a rule.
-- **Sources:** `packages/ui/src/styles.css` (one stylesheet, `--pf-*` custom properties), `packages/ui/src/components/`, `packages/ui/src/pages/`, the F034, F048, F053-F057 specs, and review rounds 1 to 18.
+- **Sources:** `packages/ui/src/styles.css` (one stylesheet, `--pf-*` custom properties), `packages/ui/src/components/`, `packages/ui/src/pages/`, the F034, F048, F051 + F047 and F053-F057 specs, and review rounds 1 to 18.
 - **Audits and polish rounds:** `docs/design/`.
   - [AUDIT-2026-12-18-1](design/AUDIT-2026-12-18-1.md) and [UI-POLISH-1](design/UI-POLISH-1.md), which shipped in `e09b304`.
   - [AUDIT-2026-12-21-2](design/AUDIT-2026-12-21-2.md) and [UI-POLISH-2](design/UI-POLISH-2.md), which shipped in `8740677`.
-  - [AUDIT-2026-12-23-3](design/AUDIT-2026-12-23-3.md) and [UI-POLISH-3](design/UI-POLISH-3.md).
+  - [AUDIT-2026-12-23-3](design/AUDIT-2026-12-23-3.md) and [UI-POLISH-3](design/UI-POLISH-3.md), which shipped in `84f2fd0`.
   - Feature design: [F056-item-actions-menu](design/F056-item-actions-menu.md), which shipped in `75995cd`.
 
 **Status markers:**
 - *(proposed, <round or feature>)* means the item is specified in that round or feature but isn't in the code yet. Once it ships, remove the marker.
-- Everything else describes the code as of 2026-12-23 (commit `cd5e278`).
+- Everything else describes the code as of 2026-12-23 (commit `84f2fd0`).
 
 ---
 
@@ -103,12 +103,12 @@ Gap G4: there are raw radii of 4, 5, 6, 7, 10, 14, 20 and 28 px.
 | `--pf-shadow` | `0 10px 30px -12px rgba(0,0,0,.6)` | card hover |
 | `--pf-shadow-lg` | `0 24px 60px -20px rgba(0,0,0,.75)` | dialogs, menus, toasts, sheet, auth card |
 
-**Z-index layers.** These are raw numbers today. The tokens name each layer:
+**Z-index layers.** The tokens in `:root` name each layer; several older rules (skip link, header, toasts, dialogs, sheet, bell panel, Studio Open menu) still write the raw number:
 
 | Layer | Value | Token |
 |---|---|---|
 | sticky page parts (game sidebar) | auto | |
-| in-page popovers: item actions menu, mention and tag list, Studio Open menu | 30 | `--pf-z-inpage` *(proposed, UI-POLISH-3; the item menu uses 45 today)* |
+| in-page popovers: item actions menu, mention and tag list, Studio Open menu | 30 | `--pf-z-inpage` (the Studio Open menu, `.pf-menu`, still writes the raw `30`; it moves to the token when touched) |
 | header | 40 | `--pf-z-header` |
 | bell panel, user menu | 45 | `--pf-z-popover` |
 | skip link | 100 | `--pf-z-skiplink` |
@@ -171,7 +171,7 @@ The half steps (2, 6, 10, 14 px) are allowed only inside a component, for exampl
 | `--pf-max` | 1240px container |
 | `.pf-narrow` | 820px (forms, About, Help, Settings, Notifications) |
 | `.pf-feed` | 760px |
-| `--pf-post-list-max` | 720px, the widest a list of post cards gets (§ 4.4) *(proposed, UI-POLISH-3; written as a literal in the profile rule today)* |
+| `--pf-post-list-max` | 720px, the widest a list of post cards gets (§ 4.4). Only for post lists: other narrow columns (the Home picks `Add a game` form, a literal `720px`) don't use it. |
 | `.pf-container` padding | 20px, or 14px at 640 px and below |
 | `.pf-page` | 28px top padding (18 px at 640 px and below), 64px bottom padding, a 24px gap (18 px at 640 px and below) |
 
@@ -209,7 +209,7 @@ Where `matchMedia` is missing (jsdom), the layout is wide.
 | **1100** | **Header:** the user-menu name is visually hidden (it stays the accessible name).<br>**Studio:** two columns, with Run below.<br>**Search people:** one column. |
 | *1000* (exception) | **Game page:** one column, and the sidebar becomes a grid of panels.<br>**Home:** the hero art is hidden.<br>**Featured:** one column.<br>Kept because the 340 px sidebar needs at least about 660 px for the main column. Don't add new 1000 rules; use 1100 or 860. |
 | **860** | **Header:** collapses to the logo, the bell or Log in, and ☰. The nav moves into the menu sheet.<br>**Footer:** the brand takes its own row.<br>**Bell panel:** becomes a fixed sheet.<br>**Dashboard rows:** reflow.<br>**Search tabs:** scroll sideways.<br>**Profile banner:** medium height.<br>**Stats:** two columns. |
-| **640** | **Container:** 14 px padding; `.pf-page` padding and gap shrink.<br>**Forms:** `.pf-form__row2` becomes one column.<br>**Panels:** 16 px padding.<br>**Grid:** `minmax(160px, 1fr)`.<br>**Profile:** compact and centred.<br>**Logo:** the "Arcade" suffix is hidden.<br>**Browse head and Feed head:** stack.<br>**Comment form:** the avatar is hidden, and the footer stacks: the counter, then the buttons right-aligned, like the post editor *(proposed, UI-POLISH-3)*.<br>**Post editor:** the footer stacks.<br>**Touch targets:** the 44 px floor applies from here down. |
+| **640** | **Container:** 14 px padding; `.pf-page` padding and gap shrink.<br>**Forms:** `.pf-form__row2` becomes one column.<br>**Panels:** 16 px padding.<br>**Grid:** `minmax(160px, 1fr)`.<br>**Profile:** compact and centred.<br>**Logo:** the "Arcade" suffix is hidden.<br>**Browse head and Feed head:** stack.<br>**Comment form:** the avatar is hidden, and the footer stacks: the counter, then the buttons right-aligned, like the post editor.<br>**Post editor:** the footer stacks.<br>**Home picks rows:** the actions take their own row under the title, the thumbnail shrinks from 96 to 72 px, and the buttons are 44 px tall.<br>**Touch targets:** the 44 px floor applies from here down. |
 | **480** | **Footer:** two columns.<br>**Menu sheet:** full width.<br>**People rows:** stack.<br>**Search form button:** smaller.<br>**Mention list:** 5 rows. |
 
 **Off-scale queries in use** (gap G5, to be folded into the scale as their components are touched):
@@ -246,12 +246,14 @@ Where `matchMedia` is missing (jsdom), the layout is wide.
 | `--ghost` (transparent, `border`) | secondary actions, Cancel, Log in | most actions in action rows |
 | `--danger` (transparent, red border and text) | destructive submit outside dialogs: Block, Send report today | |
 | `.pf-modal .pf-btn--danger` (filled) | the confirm button of a destructive `ConfirmDialog` | must use `--pf-danger-strong` |
-| `--danger-text` (ghost with `#ff8a98` text) | destructive triggers in page and collection headers: Clear history, Delete collection | opens a confirm. **Not** on posts, replies or comments: their `Delete` is the quiet `.pf-linkbtn--danger` (§ 4.15) *(the post card moves in UI-POLISH-3 § 3)* |
+| `--danger-text` (ghost with `#ff8a98` text) | destructive triggers in page and collection headers: Clear history, Delete collection | opens a confirm. **Not** on posts, replies or comments: their `Delete` is the quiet `.pf-linkbtn--danger` (§ 4.15) |
 | `--run` (success fill) | Studio Run only | the one non-accent filled button. Don't add more. |
 
 **Rules:**
 - **Disabled controls** use `disabled`, or `aria-disabled="true"` when focus must stay on the control (review 3 L1a and review 8 L3). Both show `opacity: .5` and `cursor: not-allowed`.
   - Don't switch a control between the two without running the desktop tests (see the push gate).
+  - **Submit buttons while busy** are `aria-disabled` + `aria-busy`, and the handler ignores repeat presses (a ref guard when the state update may lag). They are `disabled` only when the form can't be sent at all (blank text). Shipped on the comment forms and Settings `Save profile` (UI-POLISH-3); Feed `Load more` is the last `disabled`-while-busy control (G14).
+  - New CSS doesn't restyle `[aria-disabled="true"]`; the base `.5` / `not-allowed` look applies. The F051 and F047 surfaces override it with `.55` / `default` (G15).
 - **Busy buttons** show `<Spinner size={14} />` before the label and keep the label text. For example, `Uploading…` replaces `Upload game`.
 - **Leading glyphs** such as `+`, `✎`, `⚑`, `▶`, `⬆`, `⬇` and `↻` are decorative.
   - Wrap them in `<span aria-hidden="true">`, or give the button an `aria-label` without the glyph.
@@ -279,7 +281,9 @@ Where `matchMedia` is missing (jsdom), the layout is wide.
   - Desktop tests select tag chips with `main a.pf-chip`. Keep that class on tag links.
 - **`.pf-badge`:**
   - A 22 px uppercase pill, `0.72rem` bold.
-  - Variants: draft (warning), owner (violet), updated (success on a near-opaque dark fill), creator, pinned, locked and admin target types.
+  - Variants: draft (warning), owner (violet), updated (success on a near-opaque dark fill), creator, pinned, locked, admin target types, and `--pick` (F047).
+  - **`--pick`:** the accent badge tint (`rgba(255,122,61,.16)` with `--pf-accent` text, 5.38:1). It reads `Staff pick` and marks an admin-curated game in the home Featured block. The Featured hero carries `Staff pick` or, when it isn't a pick, the plain accent badge `#1 top rated`. Side items show `Staff pick` only on picks (`.pf-featured__badge`: above the title, ellipsised, never wider than the item).
+  - **State badges inside a selectable tile** (the screenshot picker's `Added`) sit in the tile's top-left corner, opposite the selection check mark (§ 4.8).
   - Badges are never interactive.
 
 ### 4.4 Cards, grids and shelves
@@ -297,9 +301,9 @@ Where `matchMedia` is missing (jsdom), the layout is wide.
   | List | How |
   |---|---|
   | `/feed` | `.pf-feed`, a centred 760 px container |
-  | `/me/saved` | the same centred column *(proposed, UI-POLISH-3 § 1; full width today)* |
+  | `/me/saved` | `.pf-saved-page`, the same centred column: `max-width: calc(var(--pf-post-list-max) + 40px)` on the container |
   | profile Posts | `.pf-profile-posts-section > *` capped, left-aligned |
-  | tag, game and collection Posts sections | `.pf-tag-posts > *` and `.pf-attached-posts > *` capped, left-aligned *(proposed, UI-POLISH-3 § 1)* |
+  | tag, game and collection Posts sections | `.pf-tag-posts > *` and `.pf-attached-posts > *` capped, left-aligned (the heading, list, status line and `Show more posts` row all share the cap) |
   | `/p/:id` | `.pf-post-page`, a centred 640 px column |
 
   A new post list follows one of these rows; it never runs the full container width.
@@ -341,8 +345,9 @@ There are four implementations. Each has a fixed semantics; the visual style is 
   - `nav[aria-label=Breadcrumb] > ol`, with `›` separators that are `aria-hidden`.
   - The last crumb is a `span[aria-current=page]`. Non-last crumbs are truncated at 28ch, with `title`.
   - Breadcrumbs never start with Home.
-  - Used on: Edit game, Game stats (above the custom `pf-statshead`), Follow lists and Tag pages.
-- **Adoption:** About, Admin, Creators, Dashboard, Edit, Favorites, Feed, Follow lists, Game stats (breadcrumbs), Help, Notifications, Play history, Search, Settings, Tag and Upload pages use `PageHeader`.
+  - Used on: Edit game, Game stats (above the custom `pf-statshead`), Follow lists, Tag pages and Home picks (`Moderation › Home picks`).
+- **Adoption:** About, Admin, Creators, Dashboard, Edit, Favorites, Feed, Follow lists, Game stats (breadcrumbs), Help, Home picks, Notifications, Play history, Saved posts, Search, Settings, Tag and Upload pages use `PageHeader`.
+  - **A sub-page link in `actions`** is a ghost `--sm` link button (Moderation's `Home picks`), never a primary.
   - Hand-rolled `header.pf-pagehead` remains on Docs and on the Game stats `pf-statshead` row, by design.
   - Page tabs or filters go in `actions` (Feed, Notifications) or `children` (Creators, Follow lists).
   - Pages with their own header block: Browse, Collection, Game, Profile, Post (a visually hidden `h1`), Studio, Auth, Home (hero) and 404.
@@ -366,6 +371,15 @@ There are four implementations. Each has a fixed semantics; the visual style is 
     - The confirm button repeats the verb: `Delete`, `Clear history`, `Replace thumbnail`.
     - It is `--danger` for destructive actions and `--primary` otherwise.
 - A mousedown on the backdrop itself closes the dialog unless it is busy.
+- **Picker dialogs** (multi-select from your own content; F051 `ScreenshotPickerDialog`, `.pf-modal--wide.pf-shot-picker`):
+  - **Opener:** a ghost `--sm` tool button with `aria-haspopup="dialog"` (`From screenshots` in the composer tools row, after `Attach`). When nothing more fits it is `aria-disabled` and pressing it shows the same message as the sibling tool (`Add images`).
+  - **Items** are toggle buttons (`aria-pressed`) in a `ul[aria-label]` grid, `repeat(auto-fill, minmax(140px, 1fr))` (two columns at 375 px), each at least `--pf-hit` tall. Tab moves between them; there are no arrow keys.
+  - **Selected** is never colour alone: an `--pf-accent` 2 px border **plus** a CSS-drawn check mark (an accent disc with an `--pf-on-accent` tick, top right). In forced colours the border and disc are `Highlight` and the tick `HighlightText`.
+  - **Unavailable** items (already added, or no room left) are `aria-disabled`, keep their place in the Tab order, and an already-added item shows an `Added` badge.
+  - **Room line:** a polite live line under the title says what still fits (`You can add 2 more images.` / `No more images fit in this post.`).
+  - **Primary** counts the selection (`Add 1 screenshot`, `Add 3 screenshots`) and is `disabled` at 0 (`Add screenshots`).
+  - **States:** a labelled `Spinner` while the first page loads, a `p.pf-muted` empty line that teaches how to get content, `LoadError` + `Retry` on a first-page failure, and the section-style `Load more` (§ 4.14) with `LoadMoreStatus`.
+  - **Focus:** `Cancel` first (`initialFocus`), then the first enabled item once the list loads. `Add`, `Cancel` and Escape return focus to the opener.
 
 ### 4.9 Menus
 - **User menu** (wide only, F034 § 0.3): follows the APG menu-button pattern.
@@ -380,7 +394,8 @@ There are four implementations. Each has a fixed semantics; the visual style is 
   - Focus starts on `Close menu`, so phones don't pop up the keyboard.
   - It locks page scroll, and every row is at least 44 px tall.
   - It closes on a route change, on Escape, on ✕, on a backdrop mousedown and on the breakpoint.
-- **Studio Open menu** and **bell panel**: these are popovers at z 45. The bell panel becomes a fixed sheet at 860 px and below.
+- **Studio Open menu:** an in-page popover at z 30 (§ 2.3).
+- **Bell panel:** a header popover at z 45 (`--pf-z-popover`). It becomes a fixed sheet at 860 px and below.
 - **Item actions menu** (`ItemMenu.tsx`, `useMenuButton.ts`; [design](design/F056-item-actions-menu.md)): the `⋯` button at the end of a post, reply or comment action row.
   - **The same APG model as the user menu,** through one shared `useMenuButton()` hook. Pointer opening also focuses the first item.
   - **Names:** the button is `More actions for {kind} by {name}`, and the menu is `Actions for {kind} by {name}`.
@@ -393,9 +408,9 @@ There are four implementations. Each has a fixed semantics; the visual style is 
     - **Safety:** `Block @{u}`, then `Report {kind}`.
   - **Layout:**
     - Right-aligned, and items are 44 px tall at 640 px and below. The button is 32 × 28 px with a 44 px `::after` hit area there.
-    - It flips upward when there's no room below and more room above. The room above is measured **from the bottom of the sticky header** (`--pf-header-h`) *(proposed, UI-POLISH-3 § 4; today from the viewport top)*.
+    - It flips upward when there's no room below and more room above. The room above is measured **from the bottom of the sticky header** (`--pf-header-h`, read from the computed style; `HEADER_FALLBACK = 64` when CSS isn't loaded).
     - It uses `--pf-z-inpage` (§ 2.3).
-  - **Forced colours:** the menu border is `CanvasText` and the focused item gets a `Highlight` outline. The open `⋯` also gets a `Highlight` outline *(proposed, UI-POLISH-3 § 4)*.
+  - **Forced colours:** the menu border is `CanvasText` and the focused item gets a `Highlight` outline. The open `⋯` (`[aria-expanded="true"]`) also gets a 2 px `Highlight` outline, offset 2 px.
 
 ### 4.10 Shared states
 | State | Component | Rule |
@@ -459,11 +474,14 @@ There are four implementations. Each has a fixed semantics; the visual style is 
   | Mention and tag autocomplete | result count (`3 people found. …`, `1 tag found. Press Enter to insert.`) |
   | Saved posts page | `Loading saved posts` while a refill fetches the next page |
   | Tag page Posts, profile Posts, AttachedPosts | `LoadMoreStatus`: `Couldn't load more: {message}` + `Retry`, or `No more posts.` |
+  | Screenshot picker | the room line (`p#pf-shot-picker-room[aria-live=polite]`) and its `LoadMoreStatus` |
+  | Home picks page | `#pf-home-picks-status` (`pf-sr-only`, polite): `{title} moved to place {k}.`, `{title} removed from home picks.`, `{title} added to home picks.` |
 
   **Rule:** a region is always mounted and empty until it has something to say. Clear it, then set the text after a delay of 100 ms or more when the same text might repeat.
 
 ### 4.13 Lightboxes
 - **Screenshot and post-image lightboxes** use `.pf-modal--wide.pf-lightbox` and `useModal`. ← and → move between images, and the counter reads "2 of 4".
+- **Lightbox actions** are a row of `--sm` buttons and links under the image. An action that leaves for another page is a router `Link` styled `pf-btn pf-btn--sm` and closes the lightbox by navigating (F051 `Share as a post`, shown only to the screenshot's author, between `View on game page` and `Open image`). Lightbox actions are dialog actions, so the item-menu rule (§ 4.15) doesn't apply.
 - **Images:** every image has alt text, or `alt=""` when a caption or neighbouring text already describes it. Post images show an `ALT` badge when alt text is set.
 
 ### 4.14 Pagination and load more
@@ -471,8 +489,9 @@ There are four implementations. Each has a fixed semantics; the visual style is 
   - `‹ Prev`, page numbers with gaps, `Next ›`, all ghost buttons. The current page has `aria-current="page"`.
   - After paging, focus goes to the page's `h1` and it is scrolled into view (the F036 and F043 rule).
 - **Load more:** used for cursor feeds (Feed, Notifications, Saved posts, posts, replies, galleries).
-  - **A page-level list** (the list is the page: Feed, Notifications, Saved posts): a default `pf-btn` reading `Load more`, with `<Spinner size={14} decorative />` while busy. Saved posts uses `pf-btn--ghost` and a 12 px spinner today *(fixed in UI-POLISH-3 § 5)*.
+  - **A page-level list** (the list is the page: Feed, Notifications, Saved posts): a default `pf-btn` reading `Load more`, with `<Spinner size={14} decorative />` while busy.
   - **A section list** (a list inside a larger page: tag, game and collection Posts, Tag collections): `pf-btn pf-btn--sm` reading `Show more {things}` (`Show more posts`), with a 12 px spinner. Profile Posts reads `Load more` (accepted).
+  - **A list inside a dialog** (the screenshot picker) uses the section style, centred under the grid. It reads `Load more` (accepted, as on profile Posts).
   - Both are full width at 640 px and below.
   - `LoadMoreStatus` sits under it, and focus follows `applyLoadMoreFocus`.
   - While a request runs, the button keeps focus: `aria-disabled` and `aria-busy`, never `disabled` (Feed still uses `disabled`).
@@ -486,8 +505,8 @@ Shipped with F056 (`75995cd`); F053, F055 and F057 added menu items.
   - the heart pill;
   - `.pf-linkbtn` for Reply;
   - the replies link;
-  - `.pf-linkbtn--danger` for Delete, muted at rest and `danger` on hover and focus.
-  - The post card's `Delete` is still a bordered `pf-btn--danger-text` today *(fixed in UI-POLISH-3 § 3)*.
+  - `.pf-linkbtn--danger` for Delete, muted at rest (5.72:1 on `surface`) and `danger` with an underline on hover and focus (5.67:1).
+  - On a post card `Delete` adds `.pf-post__delete` so it matches the replies link: 28 px tall (44 px at 640 px and below), `2px 6px` padding, weight 600, no underline at rest.
 - **Everything else goes in the item actions menu (§ 4.9),** grouped Share, You, Moderate, Safety, with `Report` last. Block and Report aren't red there; red is for Delete.
 - **No new inline buttons** on items: features add a menu item instead.
 - **Accessible names name the author:** `Delete comment by Sam`, `Report reply by Kai`, `Save post by Kai`, `Block @sam`, `Heart post by Mia, 2 hearts`. The name starts with the visible text.
@@ -514,26 +533,35 @@ Shipped with F056 (`75995cd`); F053, F055 and F057 added menu items.
   - The editor replaces the body (and a post's images) in place.
   - The head (author, time, `Edited`) stays.
   - The actions row is hidden.
-  - While a post is edited, its attachment card is hidden too *(proposed, UI-POLISH-3 § 6)*.
+  - While a post is edited, its attachment card is hidden too. The editor's note names what can't change.
 - **Form:**
   - It has a name: `Edit post`, `Edit reply` or `Edit comment`.
   - The textarea has a visually hidden label (`Post text`, `Reply text`, `Comment text`) and @mention suggestions. Posts and replies also get `#` tag suggestions.
   - Under the textarea: the counter, then `Cancel` (ghost) and `Save` (primary), both `--sm`.
-  - At 640 px and below the footer stacks: the counter, then the buttons right-aligned. That holds for the comment editor and every comment form too *(proposed, UI-POLISH-3 § 2)*.
+  - At 640 px and below the footer stacks: the counter, then the buttons right-aligned. That holds for the comment editor and every comment form too (`.pf-comment-form__actions` wraps with an `8px 12px` gap at every width, and stacks at 640 px and below).
 - **Keys:**
   - Ctrl/Cmd+Enter saves.
   - Escape cancels, after an open suggestion list has taken the first Escape.
-  - The comment forms show the shortcut hint (`· Ctrl+Enter to save`) except on touch-only screens *(proposed, UI-POLISH-3 § 2)*.
+  - The comment forms show the shortcut hint (`· Ctrl+Enter to save`) except on touch-only screens (`@media (hover: none) and (pointer: coarse)` hides `.pf-comment-form__kbd`; a touch laptop keeps it).
 - **Focus:**
   - Opening puts focus in the textarea with the caret at the end.
   - Save, Cancel and Escape return focus to the item's `⋯`, or to the item's `article` when editing is no longer allowed.
-  - While saving, `Save` is `aria-disabled` + `aria-busy` and keeps focus. The comment editor uses `disabled` today *(fixed in UI-POLISH-3 § 2)*.
+  - While saving, `Save` is `aria-disabled` + `aria-busy` and keeps focus, in both editors and every comment form (`disabled` only while the text is blank).
   - A server error shows the server's sentence in the form's `Alert` and leaves focus on `Save` (§ 5.1). A validation failure focuses the textarea (§ 4.11).
 - **Saving unchanged text** closes the editor without a request or a toast.
 - **Toasts:** `Post updated`, `Reply updated`, `Comment updated`.
 - **The `Edited` label** (`EditedLabel`): ` · Edited` after the time.
   - It is plain text (no link or button), with the exact time as the `title` and the relative time for screen readers.
   - It is never colour alone.
+
+### 4.19 Ordered admin lists (F047 Home picks, `HomePicksPage`, `HomePickPanel`)
+- **Page:** `PageHeader` with breadcrumbs, then a list section (`h2.pf-section-title` `Picks` + `.pf-section-title__count` `{n} of 4`) and an `Add a game` section with a search field. Non-admins get the `Admins only` `EmptyState` as the page `h1`.
+- **Rows** (`ol.pf-home-picks > li.pf-home-picks__row`): `surface`, `border`, `--pf-radius`, `10px 12px` padding; a 96 px 16:9 thumbnail, the title as a link (ellipsised), meta lines, then the actions. A state that hides the item from visitors is a badge in words (`Hidden: unpublished`), never a dimmed row alone.
+- **Row actions:** ghost `--sm` buttons `Move up`, `Move down`, `Remove`, named with the item (`Move {title} up`, `Remove {title} from home picks`). Moves are buttons, not drag and drop. A move that can't happen (first/last) is `aria-disabled`, not removed, so the row's buttons don't shift.
+- **Saving:** each action writes the whole list at once. While it runs, every row action is `aria-disabled` and the pressed button shows a decorative 12 px spinner. Success is announced in the page's polite status line (§ 4.12); failure is `toast.error("Couldn't save home picks", message)` and the list re-reads.
+- **Focus:** after a move, the same button on the moved row, or the row's other move button when it reached an end; after a remove, the `Remove` now at that index, else the previous one, else the search field; after an add, the result's button (now `Added`, `aria-disabled`).
+- **Capacity:** when the list is full every `Add` is `aria-disabled` and a `p.pf-muted.pf-small` says how to make room (`Remove a pick to add another.`).
+- **Sidebar panel** (`HomePickPanel`, game page, admins only, published games only): `section.pf-panel` with `h2.pf-panel__title` `Home page`. One `--sm` toggle button whose text changes (`Feature on home` default / `Remove from home` ghost) and carries no `aria-pressed` (the § 4.9 toggle-text rule); focus stays on it, and a toast confirms (`Featured on the home page` / `Removed from the home page`). When full it is `aria-disabled` with `Home picks are full.` and a `Manage home picks` link. The panel is hidden while loading and on errors (admin-only chrome, no error state).
 
 ---
 
@@ -557,6 +585,8 @@ Shipped with F056 (`75995cd`); F053, F055 and F057 added menu items.
 | Inline editor opens / closes (Save, Cancel, Escape) | the textarea (caret at the end) / the item's `⋯`, else its `article` (§ 4.18) |
 | Unsave or delete on the Saved posts page | the `⋯` of the card that took its place, else the previous card's, else the `h1`. Undo focuses the restored card's `⋯`. |
 | Form submit fails on the server | stays on the submit button; the `Alert` (`role="alert"`) is read |
+| Picker dialog (`From screenshots`) | opens on `Cancel`, then the first enabled item once loaded; `Add`, `Cancel` and Escape return to the opener (§ 4.8) |
+| Reorder, remove or add in an ordered admin list (Home picks) | see § 4.19: the moved row's button, the `Remove` now at that index, or the result's `Added` button |
 
 Programmatic focus targets that aren't controls get `tabIndex={-1}` and the CSS pair:
 
@@ -654,6 +684,8 @@ See § 2.6. Nothing moves, slides, pops or shimmers without `prefers-reduced-mot
 | saving posts | menu `Save post` / `Unsave post`; toasts `Post saved` (action `View saved posts`) and `Removed from saved posts` (action `Undo`); page `Saved posts` | Bookmark, Favorite (favorites are games) |
 | editing | menu `Edit` (name `Edit your {kind}`); buttons `Cancel` and `Save`; toasts `Post updated`, `Reply updated`, `Comment updated`; label `Edited` | Modify, Update (as a button) |
 | tags in posts | `#tag` links; section `Posts with #{tag}`; list `Suggested tags`; hint `Only the first 5 #tags are linked.` | hashtag (in UI text) |
+| sharing screenshots in posts | lightbox `Share as a post`; composer tool `From screenshots`; dialog `Add from your screenshots`, primary `Add {n} screenshots`; tile state `Adding…` | Import, Attach (attach is for game and collection cards) |
+| admin-curated home games | badge `Staff pick`; page and link `Home picks` / `Manage home picks`; panel `Home page` with `Feature on home` / `Remove from home`; toasts `Featured on the home page` / `Removed from the home page` | Editor's choice, Featured (taken by F029 and the home block's heading) |
 
 ### 6.4 Messages
 - **Load failures:** `Couldn't load {thing}.` + `Retry` (sentence, full stop). Not "Could not", not "Failed to".
@@ -681,6 +713,7 @@ See § 2.6. Nothing moves, slides, pops or shimmers without `prefers-reduced-mot
     - **names:** the menu buttons `More actions for {kind} by {name}` (opened before choosing `Mute post by Kai`, `Block @sam`, `Pin to profile`, `Unpin`, `Edit your post`, `Edit your reply`, `Edit your comment` and `Save post by Kai`); the menu name `Actions for reply by Sam`; and `#more-btn-c1`;
     - **labels:** the textarea labels `Post text` and `Comment text`, the `Suggested tags` listbox and its options;
     - **text:** `Copy link` on the permalink page (found by text, so it must stay a visible page action), the h1 `Saved posts`, the h2 `Posts with #puzzle`, `Show more posts`, the toasts `Post saved`, `Link copied`, `Post updated` and `Comment updated`, and the editor's `form [role="alert"]`.
+  - Since F051 + F047 (`f051.desktop.test.tsx`) they also rely on: `main section.pf-featured` with `a.pf-featured__hero h3`, `a.pf-featured__item strong` and `.pf-badge.pf-badge--pick` (one per pick; none on top-rated side items); `form.pf-post-composer` with `ul.pf-post-composer__images > li.pf-post-composer__image[data-state]`; the h1 `Home picks`; and `ol.pf-home-picks > li.pf-home-picks__row[data-pick-id]` with `a.pf-home-picks__title` and the text `by @{owner}`.
   - A UI change that alters any of these must say so in its spec.
 - **ASCII-only source in new UI files:** non-ASCII text (`…`, `→`, `✎`, `·`) is built with `String.fromCodePoint`.
 - **Desktop chrome:** `apps/desktop/src/desktop.css` (`.pfd-*`) uses the `--pf-*` tokens with fallbacks.
@@ -705,9 +738,16 @@ Each gap is tracked in the audit with a file:line reference and a fix.
 | G11 | ~~No overflow pattern for per-item actions~~. Closed by F056 (§ 4.9, § 4.15). The profile header is the remaining adopter (AUDIT-2026-12-23-3 M4). |
 | G12 | Two counter formats: `{n} / {max}` (posts, replies, editors) and `{n}/{max}` (comment forms) (§ 4.11; AUDIT-2026-12-23-3 L6). |
 | G13 | Mute toasts put two sentences in the title (`Post muted. Replies, hearts …`), against § 4.12 (§ 6.3; AUDIT-2026-12-23-3 L5). |
-| G14 | Disabled-while-busy buttons that drop focus remain on Feed `Load more` and, until UI-POLISH-3, on the comment forms and Settings `Save profile` (§ 4.1, § 4.14). |
+| G14 | A disabled-while-busy button that drops focus remains on Feed `Load more` (`FeedPage.tsx`). The comment forms and Settings `Save profile` were fixed in UI-POLISH-3 (§ 4.1, § 4.14). |
+| G15 | Four looks for `[aria-disabled="true"]` buttons: the base `.5` / `not-allowed` (§ 4.1); `.7` / `progress` on busy tag-section load-more and retry controls; `.55` / `default` on the screenshot picker items, Home picks row actions and the Home page panel (F051, F047). New CSS uses the base rule; the overrides migrate when touched. The F051/F047 CSS also adds raw values: the picker's `10px` grid gap and `5px` thumbnail radius, `.pf-home-picks-add { max-width: 720px }`, and the `.pf-badge--pick` tint written as `rgba(255,122,61,.16)` (G3, G4). |
 
 ## 9. Changelog
+- **2026-12-23 (later):**
+  - Updated for UI-POLISH-3 (`84f2fd0`) and F051 + F047 (`db234b9`). Every UI-POLISH-3 marker is removed; each item was checked against `packages/ui/src`.
+  - **Corrected:** § 4.9 no longer puts the Studio Open menu at z 45 (it is 30, raw).
+  - **New rules:** picker dialogs (§ 4.8), the `--pick` badge (§ 4.3), lightbox actions (§ 4.13), dialog load-more (§ 4.14), busy submits (§ 4.1), sub-page links in `PageHeader` actions (§ 4.7), § 4.19 ordered admin lists, two focus rows (§ 5.1), two live regions (§ 4.12), two word rows (§ 6.3), the Home picks rows at 640 px (§ 3).
+  - **Desktop selectors** from `f051.desktop.test.tsx` added to § 7.
+  - **Gaps:** G14 narrowed to Feed; G15 is new.
 - **2026-12-23:**
   - Updated for UI-POLISH-2 (`8740677`), F053 (`5e3256a`), F056 (`75995cd`), F055 + F057 (`3002ab7`), review 18 (`a9579b5`) and F054 (`00c0e17`). The F056 markers are removed.
   - **New sections and rules:**

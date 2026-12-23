@@ -1,6 +1,6 @@
 # UI-POLISH-3: one post-list width, one editor footer, a quiet post Delete, in-page popover layering
 
-- **Status:** ready for frontend-dev. No desktop-dev work: no desktop source or desktop test changes (§ 0.1).
+- **Status:** **shipped** in `84f2fd0` (2026-12-23): § 1-8 and the § 9 tests. The § 11 items stay open. See "Implementation notes (as shipped)" at the end.
 - **Size:** S, one round. Mostly `styles.css`, plus small changes to `CommentForm`, `CommentEditForm`, `PostCard`, `ItemMenu`, `SavedPostsPage` and `SettingsPage`.
 - **Areas:** frontend only. No backend, engine, API or migration changes.
 - **Source:** [AUDIT-2026-12-23-3](AUDIT-2026-12-23-3.md). The rules are in [DESIGN.md](../DESIGN.md); the items marked *(proposed, UI-POLISH-3)* there are the ones this round ships.
@@ -316,3 +316,27 @@ npm test -w @webgame/ui && npm test -w @webgame/ui && npm run typecheck -w @webg
 | C3 | frontend-dev | The `Muted {n}` count, with the three `Muted` region and heading tests. |
 | C4 | frontend-dev | The shared `.pf-app [tabindex="-1"]:focus:not(:focus-visible)` reset, deleting the 18 per-component copies (update `review9.test.tsx:287-294`). |
 | G14 (Feed) | frontend-dev | `FeedPage.tsx:333`: `Load more` uses `aria-disabled={state.loadingMore \|\| undefined}` instead of `disabled`, with `loadMore` ignoring repeat calls while loading. Do it the next time `FeedPage` is touched. |
+
+All § 11 items are **still open** after `84f2fd0`.
+
+## Implementation notes (as shipped, 2026-12-23)
+- **Commit:** `84f2fd0`, frontend-dev only; no desktop source or desktop test changes.
+- **Checked against the code by ux-designer:**
+
+  | Spec | Status | Evidence |
+  |---|---|---|
+  | § 1 | shipped as specified | `:root` `--pf-post-list-max: 720px`; the profile rule uses the token; the `.pf-tag-posts > *, .pf-attached-posts > *` cap and `.pf-saved-page { max-width: calc(var(--pf-post-list-max) + 40px) }` are in the new `/* ---------- UI-POLISH-3 ---------- */` block, before the F060 comment |
+  | § 2.1 | shipped as specified | `.pf-comment-form__actions` wraps with `gap: var(--pf-space-2) var(--pf-space-3)`; the 640 px stack and the `(hover: none) and (pointer: coarse)` hint rule |
+  | § 2.2 | shipped as specified | `CommentForm.tsx`: `disabled={!value.trim()}`, `aria-disabled={blocked \|\| busy \|\| undefined}` |
+  | § 2.3 | shipped as specified | `CommentEditForm.tsx`: the `textarea()?.focus()` in the `catch` is gone; the doc comment now says focus stays on Save |
+  | § 3 | shipped as specified | `PostCard.tsx`: `pf-linkbtn pf-linkbtn--danger pf-post__delete`; the `.pf-post__delete` rules |
+  | § 4 | shipped as specified | `--pf-z-inpage: 30` before `--pf-z-header`; `.pf-itemmenu__menu` and `.pf-mention-list` use it; the forced-colours `[aria-expanded="true"]` outline; `ItemMenu.tsx` `HEADER_FALLBACK = 64` and the header-relative `above` |
+  | § 5 | shipped as specified | `SavedPostsPage.tsx`: `pf-btn`, 14 px spinner |
+  | § 6 | shipped as specified | `PostCard.tsx`: `!editing` on the attachment card |
+  | § 7 | shipped as specified | all five token swaps |
+  | § 8 | shipped as specified | `SettingsPage.tsx`: `savingRef` guard, `aria-disabled={saving \|\| undefined}` |
+  | § 9 | shipped | `design.polish3.test.ts`, `CommentForm.polish3`, `CommentItem.polish3`, `PostCard.polish3`, `ItemMenu.polish3`, `SettingsPage.polish3`; `SavedPostsPage.test.tsx` updated for § 9.6. The § 0.2 expectation changes landed in `CommentEditForm.test.tsx`, `PostCard.test.tsx`, `PostCard.f056.test.tsx`, `PostCard.f053.test.tsx` and `design.f056.test.ts`. |
+
+- **Line numbers** in this spec are from `cd5e278`. F051 + F047 (`db234b9`) landed first and moved most `styles.css` rules down by about 200 lines; the changes were made by selector, so nothing was misplaced.
+- **Not in this round** (unchanged, recorded in DESIGN.md): the Studio Open menu `.pf-menu` still writes `z-index: 30` rather than `var(--pf-z-inpage)`. § 4.2 didn't list it.
+- The DESIGN.md *(proposed, UI-POLISH-3)* markers are removed.
