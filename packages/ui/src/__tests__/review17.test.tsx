@@ -199,7 +199,7 @@ describe("D6: Feed, Creators and Notifications use PageHeader", () => {
     const h1 = screen.getByRole("heading", { level: 1, name: "Feed" });
     const header = h1.closest("header")!;
     expect(header.className).toBe("pf-pagehead pf-pagehead--row");
-    expect(header.querySelector(":scope > div > p.pf-muted")!.textContent).toBe("Posts, new games, collections and screenshots from people you follow.");
+    expect(header.querySelector(":scope > div > p.pf-muted")!.textContent).toBe("Posts, new games, collections and screenshots from people and tags you follow.");
     const tablist = screen.getByRole("tablist", { name: "Feed filter" });
     expect(tablist.closest(".pf-pagehead__actions")!.parentElement).toBe(header);
   });
@@ -246,6 +246,8 @@ describe("D8: Settings 'On this page'", () => {
       vi.spyOn(client, "getNotificationSettings").mockResolvedValue({ comments: true, replies: true, pins: true } as unknown as NotificationSettings);
       vi.spyOn(client, "listNotificationMutes").mockResolvedValue({ items: [], total: 0 });
       vi.spyOn(client, "listBlockedUsers").mockResolvedValue({ items: [], total: 0, page: 1, perPage: 20 });
+      // F059: the Followed tags panel sits between Muted and Blocked users.
+      vi.spyOn(client, "getFollowedTags").mockResolvedValue({ items: [], max: 50 });
     }
     await renderWith(client, <SettingsPage />, "/settings", miaUser);
     await act(async () => {});
@@ -255,7 +257,7 @@ describe("D8: Settings 'On this page'", () => {
 
   it("lists every panel in order, each linking to its heading", async () => {
     const nav = await setup(true);
-    await waitFor(() => expect(labels(nav)).toEqual(["Profile", "Avatar", "Banner", "Notifications", "Muted", "Blocked users", "Session"]));
+    await waitFor(() => expect(labels(nav)).toEqual(["Profile", "Avatar", "Banner", "Notifications", "Muted", "Followed tags", "Blocked users", "Session"]));
     for (const s of SETTINGS_SECTIONS) {
       const a = nav.getByRole("link", { name: s.label });
       expect(a.getAttribute("href")).toBe(`#${s.id}`);

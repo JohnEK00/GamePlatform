@@ -9,6 +9,7 @@ import type { TabDeps } from "./notificationsTabs";
 import { Layout, RequireAuth } from "./components/Layout";
 import { FavoritesProvider } from "./components/Favorite";
 import { FollowProvider } from "./components/Follow";
+import { FollowedTagsProvider } from "./components/FollowTag";
 import { BlockActionProvider, BlocksProvider } from "./components/Block";
 import { HomePage } from "./pages/HomePage";
 import { BrowsePage } from "./pages/BrowsePage";
@@ -64,10 +65,13 @@ export function WebGameProviders({
           <NotificationsProvider tabs={notificationTabs}>
             <FavoritesProvider>
               <FollowProvider>
-                <BlocksProvider>
-                  {/* F042b: the one block dialog for Block on posts, replies and comments. */}
-                  <BlockActionProvider>{children}</BlockActionProvider>
-                </BlocksProvider>
+                {/* F059: the viewer's followed tags (loaded lazily by the tag page button and Settings). */}
+                <FollowedTagsProvider>
+                  <BlocksProvider>
+                    {/* F042b: the one block dialog for Block on posts, replies and comments. */}
+                    <BlockActionProvider>{children}</BlockActionProvider>
+                  </BlocksProvider>
+                </FollowedTagsProvider>
               </FollowProvider>
             </FavoritesProvider>
           </NotificationsProvider>

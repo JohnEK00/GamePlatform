@@ -28,6 +28,7 @@ pub mod scores;
 pub mod screenshots;
 pub mod search;
 pub mod stats;
+pub mod tag_follows;
 pub mod tags;
 pub mod users;
 pub mod versions;
@@ -108,6 +109,11 @@ pub fn api_router() -> Router<AppState> {
         // F042: the caller's own blocks (static, so they win over `/users/{username}/…`).
         .route("/users/me/blocks", get(blocks::list_blocks))
         .route("/users/me/blocks/ids", get(blocks::list_block_ids))
+        // F059: the caller's followed tags (static, so it wins over `/users/{username}/…`).
+        .route(
+            "/users/me/followed-tags",
+            get(tag_follows::list_followed_tags),
+        )
         .route("/users/{username}", get(users::get_user))
         .route(
             "/users/{username}/collections",
@@ -366,6 +372,11 @@ pub fn api_router() -> Router<AppState> {
         .route("/tags/{tag}/collections", get(tags::list_tag_collections))
         // F054 posts using a #tag (public; no rate limit and no search gate, like game posts)
         .route("/tags/{tag}/posts", get(tags::list_tag_posts))
+        // F059 follow tags (🔒, `Limit::TagFollow`, shared by PUT and DELETE; private)
+        .route(
+            "/tags/{tag}/follow",
+            put(tag_follows::put_tag_follow).delete(tag_follows::delete_tag_follow),
+        )
         // F033 search (public; `Limit::Search`, shared by the four)
         .route("/search", get(search::search_counts))
         .route("/search/people", get(search::search_people))

@@ -36,9 +36,19 @@ function flipped(current: FollowState): FollowState {
   };
 }
 
+/** The follow toasts' 429 wording (users and, F059, tags). */
+export function followRateLimitText(retryAfter: number | undefined): string {
+  return retryAfter ? `Slow down — try again in ${retryAfter}s` : "Slow down — try again in a moment";
+}
+
+/** True for a rate-limit error (429 or `rate_limited`). */
+export function isFollowRateLimited(e: unknown): boolean {
+  return isApiError(e) && (e.status === 429 || e.code === "rate_limited");
+}
+
 function toastFollowError(toast: ToastApi, follow: boolean, e: unknown) {
-  if (isApiError(e) && (e.status === 429 || e.code === "rate_limited")) {
-    toast.error(e.retryAfter ? `Slow down — try again in ${e.retryAfter}s` : "Slow down — try again in a moment");
+  if (isApiError(e) && isFollowRateLimited(e)) {
+    toast.error(followRateLimitText(e.retryAfter));
     return;
   }
   toast.error(follow ? "Couldn't follow" : "Couldn't unfollow", errorMessage(e));

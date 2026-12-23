@@ -853,6 +853,35 @@ export { TAG_PARAM, parseTagParam, postWithTagPath, prefillTag } from "./posts";
 export { postWithTagLabel, tagPostsEmptyTextSignedIn } from "./tags";
 export { asciiLower } from "./hashtags";
 
+// F059: follow tags (TagFollowResponse, FollowedTag, FollowedTagsResponse come from "./api/types")
+export { FollowedTagsProvider, useFollowedTags, FollowTagButton } from "./components/FollowTag";
+export type { FollowedTagsApi, FollowedTagsStatus, SetTagFollowingOptions } from "./components/FollowTag";
+export { FollowedTags } from "./components/FollowedTags";
+export { followRateLimitText, isFollowRateLimited } from "./components/Follow";
+export {
+  FOLLOWED_TAGS_MAX,
+  FOLLOWED_TAGS_SECTION_ID,
+  FOLLOWED_TAGS_TITLE_ID,
+  FOLLOWED_TAGS_TITLE,
+  FOLLOWED_TAGS_INTRO,
+  FOLLOWED_TAGS_EMPTY,
+  FOLLOWED_TAGS_LOADING,
+  FOLLOWED_TAGS_ERROR,
+  FOLLOWED_TAGS_SEE_ALL,
+  FOLLOW_TAG_TEXT,
+  FOLLOWING_TAG_TEXT,
+  UNFOLLOW_TAG_TEXT,
+  followedTagsCountText,
+  followTagLabel,
+  followingTagToast,
+  unfollowedTagToast,
+  followTagErrorTitle,
+  fromTagText,
+  isValidFollowedTag,
+  feedItemFromTag,
+} from "./followedTags";
+export type { TagFollowResponse, FollowedTag, FollowedTagsResponse } from "./api/types";
+
 // F051: share a screenshot as a post (ScreenshotPostImage, ShareScreenshotRequest come from "./api/types")
 export {
   SHOT_PICKER_PER_PAGE,

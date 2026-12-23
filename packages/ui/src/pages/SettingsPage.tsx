@@ -19,6 +19,8 @@ import { PageHeader } from "../components/PageHeader";
 import { NOTIFICATION_SETTINGS_TITLE_ID, NotificationSettingsSection } from "../components/NotificationSettings";
 import { BLOCKED_USERS_TITLE_ID, BlockedUsers } from "../components/BlockedUsers";
 import { MUTED_LIST_TITLE_ID } from "../components/MutedList";
+import { FollowedTags } from "../components/FollowedTags";
+import { FOLLOWED_TAGS_TITLE, FOLLOWED_TAGS_TITLE_ID } from "../followedTags";
 import { OnThisPage, type OnThisPageItem } from "../components/OnThisPage";
 import { validateBio, validateDisplayName } from "../profile";
 import { errorMessage, useDocumentTitle } from "../util";
@@ -38,6 +40,7 @@ export const SETTINGS_SECTIONS: readonly OnThisPageItem[] = [
   { id: BANNER_SETTINGS_TITLE_ID, label: "Banner" },
   { id: NOTIFICATION_SETTINGS_TITLE_ID, label: "Notifications" },
   { id: MUTED_LIST_TITLE_ID, label: "Muted" },
+  { id: FOLLOWED_TAGS_TITLE_ID, label: FOLLOWED_TAGS_TITLE },
   { id: BLOCKED_USERS_TITLE_ID, label: "Blocked users" },
   { id: SETTINGS_SESSION_ID, label: "Session" },
 ];
@@ -248,6 +251,8 @@ export function SettingsPage() {
       <BannerSettings />
 
       <NotificationSettingsSection />
+
+      <FollowedTags />
 
       <BlockedUsers />
 

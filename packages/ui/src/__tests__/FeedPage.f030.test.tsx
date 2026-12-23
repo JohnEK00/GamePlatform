@@ -98,7 +98,7 @@ describe("FeedPage: Posts tab (F030 section 0.16)", () => {
     expect(link.getAttribute("href")).toBe("/u/bob/posts");
     expect(link.closest("p")!.className).toBe("pf-feed__compose");
     const empty = within(panel).getByRole("heading", { name: "No posts yet" });
-    expect(within(panel).getByText("Posts from people you follow appear here.")).toBeTruthy();
+    expect(within(panel).getByText("Posts from people and tags you follow appear here.")).toBeTruthy();
     expect(link.compareDocumentPosition(empty) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(await within(panel).findByText("Suggested creators")).toBeTruthy();
   });

@@ -26,7 +26,9 @@ const MIA: &str = "u000000";
 /// - 120,000 posts (`i % 5 < 2`) get two `#tags` in their body: `puzzle` on every 10th post
 ///   (30,000), the others over `pt0`–`pt1998` (2,000 distinct tags);
 /// - with the F054 table, their `post_tags` rows (what the create hook or the backfill writes).
-async fn populate_f054(db: &sqlx::SqlitePool, f054: bool) {
+///
+/// F059: `tests/f059.rs` includes this file too (as `f054_cost`) for the scale, so this is `pub`.
+pub async fn populate_f054(db: &sqlx::SqlitePool, f054: bool) {
     // A published game for tag `i` (games with `i % 10 = 0` are unpublished).
     let game = "'g' || (CASE WHEN ((n.i * 11) % 30000) % 10 = 0 THEN (n.i * 11) % 30000 + 1 \
                 ELSE (n.i * 11) % 30000 END)";

@@ -9,6 +9,15 @@
 //! Since F021 (migration `0019_f021.sql`) `activity_events.kind` has no CHECK constraint:
 //! [`KINDS`] is the only guard on the stored kinds, as `notifications::Kind` is for
 //! notifications. Every writer here uses one of its constants.
+//!
+//! F059 (migration `0045_f059.sql`): `tag_activity` holds one row per (event, tag) for the
+//! events a followed tag can bring into the feed. [`record_post_created`] copies the post's
+//! F054 `post_tags` ([`TAG_ACTIVITY_POST_FILL_SQL`]) and [`record_game_published`] the game's
+//! `game_tags` at its first publish ([`TAG_ACTIVITY_GAME_SQL`]), each in the event's nested
+//! transaction. Post edits re-sync through [`sync_post_tag_activity`] (called by
+//! `hashtags::restore_for_edit`), and the F054 backfill fills rows per post it tags. Game tag
+//! edits after publication aren't written here: the feed checks `game_tags` at read time. Rows
+//! cascade with their event.
 
 use chrono::{DateTime, Duration, Utc};
 use sqlx::pool::PoolConnection;
@@ -39,6 +48,31 @@ pub const KINDS: [&str; 7] = [
 
 /// F021: at most this many game ids in one `collectionUpdated` row's `game_ids`.
 pub const COLLECTION_EVENT_GAMES_MAX: usize = 100;
+
+/// F059 (`?1` post id): copies the post's `post_tags` to `tag_activity` for its `postCreated`
+/// event. After the event insert (same savepoint), in [`sync_post_tag_activity`], and per post
+/// in `hashtags::tag_batch`.
+pub const TAG_ACTIVITY_POST_FILL_SQL: &str = "\
+INSERT OR IGNORE INTO tag_activity (activity_id, tag, kind, actor_id, game_id)
+SELECT e.id, pt.tag, 'postCreated', e.actor_id, NULL
+FROM activity_events e INDEXED BY idx_activity_post
+CROSS JOIN post_tags pt INDEXED BY sqlite_autoindex_post_tags_1
+WHERE e.post_id = ?1 AND e.kind = 'postCreated' AND pt.post_id = e.post_id";
+
+/// F059 (`?1` post id): removes the `tag_activity` rows of the post's `postCreated` event;
+/// [`sync_post_tag_activity`] runs it before [`TAG_ACTIVITY_POST_FILL_SQL`].
+pub const TAG_ACTIVITY_POST_CLEAR_SQL: &str = "\
+DELETE FROM tag_activity WHERE activity_id IN (
+  SELECT id FROM activity_events INDEXED BY idx_activity_post
+  WHERE post_id = ?1 AND kind = 'postCreated')";
+
+/// F059 (`?1` the new event id, `?2` owner id, `?3` game id): after the `gamePublished`
+/// insert, copies the game's `game_tags`.
+pub const TAG_ACTIVITY_GAME_SQL: &str = "\
+INSERT OR IGNORE INTO tag_activity (activity_id, tag, kind, actor_id, game_id)
+SELECT ?1, gt.tag, 'gamePublished', ?2, ?3
+FROM game_tags gt INDEXED BY sqlite_autoindex_game_tags_1
+WHERE gt.game_id = ?3";
 
 /// `gameUpdated` rows for the same game within this window are replaced.
 pub const UPDATE_COALESCE_HOURS: i64 = 24;
@@ -78,9 +112,9 @@ pub async fn record_game_published(
     let res = async {
         let (now, day) = stamp(Utc::now());
         let mut tx = conn.begin().await?;
-        sqlx::query(
+        let event_id: i64 = sqlx::query_scalar(
             "INSERT INTO activity_events (actor_id, kind, game_id, version, day, created_at) \
-             VALUES (?, ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
         )
         .bind(owner_id)
         .bind(KIND_GAME_PUBLISHED)
@@ -88,8 +122,15 @@ pub async fn record_game_published(
         .bind(version)
         .bind(day)
         .bind(now)
-        .execute(&mut *tx)
+        .fetch_one(&mut *tx)
         .await?;
+        // F059: the game's tags at its first publish (written by the caller before this).
+        sqlx::query(TAG_ACTIVITY_GAME_SQL)
+            .bind(event_id)
+            .bind(owner_id)
+            .bind(game_id)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await
     }
     .await;
@@ -343,10 +384,33 @@ pub async fn record_post_created(
         .bind(now)
         .execute(&mut *tx)
         .await?;
+        // F059: the post's #tags (`hashtags::store` ran before this, in the same transaction).
+        sqlx::query(TAG_ACTIVITY_POST_FILL_SQL)
+            .bind(post_id)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await
     }
     .await;
     log_failure(KIND_POST_CREATED, post_id, res);
+}
+
+/// F059: re-syncs a post's `tag_activity` rows with its current `post_tags` (CLEAR, then FILL).
+/// Opens no transaction of its own: the caller's (the post edit's) applies, and an error is
+/// returned to it.
+pub async fn sync_post_tag_activity(
+    conn: &mut SqliteConnection,
+    post_id: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(TAG_ACTIVITY_POST_CLEAR_SQL)
+        .bind(post_id)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(TAG_ACTIVITY_POST_FILL_SQL)
+        .bind(post_id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
 }
 
 #[cfg(test)]

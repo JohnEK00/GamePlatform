@@ -2,13 +2,22 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { FeedCollection, FeedItem as FeedItemData, FeedItemKind, GameFeedItem, Post, Screenshot } from "../api/types";
 import { useApi } from "../context/config";
+import { feedItemFromTag } from "../followedTags";
 import { normalizeLeaderboardConfig } from "../leaderboard";
 import { isValidPost } from "../posts";
+import { tagPath } from "../tags";
 import { formatScore, gameScreenshotsPath, gameVersionsPath, timeAgo } from "../util";
 import { AchievementIcon } from "./Achievements";
 import { Avatar, Skeleton, Thumbnail } from "./common";
 import { PostCard } from "./PostCard";
 import { ScreenshotLightbox } from "./ScreenshotLightbox";
+
+/** Non-ASCII glyphs, kept out of the source as literals (F059: this file is ASCII-only). */
+const LDQUO = String.fromCodePoint(0x201c);
+const RDQUO = String.fromCodePoint(0x201d);
+const BOOKS = String.fromCodePoint(0x1f4da);
+const CAMERA = String.fromCodePoint(0x1f4f7);
+const RARR = String.fromCodePoint(0x2192);
 
 /** The feed item kinds this client understands; anything else is ignored (forward compatibility). */
 export const FEED_ITEM_KINDS: readonly FeedItemKind[] = [
@@ -112,7 +121,7 @@ function sentence(item: GameFeedItem): ReactNode {
   }
 }
 
-/** F021: the collection of a `collectionUpdated` item when it can be shown (defensive: null or no games → null). */
+/** F021: the collection of a `collectionUpdated` item when it can be shown (defensive: null or no games -> null). */
 function feedCollection(item: FeedItemData): FeedCollection | null {
   const c = item.collection;
   if (!c || typeof c !== "object" || typeof c.id !== "string" || !c.id || !Array.isArray(c.games)) return null;
@@ -123,7 +132,7 @@ function feedCollection(item: FeedItemData): FeedCollection | null {
   return { ...c, title: typeof c.title === "string" ? c.title : "", path, games: games.slice(0, 4), gameCount: count };
 }
 
-/** F021 § 2.1: the compact list of games added to a collection (newest first), with the curator's notes. */
+/** F021 section 2.1: the compact list of games added to a collection (newest first), with the curator's notes. */
 function FeedCollectionGames({ collection }: { collection: FeedCollection }) {
   const more = collection.gameCount - collection.games.length;
   return (
@@ -145,7 +154,7 @@ function FeedCollectionGames({ collection }: { collection: FeedCollection }) {
               </span>
               {text && (
                 <span className="pf-feed-collection-games__note pf-muted" title={text}>
-                  {`“${text}”`}
+                  {`${LDQUO}${text}${RDQUO}`}
                 </span>
               )}
             </span>
@@ -163,7 +172,7 @@ function FeedCollectionGames({ collection }: { collection: FeedCollection }) {
   );
 }
 
-/** F021 § 2.1: "{actor} added {game} / {n} games to {collection}", the games list and the time. */
+/** F021 section 2.1: "{actor} added {game} / {n} games to {collection}", the games list and the time. */
 function CollectionFeedItem({ item, collection }: { item: GameFeedItem; collection: FeedCollection }) {
   const actorPath = `/u/${encodeURIComponent(item.actor.username)}`;
   const newest = collection.games[0].game;
@@ -195,7 +204,7 @@ function CollectionFeedItem({ item, collection }: { item: GameFeedItem; collecti
         <FeedCollectionGames collection={collection} />
         <div className="pf-feeditem__meta pf-small pf-muted">
           <span className="pf-feeditem__kindicon" aria-hidden="true">
-            📚
+            {BOOKS}
           </span>
           <time dateTime={item.createdAt}>{timeAgo(item.createdAt)}</time>
         </div>
@@ -216,7 +225,7 @@ function feedScreenshots(item: FeedItemData): { count: number; items: Screenshot
 const captionOf = (s: Screenshot) => (typeof s.caption === "string" ? s.caption.trim() : "");
 
 /**
- * F015 § 2.1: "{actor} posted {n} screenshots of {game}", up to four thumbnails, "+N more", and the lightbox.
+ * F015 section 2.1: "{actor} posted {n} screenshots of {game}", up to four thumbnails, "+N more", and the lightbox.
  * Deletes are local: the shot leaves this item, and the item renders nothing once its last shot is gone.
  */
 function ScreenshotFeedItem({ item, onEmptied, onRemoved }: { item: GameFeedItem; onEmptied?: () => HTMLElement | null; onRemoved?: () => void }) {
@@ -252,7 +261,7 @@ function ScreenshotFeedItem({ item, onEmptied, onRemoved }: { item: GameFeedItem
     setOpen(null);
   };
 
-  // § 0.12: the thumbnail now at the deleted one's position, else the last one (the previous), else the game link,
+  // section 0.12: the thumbnail now at the deleted one's position, else the last one (the previous), else the game link,
   // else the page's pick. After a delete this wins over the opener (ScreenshotLightbox `preferReturnFocus`).
   const returnFocus = () => {
     const buttons = listRef.current?.querySelectorAll<HTMLElement>(".pf-feed-shots__item");
@@ -291,7 +300,7 @@ function ScreenshotFeedItem({ item, onEmptied, onRemoved }: { item: GameFeedItem
         </p>
         {caption && (
           <p className="pf-feed-shots__caption pf-muted" title={caption}>
-            {`“${caption}”`}
+            {`${LDQUO}${caption}${RDQUO}`}
           </p>
         )}
         <ul className="pf-feed-shots" ref={listRef}>
@@ -321,7 +330,7 @@ function ScreenshotFeedItem({ item, onEmptied, onRemoved }: { item: GameFeedItem
         </ul>
         <div className="pf-feeditem__meta pf-small pf-muted">
           <span className="pf-feeditem__kindicon" aria-hidden="true">
-            📷
+            {CAMERA}
           </span>
           <time dateTime={item.createdAt}>{timeAgo(item.createdAt)}</time>
         </div>
@@ -370,7 +379,7 @@ function PostFeedItem({ item, post, onEmptied, onRemoved }: { item: FeedItemData
     latest.current.onRemoved?.();
   }, [gone]);
   if (gone) return null;
-  return <PostCard post={post} feedId={item.id} onDeleted={() => setGone(true)} />;
+  return <PostCard post={post} feedId={item.id} fromTag={feedItemFromTag(item)} onDeleted={() => setGone(true)} />;
 }
 
 /** One activity-feed row: actor avatar, sentence, time, and a compact link to the game. Unknown kinds render nothing. */
@@ -389,6 +398,8 @@ export function FeedItem({ item: raw, onEmptied, onRemoved }: FeedItemProps) {
   const text = sentence(item);
   if (text === null) return null;
   const ach = item.kind === "achievementUnlocked" ? item.achievement : null;
+  // F059: the server sends reason "tag" for gamePublished only; any game item with a valid tag gets the label.
+  const fromTag = feedItemFromTag(item);
   // F004: release notes of the covered versions (plain text, newest first, at most 3).
   const changes =
     item.kind === "gameUpdated" && item.update && Array.isArray(item.update.changes)
@@ -411,13 +422,18 @@ export function FeedItem({ item: raw, onEmptied, onRemoved }: FeedItemProps) {
               ))}
             </ul>
             <Link to={gameVersionsPath(item.game.id)} className="pf-feed__whatsnew pf-small">
-              What's new →
+              What's new {RARR}
             </Link>
           </div>
         )}
         <div className="pf-feeditem__meta pf-small pf-muted">
           <time dateTime={item.createdAt}>{timeAgo(item.createdAt)}</time>
           {item.reason === "favorite" && <span className="pf-feeditem__tag">From your favorites</span>}
+          {fromTag && (
+            <span className="pf-feeditem__tag">
+              From <Link to={tagPath(fromTag)}>{`#${fromTag}`}</Link>
+            </span>
+          )}
         </div>
         <Link to={`/games/${encodeURIComponent(item.game.id)}`} className="pf-feeditem__game">
           <span className="pf-feeditem__thumb">

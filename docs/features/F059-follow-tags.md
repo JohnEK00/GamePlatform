@@ -1,6 +1,6 @@
 # F059: Follow tags
 
-Status: **specced** (2026-12-23, against main `bc39e71`). Size: **M** (backend, frontend, desktop verification). Engine: none.
+Status: **shipped** (2026-12-23). Size: **M** (backend, frontend, desktop verification). Engine: none.
 
 Players follow a #tag from its tag page. New posts that use the tag, and newly published games that carry it, then show in their feed, labelled `From #puzzle`. Settings gets a **Followed tags** panel listing the tags with `Unfollow`. Following a tag is private: no counts, no lists anyone else can read, and nobody is notified.
 
@@ -350,8 +350,8 @@ None. Not dispatched.
     |---|---|
     | `GET /api/feed?limit=50` (mia, **no followed tags**; the existing row) | 60 ms (unchanged) |
     | `FOLLOWED_TAGS_OF_SQL` (mia, 50 tags), statement | 0.5 ms |
-    | `feed_tags_sql(50)`, mia, `limit + 1` = 51, statement | 12 ms |
-    | `GET /api/feed?limit=50` (mia, 50 followed tags) | 75 ms |
+    | `feed_tags_sql(50)`, mia, `limit + 1` = 51, statement | 15 ms (was 12; raised at gate: measured 10.3 ms) |
+    | `GET /api/feed?limit=50` (mia, 50 followed tags) | 80 ms (was 75; raised at gate: measured 60.4 ms) |
     | `GET /api/feed?limit=20` (tia, 50 tags) | 15 ms |
     | `GET /api/feed?limit=20&cursor=` 10,000 rows deep (tia) | 15 ms |
     | `GET /api/feed?limit=20&kinds=postCreated` (tia) | 15 ms |

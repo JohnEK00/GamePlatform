@@ -11,6 +11,15 @@ import { PageHeader } from "../components/PageHeader";
 import { TabPanel, tabPanelId, Tabs, type TabItem } from "../components/Tabs";
 import { errorMessage, formatCount, useAsync, useDocumentTitle } from "../util";
 
+/** Non-ASCII glyphs, kept out of the source as literals (F059: this file is ASCII-only). */
+const RARR = String.fromCodePoint(0x2192);
+const MIDDOT = String.fromCodePoint(0xb7);
+const PENCIL = String.fromCodePoint(0x270e);
+const GAMEPAD = String.fromCodePoint(0x1f3ae);
+const BOOKS = String.fromCodePoint(0x1f4da);
+const CAMERA = String.fromCodePoint(0x1f4f7);
+const NEWSPAPER = String.fromCodePoint(0x1f4f0);
+
 /** localStorage key remembering the last selected feed tab. */
 export const FEED_TAB_KEY = "webgame.feed.tab";
 
@@ -109,7 +118,7 @@ function SuggestedCreators({ onFollowed }: { onFollowed: () => void }) {
   // F035: the directory link shows once loaded, even when there is nothing to suggest.
   const more = (
     <p className="pf-suggest__more pf-small">
-      <Link to="/creators">Explore all creators →</Link>
+      <Link to="/creators">Explore all creators {RARR}</Link>
     </p>
   );
   if (!loading && (!data || data.length === 0)) return <div className="pf-suggest pf-suggest--empty">{more}</div>;
@@ -136,7 +145,7 @@ function SuggestedCreators({ onFollowed }: { onFollowed: () => void }) {
                   <span className="pf-suggest__info">
                     <strong>{s.user.displayName || s.user.username}</strong>
                     <span className="pf-small pf-muted">
-                      {formatCount(s.games)} {s.games === 1 ? "game" : "games"} ·{" "}
+                      {formatCount(s.games)} {s.games === 1 ? "game" : "games"} {MIDDOT}{" "}
                       {s.reason === "favorited" ? "You favorited their games" : "Popular creator"}
                     </span>
                   </span>
@@ -157,7 +166,7 @@ function SuggestedCreators({ onFollowed }: { onFollowed: () => void }) {
   );
 }
 
-/** The signed-in user's activity feed (F002): people they follow, plus updates to games they favorited. */
+/** The signed-in user's activity feed (F002): people they follow, updates to games they favorited, and (F059) tags they follow. */
 export function FeedPage() {
   const api = useApi();
   const { user: me } = useAuth();
@@ -167,10 +176,13 @@ export function FeedPage() {
   const [reloadKey, setReloadKey] = useState(0);
   const [followedSome, setFollowedSome] = useState(false);
   const moreAbort = useRef<AbortController | null>(null);
+  /** G14 (F059 section 0.12): presses while a Load more runs are ignored (the button stays enabled and focused). */
+  const loadingMoreRef = useRef(false);
 
   useEffect(() => {
     const ctrl = new AbortController();
     moreAbort.current?.abort();
+    loadingMoreRef.current = false;
     setState(INITIAL);
     loadFeedPages(api, TAB_KINDS[tab], undefined, [], ctrl.signal).then(
       (p) => {
@@ -189,20 +201,26 @@ export function FeedPage() {
 
   const loadMore = useCallback(() => {
     const cursor = state.nextCursor;
-    if (!cursor || state.loadingMore) return;
+    if (!cursor || state.loadingMore || loadingMoreRef.current) return;
     const ctrl = new AbortController();
+    moreAbort.current?.abort();
     moreAbort.current = ctrl;
+    loadingMoreRef.current = true;
     setState((s) => ({ ...s, loadingMore: true, moreError: null }));
-    loadFeedPages(api, TAB_KINDS[tab], cursor, state.items, ctrl.signal).then(
-      (p) => {
-        if (ctrl.signal.aborted) return;
-        setState((s) => ({ ...s, loadingMore: false, items: appendUnique(s.items, p.items), nextCursor: p.nextCursor }));
-      },
-      (e) => {
-        if (ctrl.signal.aborted) return;
-        setState((s) => ({ ...s, loadingMore: false, moreError: e }));
-      },
-    );
+    loadFeedPages(api, TAB_KINDS[tab], cursor, state.items, ctrl.signal)
+      .then(
+        (p) => {
+          if (ctrl.signal.aborted) return;
+          setState((s) => ({ ...s, loadingMore: false, items: appendUnique(s.items, p.items), nextCursor: p.nextCursor }));
+        },
+        (e) => {
+          if (ctrl.signal.aborted) return;
+          setState((s) => ({ ...s, loadingMore: false, moreError: e }));
+        },
+      )
+      .finally(() => {
+        if (moreAbort.current === ctrl) loadingMoreRef.current = false;
+      });
   }, [api, tab, state.nextCursor, state.loadingMore, state.items]);
 
   const selectTab = (t: FeedTab) => {
@@ -226,7 +244,7 @@ export function FeedPage() {
   const listRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   /**
-   * F015 § 0.12: focus after a feed item disappeared (its last screenshot was deleted): the first link of the next
+   * F015 section 0.12: focus after a feed item disappeared (its last screenshot was deleted): the first link of the next
    * item still on screen, else "Load more", else the tab panel. Runs when the lightbox closes, on the updated DOM.
    */
   const focusAfter = (id: string): HTMLElement | null => {
@@ -244,11 +262,11 @@ export function FeedPage() {
     return document.getElementById(tabPanelId(TABS_ID));
   };
 
-  // F030 § 0.16: on the Posts tab, above the list and above the empty state.
+  // F030 section 0.16: on the Posts tab, above the list and above the empty state.
   const composeLink = me ? (
     <p className="pf-feed__compose">
       <Link to={profilePath(me.username, "posts")}>
-        <span aria-hidden="true">✎</span> Write a post
+        <span aria-hidden="true">{PENCIL}</span> Write a post
       </Link>
     </p>
   ) : null;
@@ -257,7 +275,7 @@ export function FeedPage() {
     <div className="pf-container pf-page pf-feed">
       <PageHeader
         title="Feed"
-        description="Posts, new games, collections and screenshots from people you follow."
+        description="Posts, new games, collections and screenshots from people and tags you follow."
         actions={<Tabs id={TABS_ID} label="Feed filter" items={TABS} value={tab} onChange={selectTab} />}
       />
 
@@ -277,23 +295,23 @@ export function FeedPage() {
         tab === "posts" ? (
           <>
             {composeLink}
-            <EmptyState icon="✎" title="No posts yet">
-              Posts from people you follow appear here.
+            <EmptyState icon={PENCIL} title="No posts yet">
+              Posts from people and tags you follow appear here.
             </EmptyState>
             <SuggestedCreators onFollowed={() => setFollowedSome(true)} />
           </>
         ) : tab === "games" ? (
-          <EmptyState icon="🎮" title="No new games from people you follow yet" />
+          <EmptyState icon={GAMEPAD} title="No new games from people or tags you follow yet" />
         ) : tab === "collections" ? (
           <>
-            <EmptyState icon="📚" title="No collection updates yet">
+            <EmptyState icon={BOOKS} title="No collection updates yet">
               Follow players who curate collections to see their picks here.
             </EmptyState>
             <SuggestedCreators onFollowed={() => setFollowedSome(true)} />
           </>
         ) : tab === "screenshots" ? (
           <>
-            <EmptyState icon="📷" title="No screenshots yet">
+            <EmptyState icon={CAMERA} title="No screenshots yet">
               Screenshots posted by people you follow appear here.
             </EmptyState>
             <SuggestedCreators onFollowed={() => setFollowedSome(true)} />
@@ -301,7 +319,7 @@ export function FeedPage() {
         ) : (
           <>
             <EmptyState
-              icon="📰"
+              icon={NEWSPAPER}
               title="Your feed is empty"
               action={
                 followedSome && (
@@ -311,7 +329,7 @@ export function FeedPage() {
                 )
               }
             >
-              Follow creators to see their new games and high scores here.
+              Follow creators or tags to see their new games, posts and high scores here.
             </EmptyState>
             <SuggestedCreators onFollowed={() => setFollowedSome(true)} />
           </>
@@ -330,7 +348,14 @@ export function FeedPage() {
           {state.moreError != null && <LoadError message={`Couldn't load more: ${errorMessage(state.moreError)}`} onRetry={loadMore} />}
           {state.nextCursor && (
             <div className="pf-feed__more">
-              <button type="button" className="pf-btn" onClick={loadMore} disabled={state.loadingMore} aria-busy={state.loadingMore || undefined} ref={moreRef}>
+              <button
+                type="button"
+                className="pf-btn"
+                onClick={loadMore}
+                aria-disabled={state.loadingMore || undefined}
+                aria-busy={state.loadingMore || undefined}
+                ref={moreRef}
+              >
                 {state.loadingMore ? <Spinner size={14} decorative /> : null} Load more
               </button>
             </div>

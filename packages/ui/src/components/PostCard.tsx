@@ -83,6 +83,8 @@ export type PostCardProps = {
   pinControl?: { replaces: boolean; onChange: (post: Post, pinned: boolean) => void };
   /** F055: called after the server confirmed a save or an unsave made on this card (and after its Undo). */
   onSavedChange?: (post: Post, saved: boolean) => void;
+  /** F059: the feed shows the post because the viewer follows this tag: a `From #{tag}` line first (feed only). */
+  fromTag?: string;
 };
 
 const PIN = String.fromCodePoint(0x1f4cc);
@@ -120,6 +122,7 @@ function PostCardView({
   pinned = false,
   pinControl,
   onSavedChange,
+  fromTag,
   rootRef,
 }: PostCardProps & { rootRef?: (el: HTMLElement | null) => void }) {
   const api = useApi();
@@ -310,6 +313,14 @@ function PostCardView({
       {pinned && (
         <p className="pf-post__pinned pf-muted pf-small">
           <span aria-hidden="true">{PIN}</span> Pinned
+        </p>
+      )}
+      {fromTag && (
+        <p className="pf-post__context pf-muted pf-small">
+          From{" "}
+          <Link to={tagPath(fromTag)} className="pf-post__context-tag">
+            {`#${fromTag}`}
+          </Link>
         </p>
       )}
       <div className="pf-post__head">

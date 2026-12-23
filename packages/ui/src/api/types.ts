@@ -639,6 +639,30 @@ export type ScoreSubmitResult = Score & {
 
 // ---- F002: follows and the activity feed ----
 
+/** F059: `PUT`/`DELETE /api/tags/{tag}/follow`. */
+export type TagFollowResponse = {
+  /** The canonical tag: trimmed, ASCII-lowercased, without '#'. */
+  tag: string;
+  /** The state after the request. */
+  following: boolean;
+};
+
+/** F059: one entry of `GET /api/users/me/followed-tags`. */
+export type FollowedTag = {
+  /** A valid tag name (F054 grammar), lowercase, without '#'. */
+  tag: string;
+  /** RFC3339 UTC, millisecond precision. */
+  followedAt: string;
+};
+
+/** F059: `GET /api/users/me/followed-tags` (private: only ever the caller's own tags). */
+export type FollowedTagsResponse = {
+  /** 0-50 entries, newest follow first (followedAt desc, then tag asc in byte order). */
+  items: FollowedTag[];
+  /** 50: the most tags a user can follow. */
+  max: number;
+};
+
 export type FollowResponse = {
   following: boolean;
   /** The target's follower count after the change. */
@@ -691,8 +715,17 @@ export type FeedItem = {
   actor: UserRef;
   /** F030: null only for postCreated (its attachment is in `post`); a GameSummary for every other kind. */
   game: GameSummary | null;
-  /** "favorite": shown only because the viewer favorited the game (gamePublished/gameUpdated only). */
-  reason: "following" | "favorite";
+  /**
+   * "favorite": shown only because the viewer favorited the game (gamePublished/gameUpdated only).
+   * F059 "tag": shown only because the viewer follows a tag the item has (postCreated/gamePublished only).
+   * Precedence: following > favorite > tag. Treat an unknown reason like "following" (no label).
+   */
+  reason: "following" | "favorite" | "tag";
+  /**
+   * F059: the followed tag when reason is "tag" (lowercase, without '#'; the first in byte order when several match);
+   * null otherwise; older servers omit it.
+   */
+  tag?: string | null;
   /** RFC3339 UTC; for coalesced items, the latest occurrence. */
   createdAt: string;
   /** gamePublished/gameUpdated: the game version at event time; else null. */

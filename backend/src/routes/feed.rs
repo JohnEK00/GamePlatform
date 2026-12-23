@@ -6,6 +6,7 @@ use axum::Json;
 use axum::extract::State;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
+use sqlx::sqlite::SqliteRow;
 
 use crate::AppState;
 use crate::activity::{
@@ -76,6 +77,7 @@ pub struct FeedItem {
     pub actor: UserRef,
     /// F030: `None` for `postCreated` only (its attachment is in `post`).
     pub game: Option<GameSummary>,
+    /// `"following"`, `"favorite"` or (F059) `"tag"`: an item only a followed tag brings in.
     pub reason: &'static str,
     pub created_at: String,
     pub version: Option<i64>,
@@ -89,6 +91,9 @@ pub struct FeedItem {
     pub screenshots: Option<FeedScreenshots>,
     /// F030: non-null for `postCreated` only.
     pub post: Option<Post>,
+    /// F059: the followed tag (lowercase, without `#`) when `reason` is `"tag"`; `null`
+    /// otherwise. Always serialized.
+    pub tag: Option<String>,
 }
 
 /// F015 `FeedScreenshots`: the actor's screenshots of the game on the item's UTC day.
@@ -293,6 +298,179 @@ pub const FEED_SQL: &str = "\
     LEFT JOIN achievements a ON a.game_id = e.game_id AND a.ach_id = e.ach_id \
     ORDER BY e.id DESC LIMIT ?3";
 
+/// F059 (`?1` viewer): the viewer's followed tags in tag order (the binds of
+/// [`feed_tags_sql`]).
+pub const FOLLOWED_TAGS_OF_SQL: &str =
+    "SELECT tag FROM followed_tags WHERE user_id = ?1 ORDER BY tag";
+
+/// F059: the kinds a followed tag can bring into the feed.
+pub const FEED_TAG_KINDS: [&str; 2] = [KIND_GAME_PUBLISHED, KIND_POST_CREATED];
+
+/// F059 `?4` of [`feed_tags_sql`]: the requested kinds that are in [`FEED_TAG_KINDS`], in
+/// [`KINDS`] order. Empty: the tag statement doesn't run.
+pub fn feed_tag_kinds(kinds: &[&str]) -> Vec<&'static str> {
+    KINDS
+        .iter()
+        .copied()
+        .filter(|k| FEED_TAG_KINDS.contains(k) && kinds.contains(k))
+        .collect()
+}
+
+/// F059: the arm counts [`feed_tags_sql`] is prepared with (at most 7 statement variants). The
+/// last is `routes::tag_follows::FOLLOWED_TAGS_MAX`.
+pub const FEED_TAG_ARM_BUCKETS: [usize; 7] = [1, 2, 4, 8, 16, 32, 50];
+
+/// F059: the smallest bucket ≥ `n` followed tags; `0` for `n == 0`. Above 50 (unreachable under
+/// the cap) it panics in debug builds and gives 50 in release, so extra tags are never read.
+pub fn feed_tag_arms(n: usize) -> usize {
+    if n == 0 {
+        return 0;
+    }
+    debug_assert!(n <= 50, "{n} followed tags is over the cap");
+    FEED_TAG_ARM_BUCKETS
+        .iter()
+        .copied()
+        .find(|&b| b >= n)
+        .unwrap_or(50)
+}
+
+/// One arm of [`feed_tags_sql`] for the tag bound at `?{param}`.
+fn feed_tag_arm(param: usize) -> String {
+    format!(
+        "SELECT id, tag FROM (
+    SELECT t.activity_id AS id, t.tag AS tag
+    FROM tag_activity t INDEXED BY idx_tag_activity_tag_id
+    WHERE t.tag = ?{param}
+      AND t.activity_id < COALESCE(?2, 9223372036854775807)
+      AND t.kind IN (SELECT value FROM json_each(?4))
+      AND t.actor_id <> ?1
+      AND NOT EXISTS (SELECT 1 FROM user_blocks b1 INDEXED BY sqlite_autoindex_user_blocks_1
+                      WHERE b1.blocker_id = ?1 AND b1.blocked_id = t.actor_id)
+      AND NOT EXISTS (SELECT 1 FROM user_blocks b2 INDEXED BY sqlite_autoindex_user_blocks_1
+                      WHERE b2.blocker_id = t.actor_id AND b2.blocked_id = ?1)
+      AND (t.game_id IS NULL OR (
+            EXISTS (SELECT 1 FROM games g WHERE g.id = t.game_id AND g.published = 1)
+            AND EXISTS (SELECT 1 FROM game_tags gt INDEXED BY sqlite_autoindex_game_tags_1
+                        WHERE gt.game_id = t.game_id AND gt.tag = t.tag)))
+    ORDER BY t.activity_id DESC LIMIT ?3)"
+    )
+}
+
+/// F059 tag source (ARCHITECTURE § F059 additions, verbatim): one `UNION ALL` arm per followed
+/// tag, each scanning `idx_tag_activity_tag_id` for its tag below the cursor, newest first, with
+/// every § 0.1 filter inside the arm, and stopping after `limit + 1` passing rows. The arms are
+/// grouped by event id (`MIN(tag)`: the first followed tag in byte order), and the newest
+/// `limit + 1` ids are joined with [`FEED_SQL`]'s outer columns (`0 AS followed`) plus
+/// `p.tag AS via_tag`. Only the number of arms (a [`FEED_TAG_ARM_BUCKETS`] value) is spliced in;
+/// tags are always bound.
+/// Binds: ?1 viewer, ?2 cursor (exclusive, nullable), ?3 limit + 1, ?4 [`feed_tag_kinds`] as a
+/// JSON list, ?5 … ?{4+arms} the followed tags in tag order, padded with `''` up to `arms`.
+pub fn feed_tags_sql(arms: usize) -> String {
+    let arms = (0..arms)
+        .map(|k| feed_tag_arm(5 + k))
+        .collect::<Vec<_>>()
+        .join("\n  UNION ALL\n  ");
+    format!(
+        "WITH picked(id, tag) AS (
+  SELECT id, MIN(tag) FROM ( {arms} )
+  GROUP BY id ORDER BY id DESC LIMIT ?3
+)
+SELECT e.id, e.kind, e.game_id, e.version, e.score, e.first_score, e.ach_id,
+  e.ach_count, e.created_at, COALESCE(e.from_version, e.version) AS from_version,
+  e.collection_id, e.game_ids, e.day, e.post_id,
+  0 AS followed,
+  a.name AS a_name, a.description AS a_description, a.icon AS a_icon,
+  u.id AS u_id, u.username AS u_username, u.display_name AS u_display_name,
+  u.avatar_ext AS u_avatar_ext, u.avatar_version AS u_avatar_version,
+  p.tag AS via_tag
+FROM picked p
+CROSS JOIN activity_events e ON e.id = p.id
+CROSS JOIN users u ON u.id = e.actor_id
+LEFT JOIN achievements a ON a.game_id = e.game_id AND a.ach_id = e.ach_id
+ORDER BY e.id DESC LIMIT ?3"
+    )
+}
+
+/// F059 merge (pure): `main` ([`FEED_SQL`]'s rows) and `tags` ([`feed_tags_sql`]'s), each newest
+/// first, merged by `id` descending. On an id in both, the `main` row is kept and the `tags` row
+/// dropped (the § 0.4 precedence: `following` > `favorite` > `tag`). Then truncated to `keep`.
+/// The `bool` is "from the tag statement only".
+pub fn merge_feed_rows<R>(
+    main: Vec<R>,
+    tags: Vec<R>,
+    id: impl Fn(&R) -> i64,
+    keep: usize,
+) -> Vec<(R, bool)> {
+    let mut out = Vec::with_capacity(keep.min(main.len() + tags.len()));
+    let mut main = main.into_iter().peekable();
+    let mut tags = tags.into_iter().peekable();
+    while out.len() < keep {
+        let pick_main = match (main.peek(), tags.peek()) {
+            (None, None) => break,
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (Some(m), Some(t)) => {
+                let (mi, ti) = (id(m), id(t));
+                if mi == ti {
+                    tags.next();
+                    true
+                } else {
+                    mi > ti
+                }
+            }
+        };
+        if pick_main {
+            out.extend(main.next().map(|r| (r, false)));
+        } else {
+            out.extend(tags.next().map(|r| (r, true)));
+        }
+    }
+    out
+}
+
+/// Rows paired with their `id` column, for [`merge_feed_rows`].
+fn with_ids(rows: Vec<SqliteRow>) -> AppResult<Vec<(i64, SqliteRow)>> {
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        out.push((r.try_get::<i64, _>("id")?, r));
+    }
+    Ok(out)
+}
+
+/// F059: the rows of [`feed_tags_sql`] (newest first, at most `limit + 1`), or `None` when the
+/// tag source doesn't apply: no requested kind is in [`FEED_TAG_KINDS`] (then nothing is read),
+/// or the viewer follows no tag (one [`FOLLOWED_TAGS_OF_SQL`] read).
+async fn feed_tag_rows(
+    state: &AppState,
+    viewer: &str,
+    cursor: Option<i64>,
+    limit: i64,
+    kinds: &[&str],
+) -> AppResult<Option<Vec<SqliteRow>>> {
+    let tag_kinds = feed_tag_kinds(kinds);
+    if tag_kinds.is_empty() {
+        return Ok(None);
+    }
+    let tags: Vec<String> = sqlx::query_scalar(FOLLOWED_TAGS_OF_SQL)
+        .bind(viewer)
+        .fetch_all(&state.db)
+        .await?;
+    if tags.is_empty() {
+        return Ok(None);
+    }
+    let arms = feed_tag_arms(tags.len());
+    let sql = feed_tags_sql(arms);
+    let mut q = sqlx::query(&sql)
+        .bind(viewer)
+        .bind(cursor)
+        .bind(limit + 1)
+        .bind(json_list(&tag_kinds)?);
+    for k in 0..arms {
+        q = q.bind(tags.get(k).map_or("", String::as_str));
+    }
+    Ok(Some(q.fetch_all(&state.db).await?))
+}
+
 /// GET /api/feed?cursor=&limit=&kinds= (🔒, `Limit::Feed`).
 pub async fn get_feed(
     State(state): State<AppState>,
@@ -313,14 +491,38 @@ pub async fn get_feed(
         .fetch_all(&state.db)
         .await?;
 
-    let has_more = rows.len() as i64 > limit;
-    let rows = &rows[..rows.len().min(limit as usize)];
+    // F059: the followed-tags source, merged in Rust (spec § 0.6). Each row carries the tag it
+    // came through when only the tag statement returned it.
+    let picked: Vec<(SqliteRow, Option<String>)> =
+        match feed_tag_rows(&state, &user.id, cursor, limit, &kinds).await? {
+            None => rows.into_iter().map(|r| (r, None)).collect(),
+            Some(tag_rows) => {
+                let main = with_ids(rows)?;
+                let tags = with_ids(tag_rows)?;
+                let mut out = Vec::new();
+                for ((_, r), from_tags) in
+                    merge_feed_rows(main, tags, |(id, _)| *id, limit as usize + 1)
+                {
+                    let via = if from_tags {
+                        r.try_get::<Option<String>, _>("via_tag")?
+                    } else {
+                        None
+                    };
+                    out.push((r, via));
+                }
+                out
+            }
+        };
+
+    let has_more = picked.len() as i64 > limit;
+    let page = &picked[..picked.len().min(limit as usize)];
+    let rows: Vec<&SqliteRow> = page.iter().map(|(r, _)| r).collect();
 
     // F021: the announced game ids of each `collectionUpdated` row (by row id) and the page's
     // collections.
     let mut announced: HashMap<i64, Vec<String>> = HashMap::new();
     let mut collection_ids: Vec<String> = Vec::new();
-    for r in rows {
+    for r in &rows {
         let kind: String = r.try_get("kind")?;
         if kind != KIND_COLLECTION_UPDATED {
             continue;
@@ -340,7 +542,7 @@ pub async fn get_feed(
 
     // Games of this page in one query (F021: including every announced game).
     let mut game_ids: Vec<String> = Vec::new();
-    for r in rows {
+    for r in &rows {
         if let Some(gid) = r.try_get::<Option<String>, _>("game_id")?
             && !game_ids.contains(&gid)
         {
@@ -392,7 +594,7 @@ pub async fn get_feed(
 
     // F004: non-empty notes of this page's updated games in one query; sliced per item below.
     let mut updated_ids: Vec<String> = Vec::new();
-    for r in rows {
+    for r in &rows {
         let kind: String = r.try_get("kind")?;
         if kind != KIND_GAME_UPDATED {
             continue;
@@ -421,7 +623,7 @@ pub async fn get_feed(
     // F015: the screenshots of this page's `screenshotPosted` rows in one query, grouped by
     // `[actorId, gameId, day]` in query order (newest first within a group).
     let mut shot_keys: Vec<[String; 3]> = Vec::new();
-    for r in rows {
+    for r in &rows {
         let kind: String = r.try_get("kind")?;
         if kind != KIND_SCREENSHOT_POSTED {
             continue;
@@ -460,7 +662,7 @@ pub async fn get_feed(
 
     // F030: the page's posts in one query, assembled for the viewer.
     let mut post_ids: Vec<String> = Vec::new();
-    for r in rows {
+    for r in &rows {
         let kind: String = r.try_get("kind")?;
         if kind != KIND_POST_CREATED {
             continue;
@@ -485,8 +687,10 @@ pub async fn get_feed(
     }
 
     let mut items = Vec::with_capacity(rows.len());
-    for r in rows {
+    for (r, via) in page {
         let kind: String = r.try_get("kind")?;
+        // F059: an item only a followed tag brought in (spec § 0.4).
+        let tag = via.clone();
         let id: i64 = r.try_get("id")?;
         if kind == KIND_POST_CREATED {
             let Some(post) = r
@@ -499,7 +703,7 @@ pub async fn get_feed(
                 id: id.to_string(),
                 actor: user_ref_from_row(r, "u_")?,
                 game: None,
-                reason: "following",
+                reason: if tag.is_some() { "tag" } else { "following" },
                 created_at: post.created_at.clone(),
                 version: None,
                 score: None,
@@ -509,6 +713,7 @@ pub async fn get_feed(
                 screenshots: None,
                 post: Some(post),
                 kind,
+                tag,
             });
             continue;
         }
@@ -636,7 +841,9 @@ pub async fn get_feed(
             id: id.to_string(),
             actor: user_ref_from_row(r, "u_")?,
             game: Some(game.summary()),
-            reason: if followed != 0 {
+            reason: if tag.is_some() {
+                "tag"
+            } else if followed != 0 {
                 "following"
             } else {
                 "favorite"
@@ -653,6 +860,7 @@ pub async fn get_feed(
             screenshots,
             post: None,
             kind,
+            tag,
         });
     }
     // The cursor is the last *row* of this page, so a row skipped above never stalls paging.
@@ -790,5 +998,133 @@ mod tests {
             ]),
             [KIND_GAME_UPDATED, KIND_SCREENSHOT_POSTED]
         );
+    }
+
+    #[test]
+    fn f059_feed_tag_kinds() {
+        // All.
+        assert_eq!(feed_tag_kinds(&KINDS), FEED_TAG_KINDS);
+        // None.
+        assert!(feed_tag_kinds(&[KIND_COLLECTION_UPDATED]).is_empty());
+        assert!(feed_tag_kinds(&[KIND_SCREENSHOT_POSTED, KIND_GAME_UPDATED]).is_empty());
+        assert!(feed_tag_kinds(&[]).is_empty());
+        // Mixed, and the `KINDS` order whatever the request's.
+        assert_eq!(
+            feed_tag_kinds(&[KIND_GAME_UPDATED, KIND_GAME_PUBLISHED]),
+            [KIND_GAME_PUBLISHED]
+        );
+        assert_eq!(
+            feed_tag_kinds(&[KIND_POST_CREATED, KIND_ACHIEVEMENT, KIND_GAME_PUBLISHED]),
+            [KIND_GAME_PUBLISHED, KIND_POST_CREATED]
+        );
+        assert_eq!(feed_tag_kinds(&[KIND_POST_CREATED]), [KIND_POST_CREATED]);
+    }
+
+    #[test]
+    fn f059_feed_tag_arms() {
+        for (n, want) in [
+            (0, 0),
+            (1, 1),
+            (2, 2),
+            (3, 4),
+            (8, 8),
+            (17, 32),
+            (33, 50),
+            (50, 50),
+        ] {
+            assert_eq!(feed_tag_arms(n), want, "{n}");
+        }
+        assert_eq!(
+            *FEED_TAG_ARM_BUCKETS.last().unwrap() as i64,
+            crate::routes::tag_follows::FOLLOWED_TAGS_MAX
+        );
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic]
+    fn f059_feed_tag_arms_panics_over_the_cap_in_debug() {
+        feed_tag_arms(51);
+    }
+
+    #[test]
+    fn f059_feed_tags_sql_arms_and_binds() {
+        for n in FEED_TAG_ARM_BUCKETS {
+            let sql = feed_tags_sql(n);
+            assert_eq!(
+                sql.matches("INDEXED BY idx_tag_activity_tag_id").count(),
+                n,
+                "{n}"
+            );
+            assert_eq!(sql.matches("UNION ALL").count(), n - 1, "{n}");
+            for k in 5..=4 + n {
+                assert_eq!(
+                    sql.matches(&format!("t.tag = ?{k}\n")).count(),
+                    1,
+                    "{n}: ?{k}"
+                );
+            }
+            assert!(!sql.contains(&format!("?{}", 5 + n)), "{n}");
+        }
+    }
+
+    /// The tag statement's outer columns are [`FEED_SQL`]'s (from `e.id, e.kind` to
+    /// `u.avatar_version AS u_avatar_version`), apart from the `followed` expression, so the
+    /// row readers work on both.
+    #[test]
+    fn f059_feed_tags_sql_has_the_feed_columns() {
+        let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        let cols = |sql: &str| {
+            let sql = norm(sql);
+            let start = sql.rfind("SELECT e.id, e.kind").unwrap();
+            let end = sql.rfind("u.avatar_version AS u_avatar_version").unwrap();
+            sql[start..end].to_string()
+        };
+        let main = cols(FEED_SQL);
+        let tags = cols(&feed_tags_sql(2));
+        let followed = "EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ?1 AND \
+                        f.followee_id = e.actor_id) AS followed";
+        assert!(main.contains(followed), "{main}");
+        assert_eq!(main.replace(followed, "0 AS followed"), tags);
+        let sql = norm(&feed_tags_sql(1));
+        assert!(
+            sql.contains("u.avatar_version AS u_avatar_version, p.tag AS via_tag FROM picked p")
+        );
+    }
+
+    fn merged(main: &[i64], tags: &[i64], keep: usize) -> Vec<(i64, bool)> {
+        merge_feed_rows(main.to_vec(), tags.to_vec(), |x| *x, keep)
+    }
+
+    #[test]
+    fn f059_merge_feed_rows() {
+        // Interleave, newest first.
+        assert_eq!(
+            merged(&[9, 6, 3], &[8, 5, 1], 10),
+            [
+                (9, false),
+                (8, true),
+                (6, false),
+                (5, true),
+                (3, false),
+                (1, true)
+            ]
+        );
+        // Duplicates keep the main row, counted once.
+        assert_eq!(
+            merged(&[9, 7, 5], &[9, 8, 5, 4], 10),
+            [(9, false), (8, true), (7, false), (5, false), (4, true)]
+        );
+        // Truncation after the merge (a duplicate never uses a place twice).
+        assert_eq!(
+            merged(&[9, 7, 5], &[9, 8, 5, 4], 3),
+            [(9, false), (8, true), (7, false)]
+        );
+        assert_eq!(merged(&[9, 7], &[9, 7], 2), [(9, false), (7, false)]);
+        assert_eq!(merged(&[9, 7], &[8], 0), []);
+        // An empty side.
+        assert_eq!(merged(&[], &[3, 2], 5), [(3, true), (2, true)]);
+        assert_eq!(merged(&[3, 2], &[], 1), [(3, false)]);
+        assert_eq!(merged(&[], &[], 5), []);
     }
 }

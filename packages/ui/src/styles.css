@@ -9370,6 +9370,79 @@ a.pf-tag-tile:focus-visible {
   text-underline-offset: 2px;
 }
 
+/* ---------- F059: follow tags ---------- */
+/* The tag page's Follow is a .pf-follow (no new look); it keeps one line, and the header actions row wraps. */
+.pf-follow-tag {
+  white-space: nowrap;
+}
+/* Settings -> Followed tags. */
+.pf-followed-tags__count {
+  margin: 0 0 var(--pf-space-2);
+}
+.pf-followed-tags__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.pf-followed-tags__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--pf-space-3);
+  padding: 8px 10px;
+  border: 1px solid var(--pf-border);
+  border-radius: var(--pf-radius-sm);
+  background: var(--pf-bg-2);
+}
+.pf-followed-tags__tag {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--pf-text);
+  font-weight: 600;
+  text-decoration: none;
+}
+.pf-followed-tags__tag:hover,
+.pf-followed-tags__tag:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.pf-followed-tags__unfollow {
+  position: relative;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+@media (max-width: 640px) {
+  /* DESIGN 5.5: the small button keeps its look; a 44 px box takes the tap. */
+  .pf-followed-tags__unfollow::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: var(--pf-hit);
+    transform: translateY(-50%);
+  }
+}
+/* Feed labels: "From #tag" on posts (the Pinned slot) and on game items (the From your favorites chip). */
+.pf-post__context {
+  margin: 0 0 var(--pf-space-2);
+}
+.pf-feeditem__tag a,
+.pf-post__context-tag {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+}
+.pf-feeditem__tag a:hover,
+.pf-feeditem__tag a:focus-visible,
+.pf-post__context-tag:hover,
+.pf-post__context-tag:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 /* ---------- F060: online multiplayer ---------- */
 
 /* Badges: co-op is a success (green) tint, PvP the heart pink (DESIGN.md 4.3, text 8:1 or better). */

@@ -75,9 +75,11 @@ describe("F062 notification ids: the bell and the item", () => {
       if (!el) throw new Error("panel not open");
       return el;
     });
-    expect(panel.querySelector(`li.pf-notif[data-notif-id="${HEX}"]`)).not.toBeNull();
+    // The panel opens before its list loads: wait for the item.
+    await waitFor(() => expect(panel.querySelector(`li.pf-notif[data-notif-id="${HEX}"]`)).not.toBeNull());
     fireEvent.click(await within(panel).findByRole("link", { name: /replied to your comment/ }));
-    expect(mark).toHaveBeenCalledTimes(1);
+    // The click handler can finish after a microtask under load: wait for the call.
+    await waitFor(() => expect(mark).toHaveBeenCalledTimes(1));
     expect(mark.mock.calls[0][0]).toEqual({ ids: [HEX], upTo: "2026-12-20T11:00:00.000Z" });
   });
 

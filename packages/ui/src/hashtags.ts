@@ -34,7 +34,7 @@ export function tagSuggestionCountText(n: number): string {
 /** Help (topic `posts`, section 0.12), directly after the mentions entry. */
 export const HASHTAG_HELP_QUESTION = "How do #tags work in posts?";
 export const HASHTAG_HELP_ANSWER =
-  "Type # and a word in a post or reply, like #puzzle, and it links to that tag's page. Posts with #tags are listed under Posts on the tag's page, newest first; replies aren't listed. A tag has 2 to 24 letters, digits, hyphens or underscores, with at least one letter. Only the first 5 different #tags in each post or reply are linked. While you type, game tags that match are suggested. On a tag's page, Post with #tag opens your composer with the tag already typed.";
+  "Type # and a word in a post or reply, like #puzzle, and it links to that tag's page. Posts with #tags are listed under Posts on the tag's page, newest first; replies aren't listed. A tag has 2 to 24 letters, digits, hyphens or underscores, with at least one letter. Only the first 5 different #tags in each post or reply are linked. While you type, game tags that match are suggested. On a tag's page, Post with #tag opens your composer with the tag already typed. Follow a tag on its page to see new posts and games with it in your feed; Settings lists the tags you follow.";
 
 // ---------- The grammar (section 0.1) ----------
 

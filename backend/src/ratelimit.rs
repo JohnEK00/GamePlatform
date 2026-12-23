@@ -90,6 +90,8 @@ pub enum Limit {
     PostSave,
     /// F054 tag suggestions (`GET /api/tag-suggestions`): 120 per min, per user
     TagSuggest,
+    /// F059 tag follow + unfollow (`PUT`/`DELETE /api/tags/{tag}/follow`, shared): 60 per 10 min, per user
+    TagFollow,
 }
 
 impl Limit {
@@ -127,6 +129,7 @@ impl Limit {
             Limit::PostEdit => (30, Duration::from_secs(600)),
             Limit::PostSave => (120, Duration::from_secs(600)),
             Limit::TagSuggest => (120, Duration::from_secs(60)),
+            Limit::TagFollow => (60, Duration::from_secs(600)),
         }
     }
 }

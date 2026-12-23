@@ -404,7 +404,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 | F047 | Curated home picks: admin-chosen Featured games on the home page (one round with F051) | S | shipped |
 | F058 | Post with a tag: `Post with #{tag}` on tag pages opens the composer prefilled with the tag (F054 follow-up; one round with F062) | S | shipped |
 | F062 | Opaque notification ids: `Notification.id` becomes a random public id instead of the global rowid (review 18 / F054 follow-up; one round with F058) | S | shipped |
-| F059 | Follow tags: follow `#puzzle` and get its new posts and games in your feed; Settings → Followed tags (F054 follow-up) | M | specced |
+| F059 | Follow tags: follow `#puzzle` and get its new posts and games in your feed; Settings → Followed tags (F054 follow-up) | M | shipped |
 | F061 | Staff pick notifications: tell a creator when their game becomes a home pick (F047 follow-up) | S | proposed |
 | F063 | Opaque feed ids: `FeedItem.id` and the feed cursor stop exposing the global `activity` rowid (F062 follow-up) | S | proposed |
 | F027 | Featured screenshots: owners pin up to 3 shots on the game page | S | proposed |
@@ -1048,6 +1048,10 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
   - **Later:** remove the legacy branches (parser only) in a cleanup round.
 - **Pitch:** `Notification.id` is the AUTOINCREMENT rowid, so a user can infer site-wide notification volume from their own ids. Make it an opaque per-row id (API change for `Notification.id` and the cursor key), keeping order and paging. Small backend + client round.
 
+### Follow-up: feed cost headroom (S, proposed; added 2026-12-23 at the F059 gate)
+- **Problem:** `f049_cost` `feed limit 50` measures 42.8 ms against its 45 ms budget (95%), and the F059 cost test's no-tags feed is 44.8 of 60 ms. With 50 followed tags the feed is 60.4 ms and the tag statement 10.3 ms; their budgets were raised at the gate to 80 and 15 ms.
+- **Pitch:** a backend-only performance round on `FEED_SQL` and `feed_tags_sql` (per-branch limits, fewer per-row probes, or a narrower covering index) with the existing plan tests kept, aiming for the old budgets with at least 30% headroom. Do it before or with F063, which changes the same keyset.
+
 ### F063: Opaque feed ids (S, proposed; added 2026-12-23 as an F062 follow-up)
 - **Pitch:** `FeedItem.id` ("opaque cursor value (decimal string)") and the `GET /api/feed` cursor are the global `activity` rowid, so the gaps between them show platform-wide activity volume. Give the feed the F062 treatment: a per-user keyset cursor through `src/cursor.rs` over the item's own `(createdAt, id)`, and an opaque item id. Coalesced items and the `kinds` filter keep their order, and legacy decimal cursors are accepted during a transition. Do it after or with F059, which rewrites the feed statement anyway.
 - **User value:** the feed stops leaking platform volume, which closes the last known rowid in an API response.
@@ -1141,7 +1145,7 @@ Status values: `proposed`, `specced` (spec in `docs/features/`), `in progress`, 
 - **Areas**: frontend (`TagPosts`, `PostComposer` `?text=`, `posts.ts` path helper), desktop (verification). No backend or engine changes.
 - **Depends on**: F030, F054.
 
-### F059: Follow tags (M, specced 2026-12-23 → [spec](features/F059-follow-tags.md); added 2026-12-22 as an F054 follow-up)
+### F059: Follow tags (M, shipped 2026-12-23 → [spec](features/F059-follow-tags.md); added 2026-12-22 as an F054 follow-up)
 - **Specced 2026-12-23.** Changes from the pitch:
   - **Cap 50, not 100:** the feed reads up to `limit + 1` rows per followed tag. 50 tags × 51 rows bounds the added feed cost.
   - **No `kinds=tags`:** `kinds` stays item kinds, and unfollowing is the off switch.

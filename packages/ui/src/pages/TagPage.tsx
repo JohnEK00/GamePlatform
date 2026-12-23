@@ -6,12 +6,14 @@ import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
 import type { GameSort, GameSummary } from "../api/types";
 import { EmptyState, ErrorState, Pagination } from "../components/common";
 import { CopyLinkButton } from "../components/CopyLinkButton";
+import { FollowTagButton } from "../components/FollowTag";
 import { GameGrid } from "../components/GameCard";
 import { PageHeader } from "../components/PageHeader";
 import { ToggleGroup, type TabItem } from "../components/Tabs";
 import { TagCollections } from "../components/TagCollections";
 import { TagPosts } from "../components/TagPosts";
 import { useApi, useConfig } from "../context/config";
+import { isHashtag } from "../hashtags";
 import { TAGS_INDEX_PATH } from "../search";
 import { appShareUrl } from "../share";
 import { normaliseTag, TAG_PAGE_PER_PAGE, tagGamesText, tagPath } from "../tags";
@@ -158,7 +160,13 @@ function TagPageView({ tag }: { tag: string }) {
         title={title}
         headingRef={headingRef}
         description={description}
-        actions={<CopyLinkButton url={appShareUrl(config, tagPath(tag))} />}
+        actions={
+          <>
+            {/* F059: the header's one primary action, for tags posts can use. */}
+            {isHashtag(tag) && <FollowTagButton tag={tag} />}
+            <CopyLinkButton url={appShareUrl(config, tagPath(tag))} />
+          </>
+        }
       />
       {/* A sort order, not tabs: a toggle-button group (aria-pressed). Focus stays on the pressed toggle. */}
       <ToggleGroup label="Sort games" items={SORT_ITEMS} value={sort} onChange={(k) => update({ sort: k })} className="pf-tag-page__sorts" />

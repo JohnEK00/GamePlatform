@@ -118,7 +118,7 @@ describe("HelpPage (F037)", () => {
     expect(hs[at - 1].textContent).toBe("How do @mentions work?");
     expect(hs[at + 1].textContent).toBe("Can I edit a post, reply or comment?");
     expect(hs[at].nextElementSibling!.textContent).toBe(
-      "Type # and a word in a post or reply, like #puzzle, and it links to that tag's page. Posts with #tags are listed under Posts on the tag's page, newest first; replies aren't listed. A tag has 2 to 24 letters, digits, hyphens or underscores, with at least one letter. Only the first 5 different #tags in each post or reply are linked. While you type, game tags that match are suggested. On a tag's page, Post with #tag opens your composer with the tag already typed.",
+      "Type # and a word in a post or reply, like #puzzle, and it links to that tag's page. Posts with #tags are listed under Posts on the tag's page, newest first; replies aren't listed. A tag has 2 to 24 letters, digits, hyphens or underscores, with at least one letter. Only the first 5 different #tags in each post or reply are linked. While you type, game tags that match are suggested. On a tag's page, Post with #tag opens your composer with the tag already typed. Follow a tag on its page to see new posts and games with it in your feed; Settings lists the tags you follow.",
     );
   });
 

@@ -109,6 +109,8 @@ import type {
   PersonResult,
   SearchQuery,
   TagSearchQuery,
+  TagFollowResponse,
+  FollowedTagsResponse,
 } from "./types";
 
 const STATUS_CODES: Record<number, ApiErrorCode> = {
@@ -989,6 +991,16 @@ export class ApiClient {
   unblockUser(username: string): Promise<BlockResponse> {
     return this.request(`/api/users/${encodeURIComponent(username)}/block`, { method: "DELETE" });
   }
+  // ---------- F059: Follow tags ----------
+  /** F059: PUT (follow) or DELETE (unfollow) `/api/tags/{tag}/follow`; both idempotent. 422 for an invalid tag or the cap. */
+  setTagFollowing(tag: string, follow: boolean): Promise<TagFollowResponse> {
+    return this.request(`/api/tags/${encodeURIComponent(tag)}/follow`, { method: follow ? "PUT" : "DELETE" });
+  }
+  /** F059: the caller's followed tags, newest follow first (private). 404 on servers without F059. */
+  getFollowedTags(signal?: AbortSignal): Promise<FollowedTagsResponse> {
+    return this.request("/api/users/me/followed-tags", { signal });
+  }
+
   /** Private: the caller's blocks, newest first. perPage: default 20, 1-100. 404 on servers without F042. */
   listBlockedUsers(query: PageQuery = {}, signal?: AbortSignal): Promise<Page<BlockedUser>> {
     return this.request("/api/users/me/blocks", { query: { page: query.page, perPage: query.perPage }, signal });

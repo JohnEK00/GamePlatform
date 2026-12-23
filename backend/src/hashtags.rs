@@ -213,7 +213,10 @@ pub async fn restore_for_edit(
         .bind(post_id)
         .execute(&mut *tx)
         .await?;
-    store(tx, post_id, body).await
+    store(tx, post_id, body).await?;
+    // F059: the post's `tag_activity` rows follow its new tags (same event id, so it keeps its
+    // place in followers' feeds). A failure fails the edit, as the `post_tags` write does.
+    crate::activity::sync_post_tag_activity(tx, post_id).await
 }
 
 // ---------------------------------------------------------------------------
@@ -232,7 +235,8 @@ pub async fn read_batch(state: &AppState, after: &str) -> sqlx::Result<Vec<(Stri
 /// Tag one batch read by [`read_batch`]: one `BEGIN IMMEDIATE` transaction running
 /// [`POST_TAGS_BACKFILL_SQL`] for each body with candidates (none when no body has any).
 /// Returns the number of posts that gained rows. A post whose body changed since the read gets
-/// nothing (the body guard), and rows already written are kept (`OR IGNORE`).
+/// nothing (the body guard), and rows already written are kept (`OR IGNORE`). F059: each post
+/// that gained rows also gets its `tag_activity` rows (`TAG_ACTIVITY_POST_FILL_SQL`).
 pub async fn tag_batch(state: &AppState, rows: &[(String, String)]) -> sqlx::Result<usize> {
     let work: Vec<(&str, &str, String)> = rows
         .iter()
@@ -260,6 +264,11 @@ pub async fn tag_batch(state: &AppState, rows: &[(String, String)]) -> sqlx::Res
             .rows_affected();
         if added > 0 {
             tagged += 1;
+            // F059: the post's `tag_activity` rows, in the same transaction.
+            sqlx::query(crate::activity::TAG_ACTIVITY_POST_FILL_SQL)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
         }
     }
     tx.commit().await?;
